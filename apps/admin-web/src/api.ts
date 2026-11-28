@@ -101,6 +101,7 @@ import {
 export type AdminApiErrorCode =
   | "AUTHENTICATION_REQUIRED"
   | "ACCESS_DENIED"
+  | "AUTHORIZATION_STALE"
   | "NOT_FOUND"
   | "CONFLICT"
   | "UNAVAILABLE"
@@ -111,6 +112,8 @@ export type AdminApiErrorCode =
 const messages: Record<AdminApiErrorCode, string> = {
   AUTHENTICATION_REQUIRED: "A sessão de equipa terminou. Inicie sessão novamente.",
   ACCESS_DENIED: "Acesso não autorizado.",
+  AUTHORIZATION_STALE:
+    "Sessão desatualizada. As suas permissões foram atualizadas. Termine a sessão e entre de novo para continuar.",
   NOT_FOUND: "A viagem não está disponível.",
   CONFLICT: "Os dados foram alterados. Atualize a página antes de continuar.",
   UNAVAILABLE: "O serviço está temporariamente indisponível.",
@@ -139,6 +142,25 @@ const errorCodeForStatus = (status: number): AdminApiErrorCode => {
   return status >= 500 ? "UNAVAILABLE" : "INVALID_RESPONSE";
 };
 
+/** A 403 whose body is exactly the stale-session marker; anything else stays a plain denial. */
+const errorForResponse = async (response: Response): Promise<AdminApiError> => {
+  if (response.status === 403) {
+    try {
+      const body: unknown = await response.json();
+      if (
+        typeof body === "object" &&
+        body !== null &&
+        (body as { readonly error?: unknown }).error === "AUTHORIZATION_STALE"
+      ) {
+        return new AdminApiError("AUTHORIZATION_STALE", 403);
+      }
+    } catch {
+      // Not JSON: fall through to the generic denial.
+    }
+  }
+  return new AdminApiError(errorCodeForStatus(response.status), response.status);
+};
+
 const getJson = async <T>(
   path: string,
   schema: { safeParse: (value: unknown) => { success: true; data: T } | { success: false } },
@@ -156,7 +178,7 @@ const getJson = async <T>(
     throw new AdminApiError("NETWORK_FAILURE");
   }
 
-  if (!response.ok) throw new AdminApiError(errorCodeForStatus(response.status), response.status);
+  if (!response.ok) throw await errorForResponse(response);
 
   let payload: unknown;
   try {
@@ -202,7 +224,7 @@ const sendJson = async <TRequest, TResponse>(
     throw new AdminApiError("NETWORK_FAILURE");
   }
 
-  if (!response.ok) throw new AdminApiError(errorCodeForStatus(response.status), response.status);
+  if (!response.ok) throw await errorForResponse(response);
 
   let payload: unknown;
   try {

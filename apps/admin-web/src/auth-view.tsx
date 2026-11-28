@@ -330,9 +330,17 @@ interface StaffAccessGateProps {
   readonly title: string;
   readonly message: string;
   readonly action?: { readonly label: string; readonly onClick: () => void };
+  readonly primaryAction?: { readonly label: string; readonly onClick: () => void };
+  readonly secondaryAction?: { readonly label: string; readonly onClick: () => void };
 }
 
-export function StaffAccessGate({ title, message, action }: StaffAccessGateProps) {
+export function StaffAccessGate({
+  title,
+  message,
+  action,
+  primaryAction,
+  secondaryAction,
+}: StaffAccessGateProps) {
   return (
     <main className="auth-page">
       <section className="auth-card" aria-labelledby="staff-gate-title">
@@ -343,7 +351,15 @@ export function StaffAccessGate({ title, message, action }: StaffAccessGateProps
         </a>
         <h1 id="staff-gate-title">{title}</h1>
         <p className="auth-card__intro">{message}</p>
+        {primaryAction ? (
+          <Button variant="primary" onClick={primaryAction.onClick}>
+            {primaryAction.label}
+          </Button>
+        ) : null}
         {action ? <Button onClick={action.onClick}>{action.label}</Button> : null}
+        {secondaryAction ? (
+          <Button onClick={secondaryAction.onClick}>{secondaryAction.label}</Button>
+        ) : null}
       </section>
     </main>
   );

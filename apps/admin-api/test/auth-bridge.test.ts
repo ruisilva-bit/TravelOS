@@ -161,7 +161,21 @@ describe("Admin Staff auth bridge", () => {
     await expect(invoke(staleHandler!, sessionContextRequest())).resolves.toMatchObject({
       status: 403,
       headers: { "cache-control": "private, no-store" },
+      body: { error: "AUTHORIZATION_STALE" },
     });
+  });
+
+  it("keeps the plain 403 for a missing membership", async () => {
+    const express = new FakeExpress();
+    const options = bridgeOptions();
+    options.staffAccessRepository.getStaffAuthorizationSnapshot.mockResolvedValue(null as never);
+    registerAdminAuthBridge({ getHttpAdapter: () => ({ getInstance: () => express }) }, options);
+    const result = await invoke(
+      express.routes.get("/api/staff/session-context")!,
+      sessionContextRequest(),
+    );
+    expect(result.status).toBe(403);
+    expect(result.body).toBeUndefined();
   });
 
   it("derives the invitation UI hint from live Agency permission and recent MFA", async () => {

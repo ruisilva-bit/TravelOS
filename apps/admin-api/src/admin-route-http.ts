@@ -116,6 +116,10 @@ export const runHandler = (
   response.setHeader("Cache-Control", ADMIN_PRIVATE_NO_STORE);
   void work().catch((error: unknown) => {
     if (error instanceof StaffAuthorizationError) {
+      if (error.stale) {
+        send(response, 403, { error: "AUTHORIZATION_STALE" });
+        return;
+      }
       response.status(error.code === "UNAUTHENTICATED" ? 401 : 403).end();
       return;
     }

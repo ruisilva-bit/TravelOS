@@ -32,7 +32,7 @@ type AdminRoute =
   | { readonly kind: "detail"; readonly tripId: string }
   | { readonly kind: "invalid" };
 
-type SessionState = "checking" | "anonymous" | "authenticated" | "denied" | "error";
+type SessionState = "checking" | "anonymous" | "authenticated" | "denied" | "stale" | "error";
 type AuthenticationStage = "password" | "mfa" | "mfa-setup";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -125,6 +125,11 @@ export function AdminRoot() {
       if (error instanceof AdminApiError && error.code === "AUTHENTICATION_REQUIRED") {
         setAuthenticationStage("password");
         setSession("anonymous");
+        return;
+      }
+      if (error instanceof AdminApiError && error.code === "AUTHORIZATION_STALE") {
+        setAuthenticationStage("password");
+        setSession("stale");
         return;
       }
       if (error instanceof AdminApiError && error.code === "ACCESS_DENIED") {
@@ -435,12 +440,29 @@ export function AdminRoot() {
     }
     return <StaffLoginView busy={authBusy} error={authError} onSubmit={submitCredentials} />;
   }
+  const withSignOutError = (text: string): string =>
+    signOutError === null ? text : `${text} ${signOutError}`;
+  if (session === "stale") {
+    return (
+      <StaffAccessGate
+        title="Sessão desatualizada"
+        message={withSignOutError(
+          "As suas permissões foram atualizadas. Termine a sessão e entre de novo para continuar.",
+        )}
+        primaryAction={{
+          label: "Terminar sessão e entrar de novo",
+          onClick: () => void signOut(),
+        }}
+      />
+    );
+  }
   if (session === "denied") {
     return (
       <StaffAccessGate
         title="Acesso não autorizado"
-        message="Esta sessão não tem acesso ao espaço de operações."
+        message={withSignOutError("Esta sessão não tem acesso ao espaço de operações.")}
         action={{ label: "Tentar novamente", onClick: () => void refreshSession() }}
+        secondaryAction={{ label: "Terminar sessão", onClick: () => void signOut() }}
       />
     );
   }

@@ -67,6 +67,7 @@ The admin app and API are reachable on the LAN only. Nothing is public.
 As `travelos`: `cd /srv/travelos && scripts/deploy.sh` (latest `origin/main`) or `scripts/deploy.sh <tag-or-sha>`.
 If it fails it prints why; check `journalctl -u travelos-api -u travelos-worker -n 100`. To roll back, deploy the
 previous commit (migrations only go forward, so a bad migration needs a new fixing migration or a restore).
+Se uma atualização mudar permissões, as sessões abertas pedem para entrar de novo.
 
 ## Backups and the restore drill
 

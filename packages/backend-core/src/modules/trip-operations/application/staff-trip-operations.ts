@@ -54,8 +54,10 @@ export interface StaffTripOperationsDependencies extends StaffAuthorizationDepen
 
 export class StaffAuthorizationError extends Error {
   readonly code: "UNAUTHENTICATED" | "FORBIDDEN";
+  /** True only when the session predates a permission change; re-login is the remedy. */
+  readonly stale: boolean;
 
-  constructor(code: "UNAUTHENTICATED" | "FORBIDDEN") {
+  constructor(code: "UNAUTHENTICATED" | "FORBIDDEN", stale = false) {
     super(
       code === "UNAUTHENTICATED"
         ? "Staff authentication is required"
@@ -63,6 +65,7 @@ export class StaffAuthorizationError extends Error {
     );
     this.name = "M1StaffAuthorizationError";
     this.code = code;
+    this.stale = stale;
   }
 }
 
@@ -208,6 +211,7 @@ export const authorizeOperation = async (
     if (decision.result === "DENY") {
       throw new StaffAuthorizationError(
         decision.reason === "UNAUTHENTICATED" ? "UNAUTHENTICATED" : "FORBIDDEN",
+        decision.reason === "AUTHORIZATION_EPOCH_MISMATCH",
       );
     }
   }

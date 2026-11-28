@@ -399,6 +399,7 @@ const makeHarness = (
     invoke,
     repository,
     sessionResolver,
+    authorizationRepository,
     workspaceRepository,
     workspaceWriteOperations,
   };
@@ -499,6 +500,26 @@ describe("Admin Stage 5 routes", () => {
     const response = await harness.invoke("GET /api/admin/trips/:tripId", {}, { tripId });
     expect(response.statusCode).toBe(403);
     expect(harness.repository.getTripSlice).not.toHaveBeenCalled();
+  });
+
+  it("answers AUTHORIZATION_STALE when the session epoch predates the membership epoch", async () => {
+    const harness = makeHarness();
+    harness.authorizationRepository.getStaffAuthorizationSnapshot.mockResolvedValue({
+      ...snapshot,
+      authorizationEpoch: 5n,
+      assignments: [],
+    });
+    const response = await harness.invoke("POST /api/admin/trips", requestBody());
+    expect(response.statusCode).toBe(403);
+    expect(response.body).toEqual({ error: "AUTHORIZATION_STALE" });
+    expect(harness.repository.createTripSlice).not.toHaveBeenCalled();
+  });
+
+  it("keeps the bodyless 403 for a genuinely missing permission", async () => {
+    const harness = makeHarness(agencyId, ["agency.manage_settings", "finance.view_costs"]);
+    const response = await harness.invoke("POST /api/admin/trips", requestBody());
+    expect(response.statusCode).toBe(403);
+    expect(response.body).toBeUndefined();
   });
 
   it("fails closed for a session bound to a different Agency", async () => {

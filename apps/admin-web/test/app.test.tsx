@@ -417,6 +417,43 @@ describe("Admin Web", () => {
     expect(screen.queryByText("private-detail")).not.toBeInTheDocument();
   });
 
+  it("offers sign-out next to retry when the session genuinely has no access", async () => {
+    mocks.fetch.mockImplementation(async () => new Response("", { status: 403 }));
+    render(<AdminRoot />);
+    expect(
+      await screen.findByRole("heading", { name: "Acesso não autorizado" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Tentar novamente" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Terminar sessão" })).toBeInTheDocument();
+  });
+
+  it("explains a stale session and signs out to the login screen", async () => {
+    let signedOut = false;
+    mocks.fetch.mockImplementation(async (input: unknown) => {
+      if (pathOf(input) !== "/api/staff/session-context") throw new Error("Unexpected request");
+      return signedOut
+        ? new Response("", { status: 401 })
+        : new Response(JSON.stringify({ error: "AUTHORIZATION_STALE" }), { status: 403 });
+    });
+    mocks.staffAuthClient.signOut.mockImplementation(async () => {
+      signedOut = true;
+      return { data: { success: true }, error: null };
+    });
+    render(<AdminRoot />);
+    expect(
+      await screen.findByRole("heading", { name: "Sessão desatualizada" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "As suas permissões foram atualizadas. Termine a sessão e entre de novo para continuar.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Tentar novamente" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Terminar sessão e entrar de novo" }));
+    expect(await screen.findByRole("heading", { name: "Entrar na equipa" })).toBeInTheDocument();
+    expect(mocks.staffAuthClient.signOut).toHaveBeenCalledOnce();
+  });
+
   it("treats unknown Admin API fields as an invalid response and shows the real empty state", async () => {
     setAdminSessionAndList(
       jsonResponse({ items: [], nextCursor: null, internalOnly: "do-not-render" }),

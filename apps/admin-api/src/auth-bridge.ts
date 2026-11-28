@@ -209,6 +209,10 @@ const staffSessionContextHandler =
           recentMfaMaximumAgeMs: null,
         });
         if (decision.result === "DENY") {
+          if (decision.reason === "AUTHORIZATION_EPOCH_MISMATCH") {
+            response.status(403).json({ error: "AUTHORIZATION_STALE" });
+            return;
+          }
           response.status(decision.reason === "UNAUTHENTICATED" ? 401 : 403).end();
           return;
         }
