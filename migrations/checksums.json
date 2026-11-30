@@ -21,6 +21,10 @@
     {
       "file": "0005_agency_profile.cjs",
       "sha256": "7a9cddf1ce3c618e8217177df7b20aa264f72af534b8a78b1efd19fc94e9b0b0"
+    },
+    {
+      "file": "0006_pipeline.cjs",
+      "sha256": "9a56f09069bfb818f20c23ef2d41e86291b5d941ce4a41b9166d5cf6ab78435f"
     }
   ]
 }
