@@ -63,12 +63,14 @@ exports.up = (pgm) => {
       label text NOT NULL,
       position integer NOT NULL,
       archived boolean DEFAULT false NOT NULL,
+      "lockVersion" bigint DEFAULT 1 NOT NULL,
       CONSTRAINT lost_reason_pkey PRIMARY KEY (id),
       CONSTRAINT lost_reason_agency_id_key UNIQUE (id, "agencyId"),
       CONSTRAINT lost_reason_position_key UNIQUE ("agencyId", position) DEFERRABLE INITIALLY DEFERRED,
       CONSTRAINT lost_reason_agency_fk FOREIGN KEY ("agencyId") REFERENCES organization.agency(id) ON DELETE CASCADE,
       CONSTRAINT lost_reason_label_shape CHECK (length(btrim(label)) BETWEEN 1 AND 80),
-      CONSTRAINT lost_reason_position_positive CHECK (position >= 1)
+      CONSTRAINT lost_reason_position_positive CHECK (position >= 1),
+      CONSTRAINT lost_reason_lock_version_positive CHECK ("lockVersion" >= 1)
     );
 
     CREATE TABLE sales.pipeline_automation (
@@ -121,25 +123,25 @@ exports.up = (pgm) => {
         END IF;
 
         INSERT INTO sales.pipeline_stage (id, "agencyId", name, color, position, type) VALUES
-          (gen_random_uuid(), p_agency_id, 'Novo pedido', '#2563eb', 1, 'NOVO'),
-          (gen_random_uuid(), p_agency_id, 'Em orçamentação', '#d97706', 2, 'EM_TRABALHO'),
-          (gen_random_uuid(), p_agency_id, 'Proposta enviada', '#7c3aed', 3, 'A_ESPERA_CLIENTE'),
-          (gen_random_uuid(), p_agency_id, 'A reformular', '#d97706', 4, 'EM_TRABALHO'),
-          (gen_random_uuid(), p_agency_id, 'Aceite', '#16a34a', 5, 'GANHO'),
-          (gen_random_uuid(), p_agency_id, 'Sem resposta', '#dc2626', 6, 'PERDIDO'),
-          (gen_random_uuid(), p_agency_id, 'Não quer', '#dc2626', 7, 'PERDIDO'),
-          (gen_random_uuid(), p_agency_id, 'Aguarda pagamento e documentos', '#0891b2', 8, 'EM_OPERACAO'),
-          (gen_random_uuid(), p_agency_id, 'Reservas em curso', '#0891b2', 9, 'EM_OPERACAO'),
-          (gen_random_uuid(), p_agency_id, 'Pronto a viajar', '#0891b2', 10, 'EM_OPERACAO'),
-          (gen_random_uuid(), p_agency_id, 'Em viagem', '#0891b2', 11, 'EM_OPERACAO'),
-          (gen_random_uuid(), p_agency_id, 'Concluída', '#4b5563', 12, 'CONCLUIDO');
+          (uuidv7(), p_agency_id, 'Novo pedido', '#2563eb', 1, 'NOVO'),
+          (uuidv7(), p_agency_id, 'Em orçamentação', '#d97706', 2, 'EM_TRABALHO'),
+          (uuidv7(), p_agency_id, 'Proposta enviada', '#7c3aed', 3, 'A_ESPERA_CLIENTE'),
+          (uuidv7(), p_agency_id, 'A reformular', '#d97706', 4, 'EM_TRABALHO'),
+          (uuidv7(), p_agency_id, 'Aceite', '#16a34a', 5, 'GANHO'),
+          (uuidv7(), p_agency_id, 'Sem resposta', '#dc2626', 6, 'PERDIDO'),
+          (uuidv7(), p_agency_id, 'Não quer', '#dc2626', 7, 'PERDIDO'),
+          (uuidv7(), p_agency_id, 'Aguarda pagamento e documentos', '#0891b2', 8, 'EM_OPERACAO'),
+          (uuidv7(), p_agency_id, 'Reservas em curso', '#0891b2', 9, 'EM_OPERACAO'),
+          (uuidv7(), p_agency_id, 'Pronto a viajar', '#0891b2', 10, 'EM_OPERACAO'),
+          (uuidv7(), p_agency_id, 'Em viagem', '#0891b2', 11, 'EM_OPERACAO'),
+          (uuidv7(), p_agency_id, 'Concluída', '#4b5563', 12, 'CONCLUIDO');
 
         INSERT INTO sales.lost_reason (id, "agencyId", label, position) VALUES
-          (gen_random_uuid(), p_agency_id, 'Preço', 1),
-          (gen_random_uuid(), p_agency_id, 'Datas', 2),
-          (gen_random_uuid(), p_agency_id, 'Escolheu outra agência', 3),
-          (gen_random_uuid(), p_agency_id, 'Desistiu', 4),
-          (gen_random_uuid(), p_agency_id, 'Sem resposta', 5);
+          (uuidv7(), p_agency_id, 'Preço', 1),
+          (uuidv7(), p_agency_id, 'Datas', 2),
+          (uuidv7(), p_agency_id, 'Escolheu outra agência', 3),
+          (uuidv7(), p_agency_id, 'Desistiu', 4),
+          (uuidv7(), p_agency_id, 'Sem resposta', 5);
 
         INSERT INTO sales.pipeline_automation ("agencyId", event, "stageId")
         SELECT p_agency_id, mapping.event, stage.id
@@ -340,7 +342,7 @@ exports.up = (pgm) => {
         INSERT INTO sales.lead_stage_event
           (id, "agencyId", "leadId", "fromStageId", "toStageId", actor, "staffPrincipalId", reason)
         VALUES
-          (gen_random_uuid(), p_agency_id, p_lead_id, v_stage_id, p_to_stage_id, p_actor, p_staff_principal_id, p_reason);
+          (uuidv7(), p_agency_id, p_lead_id, v_stage_id, p_to_stage_id, p_actor, p_staff_principal_id, p_reason);
         RETURN 'MOVED';
       END
       $$;
@@ -352,6 +354,10 @@ exports.up = (pgm) => {
       LANGUAGE plpgsql SECURITY DEFINER
       SET search_path TO 'pg_catalog'
       AS $$
+      DECLARE
+        v_old_type text;
+        v_old_archived boolean;
+        v_lock_version bigint;
       BEGIN
         IF p_agency_id IS NULL OR p_stage_id IS NULL OR p_name IS NULL OR
            length(btrim(p_name)) NOT BETWEEN 1 AND 60 OR p_color IS NULL OR
@@ -367,21 +373,33 @@ exports.up = (pgm) => {
           RETURN 'CREATED';
         END IF;
 
+        SELECT stage.type, stage.archived, stage."lockVersion"
+          INTO v_old_type, v_old_archived, v_lock_version
+          FROM sales.pipeline_stage AS stage
+         WHERE stage.id = p_stage_id AND stage."agencyId" = p_agency_id
+           FOR UPDATE;
+        IF NOT FOUND THEN
+          RETURN 'NOT_FOUND';
+        END IF;
+        IF v_lock_version <> p_expected_lock_version THEN
+          RETURN 'STALE';
+        END IF;
+        -- Changing the type must not leave the Agency without an active stage of the old type.
+        IF p_type <> v_old_type AND NOT v_old_archived AND (
+             SELECT count(*) FROM sales.pipeline_stage AS stage
+              WHERE stage."agencyId" = p_agency_id AND stage.type = v_old_type AND NOT stage.archived
+           ) = 1 THEN
+          RETURN 'LAST_OF_TYPE';
+        END IF;
+
         UPDATE sales.pipeline_stage AS stage
            SET name = p_name,
                color = p_color,
                position = p_position,
                type = p_type,
                "lockVersion" = stage."lockVersion" + 1
-         WHERE stage.id = p_stage_id AND stage."agencyId" = p_agency_id
-           AND stage."lockVersion" = p_expected_lock_version;
-        IF FOUND THEN
-          RETURN 'UPDATED';
-        END IF;
-        IF EXISTS (SELECT 1 FROM sales.pipeline_stage AS stage WHERE stage.id = p_stage_id AND stage."agencyId" = p_agency_id) THEN
-          RETURN 'STALE';
-        END IF;
-        RETURN 'NOT_FOUND';
+         WHERE stage.id = p_stage_id AND stage."agencyId" = p_agency_id;
+        RETURN 'UPDATED';
       END
       $$;
 
@@ -398,6 +416,15 @@ exports.up = (pgm) => {
         END IF;
         IF EXISTS (SELECT 1 FROM sales.pipeline_automation AS automation WHERE automation."stageId" = p_stage_id AND automation."agencyId" = p_agency_id) THEN
           RETURN 'AUTOMATION_TARGET';
+        END IF;
+        -- The last active stage of a type cannot be archived: every type keeps at least one.
+        IF EXISTS (
+             SELECT 1 FROM sales.pipeline_stage AS stage
+              WHERE stage.id = p_stage_id AND stage."agencyId" = p_agency_id AND NOT stage.archived
+                AND (SELECT count(*) FROM sales.pipeline_stage AS other
+                      WHERE other."agencyId" = p_agency_id AND other.type = stage.type AND NOT other.archived) = 1
+           ) THEN
+          RETURN 'LAST_OF_TYPE';
         END IF;
         UPDATE sales.pipeline_stage AS stage
            SET archived = true, "lockVersion" = stage."lockVersion" + 1

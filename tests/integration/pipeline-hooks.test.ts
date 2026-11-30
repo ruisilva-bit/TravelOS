@@ -2,6 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
   InputValidationError,
+  PipelineLastOfTypeError,
+  PipelineLostReasonNotFoundError,
   PipelineStageInUseError,
   PipelineStaleError,
   StaffAuthorizationError,
@@ -230,15 +232,17 @@ describe.sequential("pipeline hooks over PostgreSQL", () => {
     });
     expect(await stageNameOf(lead)).toBe("Proposta enviada");
 
+    // Accepting creates the trip in the same transaction and moves the card on to the operational stage.
     expect(await publicQuotes.acceptPublicQuote(sent.token, "Marta Quintela")).toBe("ACCEPTED");
-    expect(await stageNameOf(lead)).toBe("Aceite");
-
-    const converted = await quotes.convertToTrip(editorCookie, quote.id as OpaqueId);
-    expect(converted.created).toBe(true);
+    const tripId = await tripOfQuote(quote.id);
+    expect(tripId).not.toBeNull();
     expect(await stageNameOf(lead)).toBe("Aguarda pagamento e documentos");
 
-    // Converting again changes nothing: the card stays where the first conversion left it.
-    await quotes.convertToTrip(editorCookie, quote.id as OpaqueId);
+    // Converting again changes nothing and reports the trip that already exists.
+    expect(await quotes.convertToTrip(editorCookie, quote.id as OpaqueId)).toEqual({
+      tripId,
+      created: false,
+    });
     expect(await stageNameOf(lead)).toBe("Aguarda pagamento e documentos");
   });
 
@@ -438,3 +442,124 @@ const quoteOfLead = async (leadId: string): Promise<string | undefined> =>
       `SELECT id::text AS id FROM sales.quote WHERE "leadId" = '${leadId}'::uuid ORDER BY "createdAt" DESC LIMIT 1`,
     )
   )[0]?.id;
+
+const tripOfQuote = async (quoteId: string): Promise<string | null> =>
+  (
+    await queryAsOwner<{ tripId: string | null }>(
+      `SELECT "convertedTripId"::text AS "tripId" FROM sales.quote WHERE id = '${quoteId}'::uuid`,
+    )
+  )[0]?.tripId ?? null;
+
+const lockOfStage = async (name: string): Promise<bigint> => {
+  const [row] = await queryAsOwner<{ lockVersion: string }>(
+    `SELECT "lockVersion"::text AS "lockVersion" FROM sales.pipeline_stage WHERE "agencyId" = ${agency}::uuid AND name = ${sqlLiteral(name)}`,
+  );
+  return BigInt(row?.lockVersion ?? "0");
+};
+
+describe.sequential("pipeline administration and the trip hooks", () => {
+  it("accepts a quote without dates: the acceptance commits, no trip is made, the card stays in Aceite", async () => {
+    const lead = await seedLead(await seedCustomer("Sem Datas"));
+    const quote = await quotes.createQuote(editorCookie, asOpaqueId(lead), {
+      destination: "Sem datas",
+    });
+    const view = await quotes.addLine(editorCookie, quote.id as OpaqueId, {
+      section: "BASE",
+      line: {
+        category: "ACCOMMODATION",
+        service: "Hotel",
+        pvpMinor: 90000n,
+        netSupplierMinor: 60000n,
+      },
+    });
+    const sent = await quotes.sendQuote(editorCookie, quote.id as OpaqueId, {
+      expectedLockVersion: view.quote.lockVersion,
+      expiresAt: null,
+    });
+    expect(await publicQuotes.acceptPublicQuote(sent.token, "Sem Datas")).toBe("ACCEPTED");
+    expect(await tripOfQuote(quote.id)).toBeNull();
+    expect(await stageNameOf(lead)).toBe("Aceite");
+  });
+
+  it("applies RESERVATIONS_CONFIRMED only once every reservation of the trip is confirmed", async () => {
+    const lead = await seedLead(await seedCustomer("Reservas Confirmadas"));
+    const { quoteId, token } = await sendQuoteFor(lead, { start: "2029-06-01", end: "2029-06-03" });
+    expect(await publicQuotes.acceptPublicQuote(token, "Reservas Confirmadas")).toBe("ACCEPTED");
+    expect(await stageNameOf(lead)).toBe("Aguarda pagamento e documentos");
+    const tripId = await tripOfQuote(quoteId);
+    expect(tripId).not.toBeNull();
+
+    // Reservations start PROVISIONAL, so the hook waits.
+    expect(
+      await hooks.withPipeline(agencyOpaque, (port) =>
+        port.onReservationsChanged(asOpaqueId(tripId ?? "")),
+      ),
+    ).toMatchObject({ moved: false, reason: "PREREQUISITES_PENDING" });
+    expect(await stageNameOf(lead)).toBe("Aguarda pagamento e documentos");
+
+    await queryAsOwner(
+      `UPDATE trip_ops.reservation SET state = 'CONFIRMED' WHERE "tripId" = '${tripId}'::uuid`,
+    );
+    expect(
+      await hooks.withPipeline(agencyOpaque, (port) =>
+        port.onReservationsChanged(asOpaqueId(tripId ?? "")),
+      ),
+    ).toMatchObject({ moved: true });
+    expect(await stageNameOf(lead)).toBe("Pronto a viajar");
+  });
+
+  it("lists, edits and archives lost reasons with a compare-and-swap, and keeps the last stage of each type", async () => {
+    const reasons = await pipeline.listLostReasons(editorCookie);
+    expect(reasons.map((reason) => reason.label)).toContain("Preço");
+
+    const id = createUuidV7();
+    await pipeline.upsertLostReason(editorCookie, {
+      reasonId: asOpaqueId(id),
+      expectedLockVersion: null,
+      label: "Sem interesse",
+      position: 6,
+    });
+    const created = (await pipeline.listLostReasons(editorCookie)).find(
+      (reason) => reason.id === id,
+    );
+    expect(created?.lockVersion).toBe(1n);
+
+    await expect(
+      pipeline.upsertLostReason(editorCookie, {
+        reasonId: asOpaqueId(id),
+        expectedLockVersion: 9n,
+        label: "Sem interesse",
+        position: 6,
+      }),
+    ).rejects.toBeInstanceOf(PipelineStaleError);
+    await pipeline.upsertLostReason(editorCookie, {
+      reasonId: asOpaqueId(id),
+      expectedLockVersion: 1n,
+      label: "Sem interesse total",
+      position: 6,
+    });
+    await pipeline.archiveLostReason(editorCookie, asOpaqueId(id));
+    expect(
+      (await pipeline.listLostReasons(editorCookie)).find((reason) => reason.id === id)?.archived,
+    ).toBe(true);
+    await expect(
+      pipeline.archiveLostReason(editorCookie, asOpaqueId(createUuidV7())),
+    ).rejects.toBeInstanceOf(PipelineLostReasonNotFoundError);
+
+    // Aceite is the only GANHO stage: it cannot change type.
+    await expect(
+      pipeline.upsertStage(editorCookie, {
+        stageId: asOpaqueId(await stageIdNamed("Aceite")),
+        expectedLockVersion: await lockOfStage("Aceite"),
+        name: "Aceite",
+        color: "#16a34a",
+        position: 5,
+        type: "EM_TRABALHO",
+      }),
+    ).rejects.toBeInstanceOf(PipelineLastOfTypeError);
+    const [aceite] = await queryAsOwner<{ type: string }>(
+      `SELECT type FROM sales.pipeline_stage WHERE "agencyId" = ${agency}::uuid AND name = 'Aceite'`,
+    );
+    expect(aceite).toEqual({ type: "GANHO" });
+  });
+});

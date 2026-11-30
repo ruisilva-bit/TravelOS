@@ -707,8 +707,9 @@ describe.sequential("quote application flow over PostgreSQL", () => {
     const accepted = await publicOperations.readPublicQuote(sent.token, "2027-01-01");
     expect(accepted.accepted?.name).toBe("Marta Quintela");
 
+    // Accepting created the trip already; converting afterwards reports that trip, creating nothing.
     const first = await operations.convertToTrip(editorCookie, quoteId);
-    expect(first.created).toBe(true);
+    expect(first.created).toBe(false);
     const second = await operations.convertToTrip(editorCookie, quoteId);
     expect(second).toEqual({ tripId: first.tripId, created: false });
     const trips = await queryAsOwner<{ title: string; state: string }>(
@@ -789,8 +790,9 @@ describe.sequential("quote application flow over PostgreSQL", () => {
     });
     expect(await publicOperations.acceptPublicQuote(sent.token, "Marta Quintela")).toBe("ACCEPTED");
 
+    // Accepting created the trip and its items, reservations and NET costs once.
     const first = await operations.convertToTrip(editorCookie, quoteId);
-    expect(first.created).toBe(true);
+    expect(first.created).toBe(false);
     const counts = async () => {
       const [row] = await queryAsOwner<{
         items: string;

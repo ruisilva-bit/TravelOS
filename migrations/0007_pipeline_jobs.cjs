@@ -1,4 +1,4 @@
-// Pipeline jobs: worker-scoped access for the pipeline engine. The worker role has no privilege on the
+// Pipeline jobs: worker-scoped access for the pipeline engine, and lost-reason administration. The worker role has no privilege on the
 // sales or trip_ops schemas. Each function below is SECURITY DEFINER, takes explicit identifiers, and
 // does exactly one narrow thing. Stage decisions stay in TypeScript (decideMove); the database only
 // reads positions and performs the protected move through sales.move_lead_stage.
@@ -21,115 +21,6 @@ exports.up = (pgm) => {
       END IF;
     END
     $migration_context$;
-  `);
-
-  // 0006 seeded stage and lost reason ids with gen_random_uuid(), which are UUIDv4. TravelOS identifiers
-  // are canonical UUIDv7, so the seeded rows are re-keyed here. Every referencing row is updated in the
-  // same transaction; the foreign keys and the two guards that would refuse those updates are lifted
-  // for that window and restored. The seed function then issues UUIDv7 for new Agencies.
-  pgm.sql(String.raw`
-    CREATE TEMP TABLE pipeline_rekey ON COMMIT DROP AS
-      SELECT stage.id AS "oldId", stage."agencyId", uuidv7() AS "newId"
-        FROM sales.pipeline_stage AS stage
-       WHERE stage.id::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4';
-    CREATE TEMP TABLE lost_reason_rekey ON COMMIT DROP AS
-      SELECT reason.id AS "oldId", reason."agencyId", uuidv7() AS "newId"
-        FROM sales.lost_reason AS reason
-       WHERE reason.id::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4';
-
-    ALTER TABLE sales.lead DISABLE TRIGGER lead_transition_trigger;
-    ALTER TABLE sales.lead_stage_event DISABLE TRIGGER lead_stage_event_immutable_trigger;
-    ALTER TABLE sales.lead DROP CONSTRAINT lead_stage_agency_fk, DROP CONSTRAINT lead_lost_reason_agency_fk;
-    ALTER TABLE sales.pipeline_automation DROP CONSTRAINT pipeline_automation_stage_fk;
-    ALTER TABLE sales.lead_stage_event DROP CONSTRAINT lead_stage_event_from_stage_fk,
-      DROP CONSTRAINT lead_stage_event_to_stage_fk;
-
-    UPDATE sales.pipeline_stage AS stage SET id = rekey."newId"
-      FROM pipeline_rekey AS rekey WHERE stage.id = rekey."oldId";
-    UPDATE sales.pipeline_automation AS automation SET "stageId" = rekey."newId"
-      FROM pipeline_rekey AS rekey
-     WHERE automation."stageId" = rekey."oldId" AND automation."agencyId" = rekey."agencyId";
-    UPDATE sales.lead AS lead SET "stageId" = rekey."newId"
-      FROM pipeline_rekey AS rekey
-     WHERE lead."stageId" = rekey."oldId" AND lead."agencyId" = rekey."agencyId";
-    UPDATE sales.lead_stage_event AS event SET "fromStageId" = rekey."newId"
-      FROM pipeline_rekey AS rekey
-     WHERE event."fromStageId" = rekey."oldId" AND event."agencyId" = rekey."agencyId";
-    UPDATE sales.lead_stage_event AS event SET "toStageId" = rekey."newId"
-      FROM pipeline_rekey AS rekey
-     WHERE event."toStageId" = rekey."oldId" AND event."agencyId" = rekey."agencyId";
-
-    UPDATE sales.lost_reason AS reason SET id = rekey."newId"
-      FROM lost_reason_rekey AS rekey WHERE reason.id = rekey."oldId";
-    UPDATE sales.lead AS lead SET "lostReasonId" = rekey."newId"
-      FROM lost_reason_rekey AS rekey
-     WHERE lead."lostReasonId" = rekey."oldId" AND lead."agencyId" = rekey."agencyId";
-
-    ALTER TABLE sales.pipeline_automation ADD CONSTRAINT pipeline_automation_stage_fk
-      FOREIGN KEY ("stageId", "agencyId") REFERENCES sales.pipeline_stage(id, "agencyId") ON DELETE CASCADE;
-    ALTER TABLE sales.lead ADD CONSTRAINT lead_stage_agency_fk
-      FOREIGN KEY ("stageId", "agencyId") REFERENCES sales.pipeline_stage(id, "agencyId") ON DELETE RESTRICT,
-      ADD CONSTRAINT lead_lost_reason_agency_fk
-      FOREIGN KEY ("lostReasonId", "agencyId") REFERENCES sales.lost_reason(id, "agencyId") ON DELETE RESTRICT;
-    ALTER TABLE sales.lead_stage_event ADD CONSTRAINT lead_stage_event_from_stage_fk
-      FOREIGN KEY ("fromStageId", "agencyId") REFERENCES sales.pipeline_stage(id, "agencyId") ON DELETE RESTRICT,
-      ADD CONSTRAINT lead_stage_event_to_stage_fk
-      FOREIGN KEY ("toStageId", "agencyId") REFERENCES sales.pipeline_stage(id, "agencyId") ON DELETE RESTRICT;
-
-    ALTER TABLE sales.lead_stage_event ENABLE TRIGGER lead_stage_event_immutable_trigger;
-    ALTER TABLE sales.lead ENABLE TRIGGER lead_transition_trigger;
-  `);
-
-  pgm.sql(String.raw`
-    CREATE OR REPLACE FUNCTION sales.seed_default_pipeline(p_agency_id uuid) RETURNS void
-      LANGUAGE plpgsql SECURITY DEFINER
-      SET search_path TO 'pg_catalog'
-      AS $$
-      BEGIN
-        IF EXISTS (SELECT 1 FROM sales.pipeline_stage AS stage WHERE stage."agencyId" = p_agency_id) THEN
-          RETURN;
-        END IF;
-
-        INSERT INTO sales.pipeline_stage (id, "agencyId", name, color, position, type) VALUES
-          (uuidv7(), p_agency_id, 'Novo pedido', '#2563eb', 1, 'NOVO'),
-          (uuidv7(), p_agency_id, 'Em orçamentação', '#d97706', 2, 'EM_TRABALHO'),
-          (uuidv7(), p_agency_id, 'Proposta enviada', '#7c3aed', 3, 'A_ESPERA_CLIENTE'),
-          (uuidv7(), p_agency_id, 'A reformular', '#d97706', 4, 'EM_TRABALHO'),
-          (uuidv7(), p_agency_id, 'Aceite', '#16a34a', 5, 'GANHO'),
-          (uuidv7(), p_agency_id, 'Sem resposta', '#dc2626', 6, 'PERDIDO'),
-          (uuidv7(), p_agency_id, 'Não quer', '#dc2626', 7, 'PERDIDO'),
-          (uuidv7(), p_agency_id, 'Aguarda pagamento e documentos', '#0891b2', 8, 'EM_OPERACAO'),
-          (uuidv7(), p_agency_id, 'Reservas em curso', '#0891b2', 9, 'EM_OPERACAO'),
-          (uuidv7(), p_agency_id, 'Pronto a viajar', '#0891b2', 10, 'EM_OPERACAO'),
-          (uuidv7(), p_agency_id, 'Em viagem', '#0891b2', 11, 'EM_OPERACAO'),
-          (uuidv7(), p_agency_id, 'Concluída', '#4b5563', 12, 'CONCLUIDO');
-
-        INSERT INTO sales.lost_reason (id, "agencyId", label, position) VALUES
-          (uuidv7(), p_agency_id, 'Preço', 1),
-          (uuidv7(), p_agency_id, 'Datas', 2),
-          (uuidv7(), p_agency_id, 'Escolheu outra agência', 3),
-          (uuidv7(), p_agency_id, 'Desistiu', 4),
-          (uuidv7(), p_agency_id, 'Sem resposta', 5);
-
-        INSERT INTO sales.pipeline_automation ("agencyId", event, "stageId")
-        SELECT p_agency_id, mapping.event, stage.id
-          FROM (VALUES
-            ('REQUEST_IMPORTED', 'Novo pedido'),
-            ('QUOTE_CREATED', 'Em orçamentação'),
-            ('QUOTE_SENT', 'Proposta enviada'),
-            ('CUSTOMER_REQUESTED_CHANGES', 'A reformular'),
-            ('CUSTOMER_ACCEPTED', 'Aceite'),
-            ('QUOTE_EXPIRED', 'Sem resposta'),
-            ('MARKED_LOST', 'Não quer'),
-            ('READY_FOR_BOOKING', 'Reservas em curso'),
-            ('RESERVATIONS_CONFIRMED', 'Pronto a viajar'),
-            ('TRIP_STARTED', 'Em viagem'),
-            ('TRIP_ENDED', 'Concluída')
-          ) AS mapping(event, stage_name)
-          JOIN sales.pipeline_stage AS stage
-            ON stage."agencyId" = p_agency_id AND stage.name = mapping.stage_name;
-      END
-      $$;
   `);
 
   pgm.sql(String.raw`
@@ -259,6 +150,64 @@ exports.up = (pgm) => {
         RETURN 'STALE';
       END
       $$;
+  `);
+
+  // Lost reasons: compare-and-swap upsert and archive, like the stage functions in 0006.
+  pgm.sql(String.raw`
+    CREATE FUNCTION sales.upsert_lost_reason(
+      p_agency_id uuid, p_reason_id uuid, p_expected_lock_version bigint, p_label text, p_position integer
+    ) RETURNS text
+      LANGUAGE plpgsql SECURITY DEFINER
+      SET search_path TO 'pg_catalog'
+      AS $$
+      BEGIN
+        IF p_agency_id IS NULL OR p_reason_id IS NULL OR p_label IS NULL OR
+           length(btrim(p_label)) NOT BETWEEN 1 AND 80 OR p_position IS NULL OR p_position < 1 THEN
+          RAISE EXCEPTION 'Lost reason inputs are invalid'
+            USING ERRCODE = '22023', CONSTRAINT = 'lost_reason_upsert_input';
+        END IF;
+
+        IF p_expected_lock_version IS NULL THEN
+          INSERT INTO sales.lost_reason (id, "agencyId", label, position)
+          VALUES (p_reason_id, p_agency_id, btrim(p_label), p_position);
+          RETURN 'CREATED';
+        END IF;
+
+        UPDATE sales.lost_reason AS reason
+           SET label = btrim(p_label),
+               position = p_position,
+               "lockVersion" = reason."lockVersion" + 1
+         WHERE reason.id = p_reason_id AND reason."agencyId" = p_agency_id
+           AND reason."lockVersion" = p_expected_lock_version;
+        IF FOUND THEN
+          RETURN 'UPDATED';
+        END IF;
+        IF EXISTS (SELECT 1 FROM sales.lost_reason AS reason WHERE reason.id = p_reason_id AND reason."agencyId" = p_agency_id) THEN
+          RETURN 'STALE';
+        END IF;
+        RETURN 'NOT_FOUND';
+      END
+      $$;
+
+    CREATE FUNCTION sales.archive_lost_reason(p_agency_id uuid, p_reason_id uuid) RETURNS text
+      LANGUAGE plpgsql SECURITY DEFINER
+      SET search_path TO 'pg_catalog'
+      AS $$
+      BEGIN
+        UPDATE sales.lost_reason AS reason
+           SET archived = true, "lockVersion" = reason."lockVersion" + 1
+         WHERE reason.id = p_reason_id AND reason."agencyId" = p_agency_id;
+        IF FOUND THEN
+          RETURN 'ARCHIVED';
+        END IF;
+        RETURN 'NOT_FOUND';
+      END
+      $$;
+
+    REVOKE EXECUTE ON FUNCTION sales.upsert_lost_reason(uuid, uuid, bigint, text, integer) FROM PUBLIC;
+    REVOKE EXECUTE ON FUNCTION sales.archive_lost_reason(uuid, uuid) FROM PUBLIC;
+    GRANT EXECUTE ON FUNCTION sales.upsert_lost_reason(uuid, uuid, bigint, text, integer) TO travelos_admin_runtime;
+    GRANT EXECUTE ON FUNCTION sales.archive_lost_reason(uuid, uuid) TO travelos_admin_runtime;
   `);
 
   pgm.sql(String.raw`

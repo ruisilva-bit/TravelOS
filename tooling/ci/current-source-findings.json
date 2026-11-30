@@ -227,6 +227,13 @@
       "rationale": "Credential-handling field, comparison, or generated secret; no embedded secret value."
     },
     {
+      "path": "apps/worker/test/trip-dates-task.test.ts",
+      "rule": "email-address",
+      "lineSha256": "3fb49887fc586b8d04d6fd8bd0bb06761946bd7fe4a3e0072a352ffbff50e91e",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a reserved example address; no real-person data."
+    },
+    {
       "path": "packages/auth-adapters/src/realm.ts",
       "rule": "secret-assignment",
       "lineSha256": "12a7af7613c7ef9019a01d447d49aeeaf554055fc0313f0ad7c0642a46963a09",
@@ -545,6 +552,13 @@
       "path": "tests/integration/agency-profile.test.ts",
       "rule": "email-address",
       "lineSha256": "572f11c7d7136dd0830d4551ae98b2b44967d23dd25560d324e1e070fcfdb8ee",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a reserved example address; no real-person data."
+    },
+    {
+      "path": "tests/integration/pipeline-hooks.test.ts",
+      "rule": "email-address",
+      "lineSha256": "8ca6bb8232923db3519e9f21d7294234b77aa1857785e25f79696425da4798d5",
       "category": "SYNTHETIC_TEST_FIXTURE",
       "rationale": "Test fixture uses a reserved example address; no real-person data."
     },

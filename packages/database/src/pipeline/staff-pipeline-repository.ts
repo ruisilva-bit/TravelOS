@@ -10,6 +10,7 @@ import {
   type PipelineRepository,
   type PipelineStageView,
   type PipelineStageInput,
+  type PipelineLostReasonInput,
   type PipelineEvent,
   type OpaqueId,
   type StaffAuthorizationOperationProof,
@@ -44,6 +45,37 @@ const resultOf = (rows: readonly { readonly result: string }[]): string => {
   const row = first(rows);
   if (row === null) throw new Error("PostgreSQL returned no pipeline outcome");
   return row.result;
+};
+
+interface LostReasonRow {
+  readonly id: string;
+  readonly label: string;
+  readonly position: number;
+  readonly archived: boolean;
+  readonly lockVersion: string;
+}
+
+const readLostReasons = async (
+  database: Kysely<DatabaseShape>,
+  agencyId: OpaqueId,
+  activeOnly: boolean,
+): Promise<PipelineLostReasonView[]> => {
+  const rows = (
+    await sql<LostReasonRow>`
+      SELECT reason.id::text AS id, reason.label, reason.position, reason.archived,
+             reason."lockVersion"::text AS "lockVersion"
+        FROM sales.lost_reason AS reason
+       WHERE reason."agencyId" = ${agencyId}::uuid AND (NOT ${activeOnly}::boolean OR NOT reason.archived)
+       ORDER BY reason.position
+    `.execute(database)
+  ).rows;
+  return rows.map((reason): PipelineLostReasonView => ({
+    id: asOpaqueId(reason.id),
+    label: reason.label,
+    position: reason.position,
+    archived: reason.archived,
+    lockVersion: BigInt(reason.lockVersion),
+  }));
 };
 
 export const createPostgresPipelineRepository = (
@@ -116,14 +148,7 @@ export const createPostgresPipelineRepository = (
              LIMIT 500
           `.execute(database)
         ).rows;
-        const lostReasons = (
-          await sql<{ id: string; label: string; position: number; archived: boolean }>`
-            SELECT reason.id::text AS id, reason.label, reason.position, reason.archived
-              FROM sales.lost_reason AS reason
-             WHERE reason."agencyId" = ${agencyId}::uuid AND NOT reason.archived
-             ORDER BY reason.position
-          `.execute(database)
-        ).rows;
+        const lostReasons = await readLostReasons(database, agencyId, true);
         return {
           stages: stages.map((stage): PipelineStageView => ({
             id: asOpaqueId(stage.id),
@@ -145,12 +170,7 @@ export const createPostgresPipelineRepository = (
             lostReasonId: lead.lostReasonId === null ? null : asOpaqueId(lead.lostReasonId),
             intakeChannel: lead.intakeChannel,
           })),
-          lostReasons: lostReasons.map((reason): PipelineLostReasonView => ({
-            id: asOpaqueId(reason.id),
-            label: reason.label,
-            position: reason.position,
-            archived: reason.archived,
-          })),
+          lostReasons,
         };
       });
     },
@@ -240,6 +260,38 @@ export const createPostgresPipelineRepository = (
           (
             await sql<{ result: string }>`
               SELECT sales.archive_pipeline_stage(${agencyId}::uuid, ${stageId}::uuid) AS "result"
+            `.execute(database)
+          ).rows,
+        ),
+      );
+    },
+
+    async listLostReasons(agencyId, authorization) {
+      return inTransaction(agencyId, authorization, PERMISSIONS.VIEW, async (database) =>
+        readLostReasons(database, agencyId, false),
+      );
+    },
+
+    async upsertLostReason(agencyId, input: PipelineLostReasonInput, authorization) {
+      return inTransaction(agencyId, authorization, PERMISSIONS.SETTINGS, async (database) =>
+        resultOf(
+          (
+            await sql<{ result: string }>`
+              SELECT sales.upsert_lost_reason(${agencyId}::uuid, ${input.reasonId}::uuid,
+                ${input.expectedLockVersion === null ? null : input.expectedLockVersion.toString()}::bigint,
+                ${input.label}, ${input.position}::integer) AS "result"
+            `.execute(database)
+          ).rows,
+        ),
+      );
+    },
+
+    async archiveLostReason(agencyId, reasonId, authorization) {
+      return inTransaction(agencyId, authorization, PERMISSIONS.SETTINGS, async (database) =>
+        resultOf(
+          (
+            await sql<{ result: string }>`
+              SELECT sales.archive_lost_reason(${agencyId}::uuid, ${reasonId}::uuid) AS "result"
             `.execute(database)
           ).rows,
         ),

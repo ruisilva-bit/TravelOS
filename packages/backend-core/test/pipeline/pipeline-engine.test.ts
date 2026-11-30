@@ -10,7 +10,7 @@ import {
   type PipelineStore,
   type StageType,
 } from "../../src/index.js";
-import { asOpaqueId } from "../../src/shared-kernel/opaque-id.js";
+import { asOpaqueId, type OpaqueId } from "../../src/shared-kernel/opaque-id.js";
 
 const agencyId = asOpaqueId("abcdef12-3456-7abc-8def-000000000001");
 const leadId = asOpaqueId("abcdef12-3456-7abc-8def-000000000002");
@@ -120,6 +120,8 @@ const fakeStore = (options: {
   targets?: Partial<Record<PipelineEvent, PipelineStageRecord | null>>;
   staleTimes?: number;
   firstOperational?: PipelineStageRecord | null;
+  tripLead?: OpaqueId | null;
+  reservationsConfirmed?: boolean;
 }) => {
   const state = {
     stageId: options.stageId,
@@ -180,6 +182,12 @@ const fakeStore = (options: {
     },
     async travellerDataComplete() {
       return options.travellers ?? false;
+    },
+    async readLeadForTrip() {
+      return options.tripLead ?? null;
+    },
+    async tripReservationsConfirmed() {
+      return options.reservationsConfirmed ?? false;
     },
   };
   return { store, state };
@@ -342,5 +350,54 @@ describe("createPipelinePort", () => {
       toStageId: null,
     });
     expect(other.state.moves).toEqual([]);
+  });
+});
+
+describe("reservation hook", () => {
+  const tripId = asOpaqueId("abcdef12-3456-7abc-8def-000000000009");
+
+  it("does nothing for a trip without a quote-linked Lead", async () => {
+    const { store, state } = fakeStore({
+      stageId: aguarda.stageId,
+      targets: { RESERVATIONS_CONFIRMED: emViagem },
+    });
+    expect(await createPipelinePort(store, agencyId).onReservationsChanged(tripId)).toEqual({
+      moved: false,
+      reason: "NO_TARGET",
+      toStageId: null,
+    });
+    expect(state.moves).toEqual([]);
+  });
+
+  it("waits until every reservation is confirmed, then applies RESERVATIONS_CONFIRMED forward-only", async () => {
+    const waiting = fakeStore({
+      stageId: aguarda.stageId,
+      tripLead: leadId,
+      reservationsConfirmed: false,
+      targets: { RESERVATIONS_CONFIRMED: emViagem },
+    });
+    expect(await createPipelinePort(waiting.store, agencyId).onReservationsChanged(tripId)).toEqual(
+      {
+        moved: false,
+        reason: "PREREQUISITES_PENDING",
+        toStageId: null,
+      },
+    );
+
+    const confirmed = fakeStore({
+      stageId: aguarda.stageId,
+      tripLead: leadId,
+      reservationsConfirmed: true,
+      targets: { RESERVATIONS_CONFIRMED: emViagem },
+    });
+    expect(
+      await createPipelinePort(confirmed.store, agencyId).onReservationsChanged(tripId),
+    ).toMatchObject({
+      moved: true,
+      toStageId: emViagem.stageId,
+    });
+    expect(confirmed.state.moves).toEqual([
+      { toStageId: emViagem.stageId, reason: "RESERVATIONS_CONFIRMED" },
+    ]);
   });
 });

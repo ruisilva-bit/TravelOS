@@ -138,6 +138,36 @@ export const createSqlPipelineStore = (database: Kysely<DatabaseShape>): Pipelin
     return updated.rows.length === 1 ? "RECORDED" : "STALE";
   },
 
+  async readLeadForTrip(agencyId, tripId) {
+    const row = first(
+      (
+        await sql<{ leadId: string }>`
+          SELECT quote."leadId"::text AS "leadId"
+            FROM sales.quote AS quote
+           WHERE quote."agencyId" = ${agencyId}::uuid AND quote."convertedTripId" = ${tripId}::uuid
+           ORDER BY quote."createdAt", quote.id
+           LIMIT 1
+        `.execute(database)
+      ).rows,
+    );
+    return row === null ? null : asOpaqueId(row.leadId);
+  },
+
+  async tripReservationsConfirmed(agencyId, tripId) {
+    const counts = first(
+      (
+        await sql<{ total: number; confirmed: number }>`
+          SELECT count(*)::integer AS total,
+                 (count(*) FILTER (WHERE reservation.state = 'CONFIRMED'
+                                     AND btrim(reservation."supplierReference") <> ''))::integer AS confirmed
+            FROM trip_ops.reservation AS reservation
+           WHERE reservation."agencyId" = ${agencyId}::uuid AND reservation."tripId" = ${tripId}::uuid
+        `.execute(database)
+      ).rows,
+    );
+    return counts !== null && counts.total > 0 && counts.total === counts.confirmed;
+  },
+
   // TODO(Task 10): traveller data arrives with Task 10. Until then the READY_FOR_BOOKING rule stays closed.
   async travellerDataComplete() {
     return false;
@@ -200,6 +230,14 @@ export const createWorkerPipelineStore = (database: Kysely<DatabaseShape>): Pipe
 
   async recordDepositReceived() {
     throw new Error("The worker never records deposits");
+  },
+
+  async readLeadForTrip() {
+    throw new Error("The worker never evaluates trip reservations");
+  },
+
+  async tripReservationsConfirmed() {
+    throw new Error("The worker never evaluates trip reservations");
   },
 
   // TODO(Task 10): see createSqlPipelineStore.

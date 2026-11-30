@@ -42,6 +42,15 @@ export interface PipelineLostReasonView {
   readonly label: string;
   readonly position: number;
   readonly archived: boolean;
+  readonly lockVersion: bigint;
+}
+
+export interface PipelineLostReasonInput {
+  readonly reasonId: OpaqueId;
+  /** null creates the reason; otherwise it must still be at this lock version. */
+  readonly expectedLockVersion: bigint | null;
+  readonly label: string;
+  readonly position: number;
 }
 
 export interface PipelineBoardLead {
@@ -120,6 +129,20 @@ export interface PipelineRepository {
     stageId: OpaqueId | null,
     authorization: StaffAuthorizationOperationProof,
   ): Promise<string>;
+  listLostReasons(
+    agencyId: OpaqueId,
+    authorization: StaffAuthorizationOperationProof,
+  ): Promise<readonly PipelineLostReasonView[]>;
+  upsertLostReason(
+    agencyId: OpaqueId,
+    input: PipelineLostReasonInput,
+    authorization: StaffAuthorizationOperationProof,
+  ): Promise<string>;
+  archiveLostReason(
+    agencyId: OpaqueId,
+    reasonId: OpaqueId,
+    authorization: StaffAuthorizationOperationProof,
+  ): Promise<string>;
 }
 
 export interface StaffPipelineOperations {
@@ -146,6 +169,9 @@ export interface StaffPipelineOperations {
     event: PipelineEvent,
     stageId: OpaqueId | null,
   ): Promise<void>;
+  listLostReasons(cookieHeader: unknown): Promise<readonly PipelineLostReasonView[]>;
+  upsertLostReason(cookieHeader: unknown, input: PipelineLostReasonInput): Promise<void>;
+  archiveLostReason(cookieHeader: unknown, reasonId: OpaqueId): Promise<void>;
 }
 
 export interface StaffPipelineOperationsDependencies extends StaffAuthorizationDependencies {
@@ -168,6 +194,16 @@ export class PipelineStageNotFoundError extends Error {
   constructor() {
     super("Pipeline stage not found");
     this.name = "PipelineStageNotFoundError";
+  }
+}
+
+/** Would leave the Agency without an active stage of some type (spec: at least one stage of each type). */
+export class PipelineLastOfTypeError extends Error {
+  readonly code = "LAST_OF_TYPE" as const;
+
+  constructor() {
+    super("The Agency must keep at least one active stage of each type");
+    this.name = "PipelineLastOfTypeError";
   }
 }
 
@@ -210,6 +246,21 @@ const requireLockVersion = (value: unknown): bigint => {
 };
 
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/u;
+
+const validateLostReasonInput = (input: PipelineLostReasonInput): PipelineLostReasonInput => {
+  const label = typeof input.label === "string" ? input.label.trim() : "";
+  if (label.length < 1 || label.length > 80) invalid("Lost reason label is invalid");
+  if (!Number.isSafeInteger(input.position) || input.position < 1) {
+    invalid("Lost reason position is invalid");
+  }
+  return {
+    reasonId: requireId(input.reasonId, "Lost reason"),
+    expectedLockVersion:
+      input.expectedLockVersion === null ? null : requireLockVersion(input.expectedLockVersion),
+    label,
+    position: input.position,
+  };
+};
 
 const validateStageInput = (input: PipelineStageInput): PipelineStageInput => {
   const name = typeof input.name === "string" ? input.name.trim() : "";
@@ -347,6 +398,7 @@ export const createStaffPipelineOperations = (
       );
       if (outcome === "STALE") throw new PipelineStaleError();
       if (outcome === "NOT_FOUND") throw new PipelineStageNotFoundError();
+      if (outcome === "LAST_OF_TYPE") throw new PipelineLastOfTypeError();
     },
 
     async archiveStage(cookieHeader, stageId) {
@@ -365,6 +417,7 @@ export const createStaffPipelineOperations = (
       if (outcome === "NOT_FOUND") throw new PipelineStageNotFoundError();
       if (outcome === "IN_USE") throw new PipelineStageInUseError("LEADS");
       if (outcome === "AUTOMATION_TARGET") throw new PipelineStageInUseError("AUTOMATION");
+      if (outcome === "LAST_OF_TYPE") throw new PipelineLastOfTypeError();
     },
 
     async setAutomation(cookieHeader, event, stageId) {
@@ -386,6 +439,49 @@ export const createStaffPipelineOperations = (
       );
       if (outcome === "INVALID_STAGE") throw new PipelineStageNotFoundError();
       if (outcome === "INVALID_EVENT") invalid("Pipeline automation event is invalid");
+    },
+
+    async listLostReasons(cookieHeader) {
+      const authorization = await authorizeOperation(
+        dependencies,
+        cookieHeader,
+        null,
+        PIPELINE_PERMISSION_REQUIREMENTS.VIEW,
+      );
+      return dependencies.repository.listLostReasons(agencyOf(authorization), authorization);
+    },
+
+    async upsertLostReason(cookieHeader, input) {
+      const normalized = validateLostReasonInput(input);
+      const authorization = await authorizeOperation(
+        dependencies,
+        cookieHeader,
+        null,
+        PIPELINE_PERMISSION_REQUIREMENTS.SETTINGS,
+      );
+      const outcome = await dependencies.repository.upsertLostReason(
+        agencyOf(authorization),
+        normalized,
+        authorization,
+      );
+      if (outcome === "STALE") throw new PipelineStaleError();
+      if (outcome === "NOT_FOUND") throw new PipelineLostReasonNotFoundError();
+    },
+
+    async archiveLostReason(cookieHeader, reasonId) {
+      const normalizedReasonId = requireId(reasonId, "Lost reason");
+      const authorization = await authorizeOperation(
+        dependencies,
+        cookieHeader,
+        null,
+        PIPELINE_PERMISSION_REQUIREMENTS.SETTINGS,
+      );
+      const outcome = await dependencies.repository.archiveLostReason(
+        agencyOf(authorization),
+        normalizedReasonId,
+        authorization,
+      );
+      if (outcome === "NOT_FOUND") throw new PipelineLostReasonNotFoundError();
     },
   };
   return Object.freeze(operations);

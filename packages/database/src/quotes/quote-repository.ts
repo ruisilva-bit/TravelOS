@@ -45,10 +45,13 @@ import {
   insertFlightItemRows,
   nextSortOrder,
 } from "../trip-operations/staff-trip-workspace-write-operations.js";
+import { createStructuredLogger } from "@travelos/observability";
 import { createTransactionalPipelinePort } from "../pipeline/pipeline-store.js";
 import { createUuidV7 } from "../uuidv7.js";
 
 type DatabaseShape = Record<string, never>;
+
+const log = createStructuredLogger("admin-api");
 
 /** Permission policy per repository command; re-checked inside each transaction. */
 const PERMISSIONS = Object.freeze({
@@ -512,6 +515,84 @@ const lockQuoteOrThrow = async (
 ): Promise<QuoteRecord | null> => {
   const aggregate = await readAggregateRows(database, agencyId, quoteId);
   return aggregate === null ? null : aggregate.quote;
+};
+
+/** The kind of a conversion failure, never its message: messages can carry customer or trip data. */
+const conversionErrorCode = (error: unknown): string => {
+  if (error instanceof QuoteRuleError) return error.code;
+  if (error instanceof OptimisticConflictError) return "OPTIMISTIC_CONFLICT";
+  return "CONVERSION_FAILED";
+};
+
+/**
+ * Converts an ACCEPTED quote into its trip, once. Runs inside the caller's transaction: the staff
+ * command for an explicit conversion, and the customer acceptance for the automatic one.
+ */
+const convertQuoteToTrip = async (
+  database: Kysely<DatabaseShape>,
+  agencyId: OpaqueId,
+  quoteId: OpaqueId,
+): Promise<{
+  readonly outcome: string;
+  readonly tripId: OpaqueId | null;
+  readonly created: boolean;
+}> => {
+  const quote = await lockQuoteOrThrow(database, agencyId, quoteId);
+  if (quote === null) return { outcome: "NOT_FOUND", tripId: null, created: false };
+  if (quote.convertedTripId !== null) {
+    return { outcome: "UPDATED", tripId: quote.convertedTripId, created: false };
+  }
+  if (quote.state !== "ACCEPTED") return { outcome: "INVALID_STATE", tripId: null, created: false };
+  if (quote.startDate === null || quote.endDate === null) {
+    throw new QuoteRuleError("DATES_REQUIRED", "Defina as datas da viagem antes de converter");
+  }
+  // Plan before the first write: a quote that cannot be converted changes nothing.
+  const aggregate = await readAggregateRows(database, agencyId, quoteId);
+  if (aggregate === null) return { outcome: "NOT_FOUND", tripId: null, created: false };
+  const plan = planQuoteTrip(aggregate.quote, aggregate.lines);
+  const tripId = createUuidV7();
+  await sql`
+    INSERT INTO "trip_ops"."trip" ("id", "agencyId", "title", "startDate", "endDate", "state")
+    VALUES (${tripId}::uuid, ${agencyId}::uuid, ${quote.title}, ${quote.startDate}::date, ${quote.endDate}::date, 'DRAFT')
+  `.execute(database);
+  const primary = first(
+    (
+      await sql<{ personId: string }>`
+        SELECT link."personId"::text AS "personId"
+          FROM "crm"."customer_person" AS link
+         WHERE link."agencyId" = ${agencyId}::uuid AND link."customerId" = ${quote.customerId}::uuid
+           AND link."isPrimary"
+         LIMIT 1
+      `.execute(database)
+    ).rows,
+  );
+  if (primary !== null) {
+    await sql`
+      INSERT INTO "trip_ops"."trip_traveller" ("id", "agencyId", "tripId", "personId", "role")
+      VALUES (${createUuidV7()}::uuid, ${agencyId}::uuid, ${tripId}::uuid, ${primary.personId}::uuid, 'PRIMARY_TRAVELLER')
+    `.execute(database);
+  }
+  const linked = outcomeOf(
+    (
+      await sql<{ result: string }>`
+        SELECT sales.link_quote_trip(${agencyId}::uuid, ${quoteId}::uuid, ${tripId}::uuid) AS "result"
+      `.execute(database)
+    ).rows,
+  );
+  if (linked === "ALREADY_CONVERTED") throw new OptimisticConflictError();
+  if (linked !== "UPDATED") assertQuoteWriteOutcome(linked);
+  await writePlannedTripItems(
+    database,
+    asOpaqueId(agencyId),
+    asOpaqueId(tripId),
+    aggregate.quote,
+    plan,
+  );
+  // The accepted Lead moves on to the first operational stage once its trip exists.
+  await createTransactionalPipelinePort(database, asOpaqueId(agencyId)).enterOperationalStage(
+    aggregate.quote.leadId,
+  );
+  return { outcome: "UPDATED", tripId: asOpaqueId(tripId), created: true };
 };
 
 export const createPostgresQuoteRepository = (
@@ -1055,68 +1136,9 @@ export const createPostgresQuoteRepository = (
     },
 
     async convertToTrip(agencyId, quoteId, authorization) {
-      return inTransaction(agencyId, authorization, PERMISSIONS.CONVERT, async (database) => {
-        const quote = await lockQuoteOrThrow(database, agencyId, quoteId);
-        if (quote === null) return { outcome: "NOT_FOUND", tripId: null, created: false };
-        if (quote.convertedTripId !== null) {
-          return { outcome: "UPDATED", tripId: quote.convertedTripId, created: false };
-        }
-        if (quote.state !== "ACCEPTED")
-          return { outcome: "INVALID_STATE", tripId: null, created: false };
-        if (quote.startDate === null || quote.endDate === null) {
-          throw new QuoteRuleError(
-            "DATES_REQUIRED",
-            "Defina as datas da viagem antes de converter",
-          );
-        }
-        // Plan before the first write: a quote that cannot be converted changes nothing.
-        const aggregate = await readAggregateRows(database, agencyId, quoteId);
-        if (aggregate === null) return { outcome: "NOT_FOUND", tripId: null, created: false };
-        const plan = planQuoteTrip(aggregate.quote, aggregate.lines);
-        const tripId = createUuidV7();
-        await sql`
-          INSERT INTO "trip_ops"."trip" ("id", "agencyId", "title", "startDate", "endDate", "state")
-          VALUES (${tripId}::uuid, ${agencyId}::uuid, ${quote.title}, ${quote.startDate}::date, ${quote.endDate}::date, 'DRAFT')
-        `.execute(database);
-        const primary = first(
-          (
-            await sql<{ personId: string }>`
-              SELECT link."personId"::text AS "personId"
-                FROM "crm"."customer_person" AS link
-               WHERE link."agencyId" = ${agencyId}::uuid AND link."customerId" = ${quote.customerId}::uuid
-                 AND link."isPrimary"
-               LIMIT 1
-            `.execute(database)
-          ).rows,
-        );
-        if (primary !== null) {
-          await sql`
-            INSERT INTO "trip_ops"."trip_traveller" ("id", "agencyId", "tripId", "personId", "role")
-            VALUES (${createUuidV7()}::uuid, ${agencyId}::uuid, ${tripId}::uuid, ${primary.personId}::uuid, 'PRIMARY_TRAVELLER')
-          `.execute(database);
-        }
-        const linked = outcomeOf(
-          (
-            await sql<{ result: string }>`
-              SELECT sales.link_quote_trip(${agencyId}::uuid, ${quoteId}::uuid, ${tripId}::uuid) AS "result"
-            `.execute(database)
-          ).rows,
-        );
-        if (linked === "ALREADY_CONVERTED") throw new OptimisticConflictError();
-        if (linked !== "UPDATED") assertQuoteWriteOutcome(linked);
-        await writePlannedTripItems(
-          database,
-          asOpaqueId(agencyId),
-          asOpaqueId(tripId),
-          aggregate.quote,
-          plan,
-        );
-        // The accepted Lead moves on to the first operational stage once its trip exists.
-        await createTransactionalPipelinePort(database, asOpaqueId(agencyId)).enterOperationalStage(
-          aggregate.quote.leadId,
-        );
-        return { outcome: "UPDATED", tripId: asOpaqueId(tripId), created: true };
-      });
+      return inTransaction(agencyId, authorization, PERMISSIONS.CONVERT, (database) =>
+        convertQuoteToTrip(database, agencyId, quoteId),
+      );
     },
 
     async readQuoteShare(tokenHash): Promise<QuoteSharedRecord | null> {
@@ -1175,8 +1197,9 @@ export const createPostgresQuoteRepository = (
             if (outcome === "ACCEPTED") {
               const accepted = first(
                 (
-                  await sql<{ agencyId: string; leadId: string }>`
-                    SELECT quote."agencyId"::text AS "agencyId", quote."leadId"::text AS "leadId"
+                  await sql<{ agencyId: string; leadId: string; quoteId: string }>`
+                    SELECT quote."agencyId"::text AS "agencyId", quote."leadId"::text AS "leadId",
+                           quote."id"::text AS "quoteId"
                       FROM "sales"."quote_share_link" AS link
                       JOIN "sales"."quote" AS quote
                         ON quote."id" = link."quoteId" AND quote."agencyId" = link."agencyId"
@@ -1185,10 +1208,28 @@ export const createPostgresQuoteRepository = (
                 ).rows,
               );
               if (accepted === null) throw new Error("Accepted quote has no share link");
-              await createTransactionalPipelinePort(
-                database,
-                asOpaqueId(accepted.agencyId),
-              ).applyEvent(asOpaqueId(accepted.leadId), "CUSTOMER_ACCEPTED", "CUSTOMER_LINK");
+              const acceptedAgency = asOpaqueId(accepted.agencyId);
+              await createTransactionalPipelinePort(database, acceptedAgency).applyEvent(
+                asOpaqueId(accepted.leadId),
+                "CUSTOMER_ACCEPTED",
+                "CUSTOMER_LINK",
+              );
+              // Accepting creates the trip. The conversion runs under a savepoint: if it fails, only the
+              // conversion rolls back, the acceptance still commits and the Lead stays in Aceite. Only
+              // the failure kind is logged, so no customer or trip data reaches the log.
+              await sql`SAVEPOINT quote_trip_conversion`.execute(database);
+              try {
+                await convertQuoteToTrip(database, acceptedAgency, asOpaqueId(accepted.quoteId));
+                await sql`RELEASE SAVEPOINT quote_trip_conversion`.execute(database);
+              } catch (error) {
+                await sql`ROLLBACK TO SAVEPOINT quote_trip_conversion`.execute(database);
+                await sql`RELEASE SAVEPOINT quote_trip_conversion`.execute(database);
+                log({
+                  action: "quote_trip_conversion",
+                  outcome: "FAILED",
+                  errorCode: conversionErrorCode(error),
+                });
+              }
             }
             return outcome;
           }),

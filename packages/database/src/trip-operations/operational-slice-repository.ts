@@ -24,6 +24,7 @@ import { sql, type Kysely } from "kysely";
 
 import type { PostgresPersistence } from "../postgres/postgres-persistence.js";
 import { lockStaffAuthorizationSnapshotInTransaction } from "../staff-access/staff-access-repository.js";
+import { createTransactionalPipelinePort } from "../pipeline/pipeline-store.js";
 import { createUuidV7 } from "../uuidv7.js";
 
 type DatabaseShape = Record<string, never>;
@@ -806,6 +807,11 @@ class PostgresOperationalSliceRepository implements OperationalSliceRepository {
           VALUES (${reservationId}::uuid, ${input.agencyId}::uuid, ${tripId}::uuid, ${input.reservation.supplierName.trim()},
                   ${input.reservation.supplierReference.trim()}, ${input.reservation.customerBookingReference}, ${input.reservation.state})
         `.execute(database);
+          // Every reservation write runs the pipeline hook in this transaction.
+          await createTransactionalPipelinePort(
+            database,
+            asOpaqueId(input.agencyId),
+          ).onReservationsChanged(asOpaqueId(tripId));
           await sql`
           INSERT INTO "trip_ops"."reservation_item_link"
             ("agencyId", "tripId", "reservationId", "itineraryItemId", "linkRole")

@@ -50,6 +50,10 @@ export interface PipelineStore {
     leadId: OpaqueId,
     expectedLockVersion: bigint,
   ): Promise<DepositOutcome>;
+  /** The Lead whose accepted quote produced this trip; null for a trip without a quote. */
+  readLeadForTrip(agencyId: OpaqueId, tripId: OpaqueId): Promise<OpaqueId | null>;
+  /** True when the trip has reservations and every one is CONFIRMED with a supplier reference. */
+  tripReservationsConfirmed(agencyId: OpaqueId, tripId: OpaqueId): Promise<boolean>;
   /**
    * Whether every traveller of the linked trip has supplied their data. Task 10 captures that data.
    * TODO(Task 10): replace the constant false with the real check. Until then READY_FOR_BOOKING never fires.
@@ -78,6 +82,11 @@ export interface PipelinePort {
   markDepositReceived(leadId: OpaqueId): Promise<PipelineApplyOutcome>;
   /** After a trip is created for an accepted quote: GANHO moves to the first EM_OPERACAO stage. */
   enterOperationalStage(leadId: OpaqueId): Promise<PipelineApplyOutcome>;
+  /**
+   * Called in the transaction of every reservation write. When the trip's reservations are all confirmed,
+   * RESERVATIONS_CONFIRMED applies to the trip's Lead (forward-only, like every automation).
+   */
+  onReservationsChanged(tripId: OpaqueId): Promise<PipelineApplyOutcome>;
 }
 
 export class PipelineConflictError extends Error {
@@ -161,6 +170,14 @@ export const createPipelinePort = (store: PipelineStore, agencyId: OpaqueId): Pi
         return applyEvent(leadId, "READY_FOR_BOOKING", "AUTOMATIC");
       }
       throw new PipelineConflictError();
+    },
+    async onReservationsChanged(tripId) {
+      const leadId = await store.readLeadForTrip(agencyId, tripId);
+      if (leadId === null) return notMoved("NO_TARGET");
+      if (!(await store.tripReservationsConfirmed(agencyId, tripId))) {
+        return notMoved("PREREQUISITES_PENDING");
+      }
+      return applyEvent(leadId, "RESERVATIONS_CONFIRMED", "AUTOMATIC");
     },
     async enterOperationalStage(leadId) {
       const lead = await store.readLead(agencyId, leadId);

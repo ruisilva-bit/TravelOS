@@ -480,3 +480,99 @@ describe("pipeline PostgreSQL privileges", () => {
     expect(deleteCode).toBe("42501");
   });
 });
+
+describe("stage type guard and lost reason administration", () => {
+  const outcomeOf = async (call: string, params: unknown[]): Promise<string> =>
+    (await adminQuery<{ outcome: string }>(`SELECT ${call} AS outcome`, params))[0]!.outcome;
+
+  it("keeps at least one active stage of every type on upsert and archive", async () => {
+    const extra = randomUuid();
+    const novo = await stageIdByName(secondAgencyId, "Novo pedido");
+    expect(
+      await outcomeOf(
+        `sales.upsert_pipeline_stage($1::uuid, $2::uuid, NULL, 'Teste novo', '#123456', 13, 'NOVO')`,
+        [secondAgencyId, extra],
+      ),
+    ).toBe("CREATED");
+
+    // Novo pedido is no longer the only NOVO stage, so it may change type.
+    const [novoRow] = await adminQuery<{ lockVersion: string }>(
+      `SELECT "lockVersion"::text AS "lockVersion" FROM sales.pipeline_stage WHERE id = $1::uuid`,
+      [novo],
+    );
+    expect(
+      await outcomeOf(
+        `sales.upsert_pipeline_stage($1::uuid, $2::uuid, $3::bigint, 'Novo pedido', '#2563eb', 1, 'EM_TRABALHO')`,
+        [secondAgencyId, novo, novoRow!.lockVersion],
+      ),
+    ).toBe("UPDATED");
+
+    // The extra stage is now the only active NOVO stage: it can neither change type nor be archived.
+    expect(
+      await outcomeOf(
+        `sales.upsert_pipeline_stage($1::uuid, $2::uuid, 1::bigint, 'Teste novo', '#123456', 13, 'EM_TRABALHO')`,
+        [secondAgencyId, extra],
+      ),
+    ).toBe("LAST_OF_TYPE");
+    expect(
+      await outcomeOf(`sales.archive_pipeline_stage($1::uuid, $2::uuid)`, [secondAgencyId, extra]),
+    ).toBe("LAST_OF_TYPE");
+    const rows = await adminQuery<{ type: string }>(
+      `SELECT type FROM sales.pipeline_stage WHERE id = $1::uuid`,
+      [extra],
+    );
+    expect(rows).toEqual([{ type: "NOVO" }]);
+  });
+
+  it("creates, compares and archives lost reasons", async () => {
+    const reason = randomUuid();
+    expect(
+      await outcomeOf(`sales.upsert_lost_reason($1::uuid, $2::uuid, NULL, 'Motivo novo', 6)`, [
+        secondAgencyId,
+        reason,
+      ]),
+    ).toBe("CREATED");
+    expect(
+      await outcomeOf(
+        `sales.upsert_lost_reason($1::uuid, $2::uuid, 7::bigint, 'Motivo editado', 6)`,
+        [secondAgencyId, reason],
+      ),
+    ).toBe("STALE");
+    expect(
+      await outcomeOf(
+        `sales.upsert_lost_reason($1::uuid, $2::uuid, 1::bigint, 'Motivo editado', 6)`,
+        [secondAgencyId, reason],
+      ),
+    ).toBe("UPDATED");
+    expect(
+      await outcomeOf(
+        `sales.upsert_lost_reason($1::uuid, $2::uuid, 1::bigint, 'Motivo antigo', 6)`,
+        [secondAgencyId, reason],
+      ),
+    ).toBe("STALE");
+    expect(
+      await outcomeOf(`sales.archive_lost_reason($1::uuid, $2::uuid)`, [secondAgencyId, reason]),
+    ).toBe("ARCHIVED");
+    expect(
+      await outcomeOf(`sales.archive_lost_reason($1::uuid, $2::uuid)`, [
+        secondAgencyId,
+        randomUuid(),
+      ]),
+    ).toBe("NOT_FOUND");
+  });
+
+  it("seeds only UUIDv7 identifiers for the default stages and lost reasons", async () => {
+    const rows = await adminQuery<{ bad: string }>(
+      `SELECT (
+         (SELECT count(*) FROM sales.pipeline_stage AS stage
+           WHERE stage."agencyId" = $1::uuid AND stage.name = ANY($2::text[])
+             AND stage.id::text !~ '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+         + (SELECT count(*) FROM sales.lost_reason AS reason
+             WHERE reason."agencyId" = $1::uuid AND reason.label = ANY($3::text[])
+               AND reason.id::text !~ '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+       )::text AS bad`,
+      [secondAgencyId, DEFAULT_STAGES.map(([name]) => name), DEFAULT_LOST_REASONS],
+    );
+    expect(rows[0]?.bad).toBe("0");
+  });
+});

@@ -24,11 +24,11 @@
     },
     {
       "file": "0006_pipeline.cjs",
-      "sha256": "9a56f09069bfb818f20c23ef2d41e86291b5d941ce4a41b9166d5cf6ab78435f"
+      "sha256": "671c7432d3aa68777fe279909f82322328996160365149b8de33dbc0a4d6c103"
     },
     {
       "file": "0007_pipeline_jobs.cjs",
-      "sha256": "4ba8b8649275eeb50d872794d49493f63ead345f5e9c99ca00e678f9728bdd53"
+      "sha256": "3dce76035e0e664357a220e149969d24ffd00a27e6cdba66a4a807c5a4f01c0c"
     }
   ]
 }
