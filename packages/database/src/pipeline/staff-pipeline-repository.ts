@@ -1,4 +1,7 @@
 import {
+  LeadNotFoundError,
+  PipelineStageNotFoundError,
+  PipelineStaleError,
   asOpaqueId,
   createPipelinePort,
   createStaffPipelineOperations,
@@ -214,7 +217,7 @@ export const createPostgresPipelineRepository = (
           RETURNING lead.id::text AS "leadId"
         `.execute(database);
         if (set.rows.length !== 1) return "STALE";
-        return store.moveStage({
+        const moved = await store.moveStage({
           agencyId,
           leadId,
           expectedLockVersion: expectedLockVersion + 1n,
@@ -223,6 +226,12 @@ export const createPostgresPipelineRepository = (
           staffPrincipalId: authorization.session.staffPrincipalId,
           reason: note,
         });
+        if (moved === "MOVED" || moved === "UNCHANGED") return moved;
+        // The reason was written above in this transaction. Throwing rolls that write back with the
+        // failed move, so a Lead never keeps a lost reason without its stage change.
+        if (moved === "STALE") throw new PipelineStaleError();
+        if (moved === "NOT_FOUND") throw new LeadNotFoundError();
+        throw new PipelineStageNotFoundError();
       });
     },
 

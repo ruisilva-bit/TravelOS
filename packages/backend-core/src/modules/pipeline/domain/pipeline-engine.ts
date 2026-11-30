@@ -29,8 +29,11 @@ export const PIPELINE_EVENTS = [
 ] as const;
 export type PipelineEvent = (typeof PIPELINE_EVENTS)[number];
 
-/** Who caused the change. STAFF moves come from the board; the others come from the system or a customer link. */
+/** Who caused the change. Staff moves are not automation: they go straight to the protected move. */
 export type PipelineActor = "STAFF" | "AUTOMATIC" | "CUSTOMER_LINK";
+
+/** The actors the decision rules apply to. */
+export type AutomationActor = Exclude<PipelineActor, "STAFF">;
 
 /**
  * NO_TARGET: the event has no target stage in this Agency. CLOSED: the card is in CONCLUIDO.
@@ -38,7 +41,7 @@ export type PipelineActor = "STAFF" | "AUTOMATIC" | "CUSTOMER_LINK";
  * FORWARD and CUSTOMER_ACTION: the move is allowed.
  */
 export type MoveDecisionReason =
-  "FORWARD" | "CUSTOMER_ACTION" | "BACKWARD_BLOCKED" | "CLOSED" | "NO_TARGET";
+  "FORWARD" | "CUSTOMER_ACTION" | "RESEND" | "BACKWARD_BLOCKED" | "CLOSED" | "NO_TARGET";
 
 export interface PipelineStagePoint {
   readonly stageId: string;
@@ -50,7 +53,7 @@ export interface MoveDecisionInput {
   readonly current: PipelineStagePoint;
   readonly target: PipelineStagePoint | null;
   readonly event: PipelineEvent;
-  readonly actor: PipelineActor;
+  readonly actor: AutomationActor;
 }
 
 export interface MoveDecision {
@@ -61,27 +64,22 @@ export interface MoveDecision {
 /**
  * Rules:
  * - No target stage: nothing moves.
- * - STAFF: the board may move a card in any direction; a move to the same stage is a no-op.
  * - CONCLUIDO is closed to automations and customer actions (a late acceptance does not reopen it).
  * - CUSTOMER_LINK: any other stage may move, including backwards (a customer can ask for changes).
+ * - QUOTE_SENT from an EM_TRABALHO stage (a card sent back for rework, e.g. "A reformular") may move
+ *   backwards to the send stage: the RESEND reason.
  * - AUTOMATIC: only a target strictly after the current position moves the card.
- * A move to the same stage is never a move: it reports BACKWARD_BLOCKED for non-staff actors.
+ * A move to the same stage is never a move: it reports BACKWARD_BLOCKED.
  */
 export const decideMove = (input: MoveDecisionInput): MoveDecision => {
-  const { current, target, actor } = input;
+  const { current, target, event, actor } = input;
   if (target === null) return { move: false, reason: "NO_TARGET" };
-  if (actor === "STAFF") {
-    return target.stageId === current.stageId
-      ? { move: false, reason: "BACKWARD_BLOCKED" }
-      : { move: true, reason: "FORWARD" };
-  }
+  if (target.stageId === current.stageId) return { move: false, reason: "BACKWARD_BLOCKED" };
   if (current.type === "CONCLUIDO") return { move: false, reason: "CLOSED" };
-  if (actor === "CUSTOMER_LINK") {
-    return target.stageId === current.stageId
-      ? { move: false, reason: "BACKWARD_BLOCKED" }
-      : { move: true, reason: "CUSTOMER_ACTION" };
+  if (actor === "CUSTOMER_LINK") return { move: true, reason: "CUSTOMER_ACTION" };
+  if (target.position > current.position) return { move: true, reason: "FORWARD" };
+  if (event === "QUOTE_SENT" && current.type === "EM_TRABALHO") {
+    return { move: true, reason: "RESEND" };
   }
-  return target.position > current.position
-    ? { move: true, reason: "FORWARD" }
-    : { move: false, reason: "BACKWARD_BLOCKED" };
+  return { move: false, reason: "BACKWARD_BLOCKED" };
 };

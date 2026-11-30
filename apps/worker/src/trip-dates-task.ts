@@ -1,14 +1,17 @@
 // Daily trip-date sweep: runs once at start and then every day at 00:10 Europe/Lisbon. It moves the
-// cards of trips that start today or have ended, and tags quotes that wait too long for the customer.
-// It logs counts only, never names, customers or quote numbers.
+// cards of trips that have started (catching up after an outage) or have ended, and tags quotes that
+// wait too long for the customer. It logs counts and failure kinds only, never names, customers or
+// quote numbers.
 
 export const TRIP_DATES_TIME_ZONE = "Europe/Lisbon";
 export const TRIP_DATES_MINUTE_OF_DAY = 10;
+/** A run that fails, or that failed for some Leads, is retried after this delay rather than on every tick. */
+export const TRIP_DATES_RETRY_MS = 15 * 60 * 1000;
 
 export interface TripDatesPort {
   readonly runTripDates: (
     today: string,
-  ) => Promise<{ readonly started: number; readonly ended: number }>;
+  ) => Promise<{ readonly started: number; readonly ended: number; readonly failed: number }>;
   readonly runFollowUpTags: (today: string) => Promise<number>;
 }
 
@@ -48,36 +51,57 @@ export const localDateAndMinute = (
 
 export const createTripDatesTask = (options: TripDatesTaskOptions): TripDatesTask => {
   const timeZone = options.timeZone ?? TRIP_DATES_TIME_ZONE;
-  // The first tick is always due, so a freshly started worker sweeps at once.
-  let lastRunDate: string | null = null;
+  // The Lisbon date whose sweep completed. Only a fully successful run sets it.
+  let doneDate: string | null = null;
+  // Earliest instant of the next attempt after a failed or partly failed run.
+  let retryAt = Number.NEGATIVE_INFINITY;
   let inFlight: Promise<void> | null = null;
 
   const run = async (today: string): Promise<void> => {
+    let succeeded = true;
     try {
       const trips = await options.port.runTripDates(today);
-      const followUps = await options.port.runFollowUpTags(today);
+      if (trips.failed > 0) succeeded = false;
       options.log({
         action: "trip_dates",
-        outcome: "SUCCEEDED",
+        outcome: trips.failed > 0 ? "PARTIAL" : "SUCCEEDED",
         startedCount: trips.started,
         endedCount: trips.ended,
-        followUpCount: followUps,
+        failedCount: trips.failed,
       });
     } catch {
-      // The failure kind only: driver messages can carry query text, so they are not logged.
+      succeeded = false;
       options.log({ action: "trip_dates", outcome: "FAILED", errorCode: "DATABASE_UNAVAILABLE" });
+    }
+    // Follow-up tagging runs even when some trip moves failed.
+    try {
+      const followUps = await options.port.runFollowUpTags(today);
+      options.log({ action: "follow_up_tags", outcome: "SUCCEEDED", followUpCount: followUps });
+    } catch {
+      succeeded = false;
+      options.log({
+        action: "follow_up_tags",
+        outcome: "FAILED",
+        errorCode: "DATABASE_UNAVAILABLE",
+      });
+    }
+    if (succeeded) {
+      doneDate = today;
+    } else {
+      retryAt = options.clock() + TRIP_DATES_RETRY_MS;
     }
   };
 
   return {
     tick: async () => {
       if (inFlight !== null) return inFlight;
-      const { date, minute } = localDateAndMinute(options.clock(), timeZone);
-      const due =
-        lastRunDate === null || (lastRunDate !== date && minute >= TRIP_DATES_MINUTE_OF_DAY);
-      if (!due) return;
-      // Recorded before the run, so a failed sweep waits for the next day instead of retrying hot.
-      lastRunDate = date;
+      const now = options.clock();
+      const { date, minute } = localDateAndMinute(now, timeZone);
+      if (doneDate === date) return;
+      // After a completed day the next sweep waits for 00:10 Lisbon time. A worker with no completed run
+      // yet sweeps at once: that is the start-up sweep.
+      if (doneDate !== null && minute < TRIP_DATES_MINUTE_OF_DAY) return;
+      if (now < retryAt) return;
       inFlight = run(date).finally(() => {
         inFlight = null;
       });

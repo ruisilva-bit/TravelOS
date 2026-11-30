@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   createPipelinePort,
   decideMove,
+  settleEach,
   PipelineConflictError,
   type PipelineEvent,
   type PipelineLeadRecord,
@@ -94,19 +95,30 @@ describe("decideMove", () => {
   });
 
   it("reports NO_TARGET when the event has no automation target, for every actor", () => {
-    for (const actor of ["AUTOMATIC", "CUSTOMER_LINK", "STAFF"] as const) {
+    for (const actor of ["AUTOMATIC", "CUSTOMER_LINK"] as const) {
       expect(
         decideMove({ current: novo, target: null, event: "TRIP_DOCS_PUBLISHED", actor }),
       ).toEqual({ move: false, reason: "NO_TARGET" });
     }
   });
 
-  it("does not gate staff moves: any different stage is allowed, even out of CONCLUIDO", () => {
+  it("lets a quote that is sent again move a card back from EM_TRABALHO to the send stage (RESEND)", () => {
     expect(
-      decideMove({ current: concluida, target: novo, event: "MARKED_LOST", actor: "STAFF" }),
-    ).toEqual({ move: true, reason: "FORWARD" });
+      decideMove({
+        current: reformular,
+        target: proposta,
+        event: "QUOTE_SENT",
+        actor: "AUTOMATIC",
+      }),
+    ).toEqual({ move: true, reason: "RESEND" });
+  });
+
+  it("does not move backwards for any other event from EM_TRABALHO, nor for a send from a later stage", () => {
     expect(
-      decideMove({ current: aceite, target: aceite, event: "MARKED_LOST", actor: "STAFF" }),
+      decideMove({ current: reformular, target: novo, event: "QUOTE_CREATED", actor: "AUTOMATIC" }),
+    ).toEqual({ move: false, reason: "BACKWARD_BLOCKED" });
+    expect(
+      decideMove({ current: aceite, target: proposta, event: "QUOTE_SENT", actor: "AUTOMATIC" }),
     ).toEqual({ move: false, reason: "BACKWARD_BLOCKED" });
   });
 });
@@ -399,5 +411,17 @@ describe("reservation hook", () => {
     expect(confirmed.state.moves).toEqual([
       { toStageId: emViagem.stageId, reason: "RESERVATIONS_CONFIRMED" },
     ]);
+  });
+});
+
+describe("settleEach", () => {
+  it("keeps going after a failing item and counts both outcomes", async () => {
+    const seen: string[] = [];
+    const result = await settleEach(["a", "b", "c"], async (item) => {
+      seen.push(item);
+      if (item === "b") throw new Error("one lead failed");
+    });
+    expect(seen).toEqual(["a", "b", "c"]);
+    expect(result).toEqual({ succeeded: 2, failed: 1 });
   });
 });

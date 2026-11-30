@@ -90,13 +90,32 @@ exports.up = (pgm) => {
     CREATE FUNCTION job_runtime.move_lead_stage_for_job(
       p_agency_id uuid, p_lead_id uuid, p_expected_lock_version bigint, p_to_stage_id uuid, p_reason text
     ) RETURNS text
-      LANGUAGE sql SECURITY DEFINER
+      LANGUAGE plpgsql SECURITY DEFINER
       SET search_path TO 'pg_catalog'
       AS $$
-        SELECT sales.move_lead_stage(p_agency_id, p_lead_id, p_expected_lock_version, p_to_stage_id,
-                                     'AUTOMATIC', NULL, p_reason)
+      BEGIN
+        -- The worker may only move a card to a stage the automation rules name: an event target, or the
+        -- first operational stage (where an accepted trip waits). Anything else is refused.
+        IF NOT EXISTS (
+             SELECT 1 FROM sales.pipeline_automation AS automation
+              WHERE automation."agencyId" = p_agency_id AND automation."stageId" = p_to_stage_id
+           )
+           AND p_to_stage_id IS DISTINCT FROM (
+             SELECT stage.id FROM sales.pipeline_stage AS stage
+              WHERE stage."agencyId" = p_agency_id AND stage.type = 'EM_OPERACAO' AND NOT stage.archived
+              ORDER BY stage.position LIMIT 1
+           ) THEN
+          RETURN 'INVALID_STAGE';
+        END IF;
+        RETURN sales.move_lead_stage(p_agency_id, p_lead_id, p_expected_lock_version, p_to_stage_id,
+                                     'AUTOMATIC', NULL, p_reason);
+      END
       $$;
 
+    -- Every trip that has started by p_today (a catch-up after an outage is included). Leads already
+    -- CONCLUIDO or PERDIDO are left out, and so is a card that is already operational at or past the
+    -- TRIP_STARTED target while its trip is still running. The engine still decides each move; this only
+    -- bounds the scan.
     CREATE FUNCTION job_runtime.list_trip_date_leads(p_today date)
       RETURNS TABLE ("agencyId" uuid, "leadId" uuid, "startDate" date, "endDate" date)
       LANGUAGE sql SECURITY DEFINER
@@ -106,8 +125,23 @@ exports.up = (pgm) => {
           FROM sales.quote AS quote
           JOIN trip_ops.trip AS trip
             ON trip.id = quote."convertedTripId" AND trip."agencyId" = quote."agencyId"
+          JOIN sales.lead AS lead
+            ON lead.id = quote."leadId" AND lead."agencyId" = quote."agencyId"
+          JOIN sales.pipeline_stage AS stage
+            ON stage.id = lead."stageId" AND stage."agencyId" = lead."agencyId"
          WHERE quote."convertedTripId" IS NOT NULL
-           AND (trip."startDate" = p_today OR trip."endDate" < p_today)
+           AND trip."startDate" <= p_today
+           AND stage.type NOT IN ('CONCLUIDO', 'PERDIDO')
+           AND NOT (
+             stage.type = 'EM_OPERACAO' AND trip."endDate" >= p_today
+             AND stage.position >= COALESCE((
+               SELECT target.position FROM sales.pipeline_automation AS automation
+                 JOIN sales.pipeline_stage AS target
+                   ON target.id = automation."stageId" AND target."agencyId" = automation."agencyId"
+                WHERE automation."agencyId" = lead."agencyId" AND automation.event = 'TRIP_STARTED'
+                  AND NOT target.archived
+             ), 2147483647)
+           )
       $$;
 
     CREATE FUNCTION job_runtime.list_follow_up_candidates(p_today date)

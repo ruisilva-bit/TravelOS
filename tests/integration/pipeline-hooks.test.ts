@@ -479,6 +479,16 @@ describe.sequential("pipeline administration and the trip hooks", () => {
     expect(await publicQuotes.acceptPublicQuote(sent.token, "Sem Datas")).toBe("ACCEPTED");
     expect(await tripOfQuote(quote.id)).toBeNull();
     expect(await stageNameOf(lead)).toBe("Aceite");
+
+    // Staff then supplies the dates and converts. Accepted quotes take no header edits, so the dates are
+    // repaired here as the data fix they would be; the conversion itself is the staff command.
+    await queryAsOwner(
+      `UPDATE sales.quote SET "startDate" = '2029-09-01', "endDate" = '2029-09-03' WHERE id = '${quote.id}'::uuid`,
+    );
+    const converted = await quotes.convertToTrip(editorCookie, quote.id as OpaqueId);
+    expect(converted.created).toBe(true);
+    expect(await tripOfQuote(quote.id)).toBe(converted.tripId);
+    expect(await stageNameOf(lead)).toBe("Aguarda pagamento e documentos");
   });
 
   it("applies RESERVATIONS_CONFIRMED only once every reservation of the trip is confirmed", async () => {
@@ -561,5 +571,111 @@ describe.sequential("pipeline administration and the trip hooks", () => {
       `SELECT type FROM sales.pipeline_stage WHERE "agencyId" = ${agency}::uuid AND name = 'Aceite'`,
     );
     expect(aceite).toEqual({ type: "GANHO" });
+  });
+});
+
+describe.sequential("re-send, catch-up, exclusions and worker boundaries", () => {
+  it("re-sending a quote that was sent back for changes moves the card back to Proposta enviada", async () => {
+    const lead = await seedLead(await seedCustomer("Reenvio Round Trip"));
+    const { quoteId } = await sendQuoteFor(lead, { start: "2027-05-01", end: "2027-05-03" });
+    expect(await stageNameOf(lead)).toBe("Proposta enviada");
+
+    await hooks.withPipeline(agencyOpaque, (port) =>
+      port.onCustomerRequestedChanges(asOpaqueId(lead), "Trocar o hotel"),
+    );
+    expect(await stageNameOf(lead)).toBe("A reformular");
+
+    const quoteLock = async (): Promise<bigint> => {
+      const [row] = await queryAsOwner<{ lockVersion: string }>(
+        `SELECT "lockVersion"::text AS "lockVersion" FROM sales.quote WHERE id = '${quoteId}'::uuid`,
+      );
+      return BigInt(row?.lockVersion ?? "0");
+    };
+    const revised = await quotes.reviseQuote(editorCookie, quoteId, await quoteLock());
+    await quotes.sendQuote(editorCookie, quoteId, {
+      expectedLockVersion: revised.quote.lockVersion,
+      expiresAt: null,
+    });
+    expect(await stageNameOf(lead)).toBe("Proposta enviada");
+  });
+
+  it("catches up a trip whose start day passed while the worker was down", async () => {
+    const lead = await seedLead(await seedCustomer("Atraso Sweep"));
+    const { token } = await sendQuoteFor(lead, { start: "2029-07-10", end: "2029-07-12" });
+    expect(await publicQuotes.acceptPublicQuote(token, "Atraso Sweep")).toBe("ACCEPTED");
+    expect(await stageNameOf(lead)).toBe("Aguarda pagamento e documentos");
+
+    // The worker was down on 10 July; the first sweep that runs is on 11 July.
+    await jobs.runTripDates("2029-07-11");
+    expect(await stageNameOf(lead)).toBe("Em viagem");
+  });
+
+  it("the sweep leaves out cards that are closed or lost", async () => {
+    const closed = await seedLead(await seedCustomer("Fechado Sweep"));
+    const { token } = await sendQuoteFor(closed, { start: "2029-08-01", end: "2029-08-03" });
+    expect(await publicQuotes.acceptPublicQuote(token, "Fechado Sweep")).toBe("ACCEPTED");
+    await pipeline.moveCard(editorCookie, asOpaqueId(closed), {
+      expectedLockVersion: await lockOfLead(closed),
+      toStageId: asOpaqueId(await stageIdNamed("Concluída")),
+    });
+
+    const lost = await seedLead(await seedCustomer("Perdido Sweep"));
+    const { token: lostToken } = await sendQuoteFor(lost, {
+      start: "2029-08-01",
+      end: "2029-08-03",
+    });
+    expect(await publicQuotes.acceptPublicQuote(lostToken, "Perdido Sweep")).toBe("ACCEPTED");
+    await pipeline.markLost(editorCookie, asOpaqueId(lost), {
+      expectedLockVersion: await lockOfLead(lost),
+      lostReasonId: asOpaqueId(await lostReasonIdNamed("Desistiu")),
+      note: null,
+    });
+
+    const listed = await queryAs<{ leadId: string }>(
+      WORKER,
+      `SELECT "leadId"::text AS "leadId" FROM job_runtime.list_trip_date_leads('2029-08-02'::date)`,
+    );
+    const ids = listed.map((row) => row.leadId);
+    expect(ids).not.toContain(closed);
+    expect(ids).not.toContain(lost);
+  });
+
+  it("the worker's stage move refuses a stage that no automation names, and accepts a named one", async () => {
+    const lead = await seedLead(await seedCustomer("Worker Stage Guard"));
+    const unnamed = createUuidV7();
+    await pipeline.upsertStage(editorCookie, {
+      stageId: asOpaqueId(unnamed),
+      expectedLockVersion: null,
+      name: "Sem regra",
+      color: "#64748b",
+      position: 14,
+      type: "EM_TRABALHO",
+    });
+    const move = (stageId: string) =>
+      queryAs<{ result: string }>(
+        WORKER,
+        `SELECT job_runtime.move_lead_stage_for_job(${agency}::uuid, '${lead}'::uuid, 1, '${stageId}'::uuid, 'teste') AS result`,
+      );
+    expect((await move(unnamed))[0]?.result).toBe("INVALID_STAGE");
+    expect(await stageNameOf(lead)).toBe("Novo pedido");
+
+    expect((await move(await stageIdNamed("Proposta enviada")))[0]?.result).toBe("MOVED");
+    expect(await stageNameOf(lead)).toBe("Proposta enviada");
+  });
+
+  it("a stale lost-reason command writes nothing: the reason and the stage stay as they were", async () => {
+    const lead = await seedLead(await seedCustomer("Perdido Stale"));
+    await expect(
+      pipeline.markLost(editorCookie, asOpaqueId(lead), {
+        expectedLockVersion: 99n,
+        lostReasonId: asOpaqueId(await lostReasonIdNamed("Preço")),
+        note: null,
+      }),
+    ).rejects.toBeInstanceOf(PipelineStaleError);
+    const [row] = await queryAsOwner<{ reason: string | null }>(
+      `SELECT "lostReasonId"::text AS reason FROM sales.lead WHERE id = '${lead}'::uuid`,
+    );
+    expect(row?.reason).toBeNull();
+    expect(await stageNameOf(lead)).toBe("Novo pedido");
   });
 });

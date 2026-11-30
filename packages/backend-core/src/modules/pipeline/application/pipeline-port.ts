@@ -2,6 +2,7 @@ import type { OpaqueId } from "../../../shared-kernel/opaque-id.js";
 import {
   decideMove,
   type MoveDecisionReason,
+  type AutomationActor,
   type PipelineActor,
   type PipelineEvent,
   type PipelineStagePoint,
@@ -69,11 +70,32 @@ export interface PipelineApplyOutcome {
   readonly toStageId: string | null;
 }
 
+/**
+ * Runs one piece of work per item and keeps going when one fails. Returns how many succeeded and how
+ * many failed; the failure itself is never inspected here, so no data from it leaves this function.
+ */
+export const settleEach = async <Item>(
+  items: readonly Item[],
+  work: (item: Item) => Promise<unknown>,
+): Promise<{ readonly succeeded: number; readonly failed: number }> => {
+  let succeeded = 0;
+  let failed = 0;
+  for (const item of items) {
+    try {
+      await work(item);
+      succeeded += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+  return { succeeded, failed };
+};
+
 export interface PipelinePort {
   applyEvent(
     leadId: OpaqueId,
     event: PipelineEvent,
-    actor: PipelineActor,
+    actor: AutomationActor,
     note?: string | null,
   ): Promise<PipelineApplyOutcome>;
   /** The customer-side request-changes action (arrives with Tasks 8 and 10) applies through this. */
