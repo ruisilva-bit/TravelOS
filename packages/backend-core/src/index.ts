@@ -400,6 +400,9 @@ export {
   type QuoteWarning,
   type QuoteWarningCode,
 } from "./modules/quotes/domain/quote-calculations.js";
+export * from "./modules/pipeline/domain/pipeline-engine.js";
+export * from "./modules/pipeline/application/pipeline-port.js";
+export * from "./modules/pipeline/application/staff-pipeline-operations.js";
 export * from "./modules/quotes/domain/quote-model.js";
 export * from "./modules/quotes/domain/quote-proposal.js";
 export {

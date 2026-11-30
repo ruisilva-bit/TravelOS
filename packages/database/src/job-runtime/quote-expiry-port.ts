@@ -1,27 +1,36 @@
+import { asOpaqueId, createPipelinePort } from "@travelos/backend-core";
 import { sql } from "kysely";
 
+import { createWorkerPipelineStore } from "../pipeline/pipeline-store.js";
 import type { PostgresPersistence } from "../postgres/postgres-persistence.js";
 
 type DatabaseShape = Record<string, never>;
 
 /**
- * Worker-scoped quote expiry. The worker role holds EXECUTE on job_runtime.expire_quotes only; the
- * SECURITY DEFINER function performs the SENT to EXPIRED change and returns the number of quotes.
+ * Worker-scoped quote expiry. In one transaction the SECURITY DEFINER function turns each overdue SENT
+ * quote into EXPIRED and returns its Agency and Lead; the pipeline then moves each Lead to its
+ * QUOTE_EXPIRED target. A failure anywhere rolls back both, so the sweep is retried on the next tick.
  */
 export const createPostgresQuoteExpiryPort = (
   persistence: PostgresPersistence<DatabaseShape>,
 ): { readonly expireQuotes: () => Promise<number> } => ({
   async expireQuotes() {
-    return persistence.withConnection(async (database) => {
-      const row = (
-        await sql<{ readonly expired: number }>`
-          SELECT job_runtime.expire_quotes(now()) AS "expired"
-        `.execute(database)
-      ).rows[0];
-      if (row === undefined || !Number.isSafeInteger(row.expired) || row.expired < 0) {
-        throw new Error("Quote expiry returned no count");
-      }
-      return row.expired;
-    });
+    return persistence.transaction.runInTransaction(async (context) =>
+      persistence.withTransactionContext(context, async (database) => {
+        const rows = (
+          await sql<{ agencyId: string; leadId: string }>`
+            SELECT "agencyId"::text AS "agencyId", "leadId"::text AS "leadId"
+              FROM job_runtime.expire_quotes(now())
+          `.execute(database)
+        ).rows;
+        for (const row of rows) {
+          await createPipelinePort(
+            createWorkerPipelineStore(database),
+            asOpaqueId(row.agencyId),
+          ).applyEvent(asOpaqueId(row.leadId), "QUOTE_EXPIRED", "AUTOMATIC");
+        }
+        return rows.length;
+      }),
+    );
   },
 });

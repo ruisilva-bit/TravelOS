@@ -466,6 +466,7 @@ describe.sequential("PostgreSQL roles, privileges and migration authority", () =
       "0004_quotes",
       "0005_agency_profile",
       "0006_pipeline",
+      "0007_pipeline_jobs",
     ]);
     const initialStatus = await inspectMigrationStatus(targetFor(primaryDatabase), productionChain);
     expect(initialStatus.ledger).toEqual([]);
@@ -490,6 +491,7 @@ describe.sequential("PostgreSQL roles, privileges and migration authority", () =
       "0004_quotes.cjs",
       "0005_agency_profile.cjs",
       "0006_pipeline.cjs",
+      "0007_pipeline_jobs.cjs",
       "checksums.json",
     ]);
     expect((await readChainManifest()).migrations.map(({ file }) => file)).toEqual([
@@ -499,6 +501,7 @@ describe.sequential("PostgreSQL roles, privileges and migration authority", () =
       "0004_quotes.cjs",
       "0005_agency_profile.cjs",
       "0006_pipeline.cjs",
+      "0007_pipeline_jobs.cjs",
     ]);
 
     await createDatabase(baselineDatabase);
@@ -510,6 +513,7 @@ describe.sequential("PostgreSQL roles, privileges and migration authority", () =
       "0004_quotes",
       "0005_agency_profile",
       "0006_pipeline",
+      "0007_pipeline_jobs",
     ]);
     expect(first.ledger.map(({ name }) => name)).toEqual([
       "0001_baseline",
@@ -518,6 +522,7 @@ describe.sequential("PostgreSQL roles, privileges and migration authority", () =
       "0004_quotes",
       "0005_agency_profile",
       "0006_pipeline",
+      "0007_pipeline_jobs",
     ]);
     // One pass, no root Agency needed: nothing seeds an Agency, role or Staff row.
     const counts = await queryAs<{ agencies: string; roles: string; currencies: string }>(
@@ -530,7 +535,7 @@ describe.sequential("PostgreSQL roles, privileges and migration authority", () =
     expect(counts).toEqual([{ agencies: "0", roles: "0", currencies: "4" }]);
     const rerun = await runMigrationChain(targetFor(baselineDatabase), productionChain);
     expect(rerun.appliedMigrations).toEqual([]);
-    expect(rerun.currentVersion).toBe("0006_pipeline");
+    expect(rerun.currentVersion).toBe("0007_pipeline_jobs");
   });
 
   it("fails verification and applies nothing when the baseline is tampered with", async () => {
@@ -561,6 +566,10 @@ describe.sequential("PostgreSQL roles, privileges and migration authority", () =
     await copyFile(
       path.join(productionChain.directory, "0006_pipeline.cjs"),
       path.join(directory, "0006_pipeline.cjs"),
+    );
+    await copyFile(
+      path.join(productionChain.directory, "0007_pipeline_jobs.cjs"),
+      path.join(directory, "0007_pipeline_jobs.cjs"),
     );
     const checksumManifestPath = path.join(directory, "checksums.json");
     await writeFile(checksumManifestPath, `${JSON.stringify(manifest, null, 2)}\n`);

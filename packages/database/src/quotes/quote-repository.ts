@@ -45,6 +45,7 @@ import {
   insertFlightItemRows,
   nextSortOrder,
 } from "../trip-operations/staff-trip-workspace-write-operations.js";
+import { createTransactionalPipelinePort } from "../pipeline/pipeline-store.js";
 import { createUuidV7 } from "../uuidv7.js";
 
 type DatabaseShape = Record<string, never>;
@@ -702,6 +703,11 @@ export const createPostgresQuoteRepository = (
         const aggregate = await readAggregateRows(database, agencyId, asOpaqueId(quoteId));
         if (aggregate === null)
           throw new Error("Quote disappeared during its creating transaction");
+        await createTransactionalPipelinePort(database, asOpaqueId(agencyId)).applyEvent(
+          asOpaqueId(draft.leadId),
+          "QUOTE_CREATED",
+          "AUTOMATIC",
+        );
         return aggregate;
       });
     },
@@ -993,6 +999,11 @@ export const createPostgresQuoteRepository = (
           ).rows,
         );
         assertQuoteWriteOutcome(sent);
+        await createTransactionalPipelinePort(database, asOpaqueId(agencyId)).applyEvent(
+          aggregate.quote.leadId,
+          "QUOTE_SENT",
+          "AUTOMATIC",
+        );
         const createdAt = new Date().toISOString();
         return {
           outcome: "UPDATED",
@@ -1100,6 +1111,10 @@ export const createPostgresQuoteRepository = (
           aggregate.quote,
           plan,
         );
+        // The accepted Lead moves on to the first operational stage once its trip exists.
+        await createTransactionalPipelinePort(database, asOpaqueId(agencyId)).enterOperationalStage(
+          aggregate.quote.leadId,
+        );
         return { outcome: "UPDATED", tripId: asOpaqueId(tripId), created: true };
       });
     },
@@ -1149,15 +1164,34 @@ export const createPostgresQuoteRepository = (
     async acceptQuoteShare(tokenHash, acceptedName) {
       return persistence.transaction
         .runInTransaction(async (context) =>
-          persistence.withTransactionContext(context, async (database) =>
-            outcomeOf(
+          persistence.withTransactionContext(context, async (database) => {
+            const outcome = outcomeOf(
               (
                 await sql<{ result: string }>`
                 SELECT sales.accept_quote_share(${Buffer.from(tokenHash)}, ${acceptedName}) AS "result"
               `.execute(database)
               ).rows,
-            ),
-          ),
+            );
+            if (outcome === "ACCEPTED") {
+              const accepted = first(
+                (
+                  await sql<{ agencyId: string; leadId: string }>`
+                    SELECT quote."agencyId"::text AS "agencyId", quote."leadId"::text AS "leadId"
+                      FROM "sales"."quote_share_link" AS link
+                      JOIN "sales"."quote" AS quote
+                        ON quote."id" = link."quoteId" AND quote."agencyId" = link."agencyId"
+                     WHERE link."tokenHash" = ${Buffer.from(tokenHash)}
+                  `.execute(database)
+                ).rows,
+              );
+              if (accepted === null) throw new Error("Accepted quote has no share link");
+              await createTransactionalPipelinePort(
+                database,
+                asOpaqueId(accepted.agencyId),
+              ).applyEvent(asOpaqueId(accepted.leadId), "CUSTOMER_ACCEPTED", "CUSTOMER_LINK");
+            }
+            return outcome;
+          }),
         )
         .catch((error: unknown) => {
           throw mapPostgresMutationError(error);

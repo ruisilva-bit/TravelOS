@@ -36,6 +36,15 @@ export { createPostgresQuoteRepository } from "./quotes/quote-repository.js";
 export { createPostgresAgencyProfileRepository } from "./agency-profile/agency-profile-repository.js";
 export { createPostgresQuoteExpiryPort } from "./job-runtime/quote-expiry-port.js";
 export {
+  createPostgresPipelineJobPort,
+  type PipelineJobPort,
+} from "./job-runtime/pipeline-job-port.js";
+export { createPostgresPipelineHooks, type PipelineHooks } from "./pipeline/pipeline-hooks.js";
+export {
+  createPostgresPipelineRepository,
+  createPostgresStaffPipelineOperations,
+} from "./pipeline/staff-pipeline-repository.js";
+export {
   createPostgresPublicQuoteOperations,
   createPostgresStaffQuoteOperations,
   type PostgresStaffQuoteDependencies,

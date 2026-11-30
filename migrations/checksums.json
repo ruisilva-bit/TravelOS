@@ -25,6 +25,10 @@
     {
       "file": "0006_pipeline.cjs",
       "sha256": "9a56f09069bfb818f20c23ef2d41e86291b5d941ce4a41b9166d5cf6ab78435f"
+    },
+    {
+      "file": "0007_pipeline_jobs.cjs",
+      "sha256": "4ba8b8649275eeb50d872794d49493f63ead345f5e9c99ca00e678f9728bdd53"
     }
   ]
 }

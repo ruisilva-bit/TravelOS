@@ -467,7 +467,7 @@ describe.sequential("quotes schema, functions and privileges (0004)", () => {
     await markSent(pastQuote);
     const futureQuote = await seedQuote({ customerId: customerA, leadId: leadA });
     await markSent(futureQuote);
-    const count = await callText(`job_runtime.expire_quotes(now())`, WORKER);
+    const count = await callText(`(SELECT count(*) FROM job_runtime.expire_quotes(now()))`, WORKER);
     expect(Number(count)).toBeGreaterThanOrEqual(1);
     const states = await queryAsOwner<{ id: string; state: string }>(
       `SELECT id, state FROM "sales"."quote" WHERE id IN ('${pastQuote}'::uuid, '${futureQuote}'::uuid)`,
@@ -476,7 +476,9 @@ describe.sequential("quotes schema, functions and privileges (0004)", () => {
       [pastQuote]: "EXPIRED",
       [futureQuote]: "SENT",
     });
-    expect(await callText(`job_runtime.expire_quotes(now())`, WORKER)).toBe("0");
+    expect(await callText(`(SELECT count(*) FROM job_runtime.expire_quotes(now()))`, WORKER)).toBe(
+      "0",
+    );
   });
 
   it("the worker expiry task expires a SENT quote past validity after one tick", async () => {

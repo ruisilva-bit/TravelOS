@@ -1,0 +1,215 @@
+import {
+  createPipelinePort,
+  type DepositOutcome,
+  type MoveStageInput,
+  type MoveStageOutcome,
+  type PipelineLeadRecord,
+  type PipelinePort,
+  type PipelineStageRecord,
+  type PipelineStore,
+} from "@travelos/backend-core";
+import { asOpaqueId, type OpaqueId } from "@travelos/backend-core";
+import { sql, type Kysely } from "kysely";
+
+type DatabaseShape = Record<string, never>;
+
+const first = <Row>(rows: readonly Row[]): Row | null => rows[0] ?? null;
+
+interface LeadRow {
+  readonly leadId: string;
+  readonly stageId: string;
+  readonly position: number;
+  readonly type: PipelineStageRecord["type"];
+  readonly lockVersion: string;
+  readonly depositReceivedAt: Date | null;
+}
+
+const mapLead = (agencyId: OpaqueId, row: LeadRow): PipelineLeadRecord => ({
+  leadId: asOpaqueId(row.leadId),
+  agencyId,
+  stage: { stageId: row.stageId, position: row.position, type: row.type },
+  lockVersion: BigInt(row.lockVersion),
+  depositReceivedAt: row.depositReceivedAt === null ? null : row.depositReceivedAt.toISOString(),
+});
+
+const mapStage = (row: {
+  stageId: string;
+  position: number;
+  type: PipelineStageRecord["type"];
+}) => ({
+  stageId: row.stageId,
+  position: row.position,
+  type: row.type,
+});
+
+/** The first text column of the first row, as the SQL functions return their outcomes. */
+const outcomeOf = (rows: readonly { readonly result: string }[]): string => {
+  const row = first(rows);
+  if (row === null) throw new Error("PostgreSQL returned no pipeline outcome");
+  return row.result;
+};
+
+/**
+ * The Admin runtime's store: reads the pipeline tables and changes stages only through
+ * sales.move_lead_stage. Bound to the caller's transaction, so a hook commits with its change.
+ */
+export const createSqlPipelineStore = (database: Kysely<DatabaseShape>): PipelineStore => ({
+  async readLead(agencyId, leadId) {
+    const row = first(
+      (
+        await sql<LeadRow>`
+          SELECT lead.id::text AS "leadId", stage.id::text AS "stageId", stage.position, stage.type,
+                 lead."lockVersion"::text AS "lockVersion", lead."depositReceivedAt"
+            FROM sales.lead AS lead
+            JOIN sales.pipeline_stage AS stage
+              ON stage.id = lead."stageId" AND stage."agencyId" = lead."agencyId"
+           WHERE lead."agencyId" = ${agencyId}::uuid AND lead.id = ${leadId}::uuid
+        `.execute(database)
+      ).rows,
+    );
+    return row === null ? null : mapLead(agencyId, row);
+  },
+
+  async readAutomationTarget(agencyId, event) {
+    const row = first(
+      (
+        await sql<{ stageId: string; position: number; type: PipelineStageRecord["type"] }>`
+          SELECT stage.id::text AS "stageId", stage.position, stage.type
+            FROM sales.pipeline_automation AS automation
+            JOIN sales.pipeline_stage AS stage
+              ON stage.id = automation."stageId" AND stage."agencyId" = automation."agencyId"
+           WHERE automation."agencyId" = ${agencyId}::uuid AND automation.event = ${event}
+             AND NOT stage.archived
+        `.execute(database)
+      ).rows,
+    );
+    return row === null ? null : mapStage(row);
+  },
+
+  async readFirstOperationalStage(agencyId) {
+    const row = first(
+      (
+        await sql<{ stageId: string; position: number; type: PipelineStageRecord["type"] }>`
+          SELECT stage.id::text AS "stageId", stage.position, stage.type
+            FROM sales.pipeline_stage AS stage
+           WHERE stage."agencyId" = ${agencyId}::uuid AND stage.type = 'EM_OPERACAO' AND NOT stage.archived
+           ORDER BY stage.position
+           LIMIT 1
+        `.execute(database)
+      ).rows,
+    );
+    return row === null ? null : mapStage(row);
+  },
+
+  async moveStage(input: MoveStageInput): Promise<MoveStageOutcome> {
+    return outcomeOf(
+      (
+        await sql<{ result: string }>`
+          SELECT sales.move_lead_stage(${input.agencyId}::uuid, ${input.leadId}::uuid,
+                                       ${input.expectedLockVersion.toString()}::bigint, ${input.toStageId}::uuid,
+                                       ${input.actor}::text, ${input.staffPrincipalId}::text, ${input.reason}::text) AS "result"
+        `.execute(database)
+      ).rows,
+    ) as MoveStageOutcome;
+  },
+
+  async recordDepositReceived(agencyId, leadId, expectedLockVersion): Promise<DepositOutcome> {
+    const current = first(
+      (
+        await sql<{ recorded: boolean; lockVersion: string }>`
+          SELECT lead."depositReceivedAt" IS NOT NULL AS "recorded", lead."lockVersion"::text AS "lockVersion"
+            FROM sales.lead AS lead
+           WHERE lead."agencyId" = ${agencyId}::uuid AND lead.id = ${leadId}::uuid
+        `.execute(database)
+      ).rows,
+    );
+    if (current === null) return "NOT_FOUND";
+    if (current.recorded) return "ALREADY_RECORDED";
+    const updated = await sql<{ leadId: string }>`
+      UPDATE sales.lead AS lead
+         SET "depositReceivedAt" = date_trunc('milliseconds', clock_timestamp()),
+             "lockVersion" = lead."lockVersion" + 1,
+             "updatedAt" = date_trunc('milliseconds', clock_timestamp())
+       WHERE lead."agencyId" = ${agencyId}::uuid AND lead.id = ${leadId}::uuid
+         AND lead."lockVersion" = ${expectedLockVersion.toString()}::bigint
+         AND lead."depositReceivedAt" IS NULL
+      RETURNING lead.id::text AS "leadId"
+    `.execute(database);
+    return updated.rows.length === 1 ? "RECORDED" : "STALE";
+  },
+
+  // TODO(Task 10): traveller data arrives with Task 10. Until then the READY_FOR_BOOKING rule stays closed.
+  async travellerDataComplete() {
+    return false;
+  },
+});
+
+/**
+ * The worker's store. The worker role has no privilege on the sales schema, so every read and the
+ * move go through the narrow job_runtime functions of migration 0007.
+ */
+export const createWorkerPipelineStore = (database: Kysely<DatabaseShape>): PipelineStore => ({
+  async readLead(agencyId, leadId) {
+    const row = first(
+      (
+        await sql<LeadRow>`
+          SELECT ${leadId}::text AS "leadId", "stageId"::text AS "stageId", "position", "type",
+                 "lockVersion"::text AS "lockVersion", "depositReceivedAt"
+            FROM job_runtime.read_lead_pipeline(${agencyId}::uuid, ${leadId}::uuid)
+        `.execute(database)
+      ).rows,
+    );
+    return row === null ? null : mapLead(agencyId, row);
+  },
+
+  async readAutomationTarget(agencyId, event) {
+    const row = first(
+      (
+        await sql<{ stageId: string; position: number; type: PipelineStageRecord["type"] }>`
+          SELECT "stageId"::text AS "stageId", "position", "type"
+            FROM job_runtime.read_automation_target(${agencyId}::uuid, ${event}::text)
+        `.execute(database)
+      ).rows,
+    );
+    return row === null ? null : mapStage(row);
+  },
+
+  async readFirstOperationalStage(agencyId) {
+    const row = first(
+      (
+        await sql<{ stageId: string; position: number; type: PipelineStageRecord["type"] }>`
+          SELECT "stageId"::text AS "stageId", "position", "type"
+            FROM job_runtime.read_first_operational_stage(${agencyId}::uuid)
+        `.execute(database)
+      ).rows,
+    );
+    return row === null ? null : mapStage(row);
+  },
+
+  async moveStage(input) {
+    return outcomeOf(
+      (
+        await sql<{ result: string }>`
+          SELECT job_runtime.move_lead_stage_for_job(${input.agencyId}::uuid, ${input.leadId}::uuid,
+                                                     ${input.expectedLockVersion.toString()}::bigint,
+                                                     ${input.toStageId}::uuid, ${input.reason}::text) AS "result"
+        `.execute(database)
+      ).rows,
+    ) as MoveStageOutcome;
+  },
+
+  async recordDepositReceived() {
+    throw new Error("The worker never records deposits");
+  },
+
+  // TODO(Task 10): see createSqlPipelineStore.
+  async travellerDataComplete() {
+    return false;
+  },
+});
+
+/** The engine for an Agency, bound to the caller's transaction (the admin runtime's connection). */
+export const createTransactionalPipelinePort = (
+  database: Kysely<DatabaseShape>,
+  agencyId: OpaqueId,
+): PipelinePort => createPipelinePort(createSqlPipelineStore(database), agencyId);

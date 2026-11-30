@@ -4,12 +4,14 @@ import path from "node:path";
 import { loadDevelopmentInstanceManifest, readSystemdCredentialText } from "@travelos/config";
 import {
   createPostgresPersistence,
+  createPostgresPipelineJobPort,
   createPostgresQuoteExpiryPort,
   createWorkerRepository,
 } from "@travelos/database";
 import { createStructuredLogger, serializeWorkerMetrics } from "@travelos/observability";
 
 import { createQuoteExpiryTask } from "./quote-expiry-task.js";
+import { createTripDatesTask } from "./trip-dates-task.js";
 import { bootstrapWorkerProcess } from "./worker-process.js";
 
 const readRequiredArgument = (name: string): string => {
@@ -93,6 +95,11 @@ const main = async (): Promise<void> => {
     clock: Date.now,
     log,
   });
+  const tripDates = createTripDatesTask({
+    port: createPostgresPipelineJobPort(persistence),
+    clock: Date.now,
+    log,
+  });
   let stopped = false;
   let wake: (() => void) | null = null;
   const stop = (): void => {
@@ -134,6 +141,7 @@ const main = async (): Promise<void> => {
     log({ action: "process_bootstrap", outcome: "NOT_READY" });
     while (!stopped) {
       await quoteExpiry.tick().catch(() => undefined);
+      await tripDates.tick().catch(() => undefined);
       await worker.tick().catch(() => undefined);
       await publishHealth();
       await publishMetrics();
