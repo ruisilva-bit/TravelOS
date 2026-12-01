@@ -158,6 +158,8 @@ const makeRepository = (overrides: Partial<QuoteRepository> = {}) => {
       email: "contacto@agencia.example.test",
       phone: "+351 210 000 000",
       website: null,
+      iban: null,
+      paymentInstructions: null,
       lockVersion: 1n,
     })),
     readLeadContext: vi.fn(async (): Promise<QuoteLeadContext | null> => ({

@@ -27,6 +27,8 @@ interface AgencyProfileRow {
   readonly email: string | null;
   readonly phone: string | null;
   readonly website: string | null;
+  readonly iban: string | null;
+  readonly paymentInstructions: string | null;
   readonly lockVersion: string;
 }
 
@@ -37,7 +39,8 @@ const readRow = async (
   const row = (
     await sql<AgencyProfileRow>`
       SELECT agency."id"::text AS "agencyId", agency."displayName", agency."email",
-             agency."phone", agency."website", agency."lockVersion"::text AS "lockVersion"
+             agency."phone", agency."website", agency."iban", agency."paymentInstructions",
+             agency."lockVersion"::text AS "lockVersion"
         FROM "organization"."agency" AS agency
        WHERE agency."id" = ${agencyId}::uuid
     `.execute(database)
@@ -49,6 +52,8 @@ const readRow = async (
     email: row.email,
     phone: row.phone,
     website: row.website,
+    iban: row.iban,
+    paymentInstructions: row.paymentInstructions,
     lockVersion: BigInt(row.lockVersion),
   };
 };
@@ -83,7 +88,7 @@ export const createPostgresAgencyProfileRepository = (
           SELECT "organization"."update_agency_profile"(
             ${agencyId}::uuid, ${expectedLockVersion.toString()}::integer,
             ${draft.displayName}::text, ${draft.email}::text, ${draft.phone}::text,
-            ${draft.website}::text
+            ${draft.website}::text, ${draft.iban}::text, ${draft.paymentInstructions}::text
           ) AS "outcome"
         `
           .execute(database)

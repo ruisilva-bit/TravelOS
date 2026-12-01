@@ -6,11 +6,12 @@ import {
 } from "../../../staff-access/authorization.js";
 import type { StaffPermissionId } from "../../../staff-access/permission-registry.js";
 import { asOpaqueId, type OpaqueId } from "../../../shared-kernel/opaque-id.js";
-import type { TripSlice, Trip } from "../domain/trip-slice.js";
+import type { Reservation, TripSlice, Trip } from "../domain/trip-slice.js";
 import {
   validateCreateTripWorkspaceInput,
   validateCreateTripSliceInput,
   validateUpdateAccommodationInput,
+  validateSetReservationConfirmationInput,
   validateUpdateInternalSupplierNoteInput,
   type CreateTripWorkspaceInput,
   type CreateTripSliceInput,
@@ -18,6 +19,19 @@ import {
   type UpdateAccommodationInput,
   type UpdateInternalNoteInput,
 } from "./trip-slice.js";
+
+export interface ReservationConfirmationRequest {
+  readonly tripId: OpaqueId;
+  readonly reservationId: OpaqueId;
+  readonly expectedLockVersion: bigint;
+  readonly supplierReference: string;
+}
+
+export interface ReservationUnconfirmationRequest {
+  readonly tripId: OpaqueId;
+  readonly reservationId: OpaqueId;
+  readonly expectedLockVersion: bigint;
+}
 
 export interface StaffSessionResolver {
   /** Resolves an untrusted cookie with the Staff auth realm; callers never provide identity claims. */
@@ -40,6 +54,14 @@ export interface StaffTripOperations {
     cookieHeader: unknown,
     input: UpdateInternalNoteInput,
   ): Promise<TripSlice>;
+  confirmReservation(
+    cookieHeader: unknown,
+    input: ReservationConfirmationRequest,
+  ): Promise<Reservation>;
+  unconfirmReservation(
+    cookieHeader: unknown,
+    input: ReservationUnconfirmationRequest,
+  ): Promise<Reservation>;
 }
 
 export interface StaffAuthorizationDependencies {
@@ -104,12 +126,19 @@ const INTERNAL_NOTE_EDIT_PERMISSIONS = Object.freeze([
 ] as const satisfies readonly StaffPermissionId[]);
 
 /** Fixed policy per operation; persistence adapters enforce it independently of caller input. */
+/** Reservation confirmation changes the trip's supplier bookings, so it needs trip editing. */
+const RESERVATION_CONFIRM_PERMISSIONS = Object.freeze([
+  ...COMPOSITE_READ_PERMISSIONS,
+  "trip.edit",
+] as const satisfies readonly StaffPermissionId[]);
+
 export const OPERATION_PERMISSION_REQUIREMENTS = Object.freeze({
   CREATE: CREATE_PERMISSIONS,
   WORKSPACE_CREATE: TRIP_WORKSPACE_CREATE_PERMISSIONS,
   READ: COMPOSITE_READ_PERMISSIONS,
   ACCOMMODATION_EDIT: ACCOMMODATION_EDIT_PERMISSIONS,
   INTERNAL_NOTE_EDIT: INTERNAL_NOTE_EDIT_PERMISSIONS,
+  RESERVATION_CONFIRM: RESERVATION_CONFIRM_PERMISSIONS,
 });
 
 const sessionProofFrom = (value: unknown): StaffSessionAuthorizationProof | null => {
@@ -284,6 +313,38 @@ export const createStaffTripOperations = (
       );
       return dependencies.repository.updateInternalSupplierNote(normalizedInput, authorization);
     },
+
+    async confirmReservation(cookieHeader, input) {
+      return setReservationConfirmation(cookieHeader, input, true, input.supplierReference);
+    },
+
+    async unconfirmReservation(cookieHeader, input) {
+      return setReservationConfirmation(cookieHeader, input, false, null);
+    },
+  };
+
+  /** The Agency comes from the session, never from the request. */
+  const setReservationConfirmation = async (
+    cookieHeader: unknown,
+    input: ReservationUnconfirmationRequest,
+    confirm: boolean,
+    supplierReference: string | null,
+  ): Promise<Reservation> => {
+    const authorization = await authorizeOperation(
+      dependencies,
+      cookieHeader,
+      null,
+      RESERVATION_CONFIRM_PERMISSIONS,
+    );
+    const normalizedInput = validateSetReservationConfirmationInput({
+      agencyId: authorization.session.agencyId,
+      tripId: input.tripId,
+      reservationId: input.reservationId,
+      expectedLockVersion: input.expectedLockVersion,
+      confirm,
+      supplierReference,
+    });
+    return dependencies.repository.setReservationConfirmation(normalizedInput, authorization);
   };
   return Object.freeze(operations);
 };

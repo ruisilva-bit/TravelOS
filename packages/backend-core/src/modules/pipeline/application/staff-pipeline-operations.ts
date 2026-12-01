@@ -141,6 +141,12 @@ export interface PipelineRepository {
     leadId: OpaqueId,
     authorization: StaffAuthorizationOperationProof,
   ): Promise<string>;
+  /** Clears the deposit mark. Never moves the card: stages only move forward through automations. */
+  clearDepositReceived(
+    agencyId: OpaqueId,
+    leadId: OpaqueId,
+    authorization: StaffAuthorizationOperationProof,
+  ): Promise<string>;
   upsertStage(
     agencyId: OpaqueId,
     input: PipelineStageInput,
@@ -192,6 +198,7 @@ export interface StaffPipelineOperations {
     },
   ): Promise<void>;
   markDepositReceived(cookieHeader: unknown, leadId: OpaqueId): Promise<void>;
+  markDepositNotReceived(cookieHeader: unknown, leadId: OpaqueId): Promise<void>;
   upsertStage(cookieHeader: unknown, input: PipelineStageInput): Promise<void>;
   archiveStage(cookieHeader: unknown, stageId: OpaqueId): Promise<void>;
   setAutomation(
@@ -478,6 +485,22 @@ export const createStaffPipelineOperations = (
       );
       if (outcome === "NOT_FOUND") throw new LeadNotFoundError();
       if (outcome === "STALE") throw new PipelineStaleError();
+    },
+
+    async markDepositNotReceived(cookieHeader, leadId) {
+      const normalizedLeadId = requireId(leadId, "Lead");
+      const authorization = await authorizeOperation(
+        dependencies,
+        cookieHeader,
+        null,
+        PIPELINE_PERMISSION_REQUIREMENTS.MOVE,
+      );
+      const outcome = await dependencies.repository.clearDepositReceived(
+        agencyOf(authorization),
+        normalizedLeadId,
+        authorization,
+      );
+      if (outcome === "NOT_FOUND") throw new LeadNotFoundError();
     },
 
     async upsertStage(cookieHeader, input) {

@@ -1,6 +1,11 @@
 import {
   ADMIN_IDEMPOTENCY_KEY_HEADER,
+  AdminAcceptanceMessageV1QuerySchema,
   AdminAgencyProfileV1ResponseSchema,
+  AdminReadyMessageV1ResponseSchema,
+  AdminReservationConfirmRequestSchema,
+  AdminReservationResponseSchema,
+  AdminReservationUnconfirmRequestSchema,
   AdminAgencyProfileV1UpdateRequestSchema,
   AdminGatewayRetryV1ResponseSchema,
   AdminGatewayStatusV1ResponseSchema,
@@ -689,6 +694,62 @@ export const updateAdminAgencyProfile = (
     AdminAgencyProfileV1UpdateRequestSchema,
     AdminAgencyProfileV1ResponseSchema,
   );
+
+/** Marks a trip reservation CONFIRMED with its supplier reference (localizador). */
+export const confirmAdminReservation = (
+  tripId: string,
+  reservationId: string,
+  input: { readonly expectedLockVersion: string; readonly supplierReference: string },
+) =>
+  sendJson(
+    `/api/admin/trips/${encodeURIComponent(tripId)}/reservations/${encodeURIComponent(reservationId)}/confirm`,
+    "POST",
+    input,
+    AdminReservationConfirmRequestSchema,
+    AdminReservationResponseSchema,
+  );
+
+/** Puts a CONFIRMED reservation back to pending; the stored reference is kept. */
+export const unconfirmAdminReservation = (
+  tripId: string,
+  reservationId: string,
+  input: { readonly expectedLockVersion: string },
+) =>
+  sendJson(
+    `/api/admin/trips/${encodeURIComponent(tripId)}/reservations/${encodeURIComponent(reservationId)}/unconfirm`,
+    "POST",
+    input,
+    AdminReservationUnconfirmRequestSchema,
+    AdminReservationResponseSchema,
+  );
+
+export const markAdminLeadDepositNotReceived = (leadId: string): Promise<{ readonly ok: true }> =>
+  sendJson(
+    leadResourcePath(leadId, "/deposit-not-received"),
+    "POST",
+    {},
+    noBody,
+    AdminPipelineOkV1ResponseSchema,
+  );
+
+/** Ready message after acceptance; the traveller-data link is passed back only when the agent has it. */
+export const getAdminAcceptanceMessage = (leadId: string, travellerDataUrl?: string) => {
+  const query = AdminAcceptanceMessageV1QuerySchema.parse(
+    travellerDataUrl === undefined ? {} : { travellerDataUrl },
+  );
+  const search =
+    query.travellerDataUrl === undefined
+      ? ""
+      : `?travellerDataUrl=${encodeURIComponent(query.travellerDataUrl)}`;
+  return getJson(
+    `${leadResourcePath(leadId, "/messages/acceptance")}${search}`,
+    AdminReadyMessageV1ResponseSchema,
+  );
+};
+
+/** Ready message with the trip documents link; answers 409 until the documents are published. */
+export const getAdminTripDocsMessage = (leadId: string) =>
+  getJson(leadResourcePath(leadId, "/messages/trip-docs"), AdminReadyMessageV1ResponseSchema);
 
 export const addAdminPerson = (
   customerId: string,

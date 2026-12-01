@@ -17,6 +17,7 @@ import type { StaffShareLinkOperations } from "@travelos/backend-core";
 import type { StaffInvitationOperations } from "@travelos/backend-core";
 import type {
   StaffAgencyProfileOperations,
+  StaffReadyMessageOperations,
   StaffGatewayStatusOperations,
   StaffRequestFormOperations,
   StaffCrmOperations,
@@ -86,6 +87,7 @@ export interface AdminAuthBridgeOptions {
   readonly quoteOperations?: StaffQuoteOperations;
   readonly pipelineOperations?: StaffPipelineOperations;
   readonly agencyProfileOperations?: StaffAgencyProfileOperations;
+  readonly readyMessageOperations?: StaffReadyMessageOperations;
   readonly gatewayStatusOperations?: StaffGatewayStatusOperations;
   readonly formOperations?: StaffRequestFormOperations;
   readonly staffInvitationOperations?: StaffInvitationOperations;
@@ -302,6 +304,9 @@ export const registerAdminAuthBridge = (
       ...(options.agencyProfileOperations === undefined
         ? {}
         : { agencyProfileOperations: options.agencyProfileOperations }),
+      ...(options.readyMessageOperations === undefined
+        ? {}
+        : { readyMessageOperations: options.readyMessageOperations }),
       ...(options.gatewayStatusOperations === undefined
         ? {}
         : { gatewayStatusOperations: options.gatewayStatusOperations }),

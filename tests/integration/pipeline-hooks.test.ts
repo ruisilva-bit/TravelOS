@@ -2,13 +2,20 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
   InputValidationError,
+  OptimisticConflictError,
   PipelineLastOfTypeError,
   PipelineLostReasonNotFoundError,
   PipelineStageInUseError,
   PipelineStaleError,
+  ReadyMessageConflictError,
+  ReservationStateError,
   StaffAuthorizationError,
   asOpaqueId,
+  createStaffReadyMessageOperations,
+  createStaffTripOperations,
   type OpaqueId,
+  type StaffReadyMessageOperations,
+  type StaffTripOperations,
 } from "@travelos/backend-core";
 import {
   createPostgresPersistence,
@@ -16,11 +23,14 @@ import {
   createPostgresPipelineJobPort,
   createPostgresPublicQuoteOperations,
   createPostgresQuoteExpiryPort,
+  createPostgresReadyMessageRepository,
   createPostgresStaffPipelineOperations,
   createPostgresStaffQuoteOperations,
   createShareTokenCrypto,
+  createStaffAccessRepository,
   type PostgresPersistence,
 } from "../../packages/database/src/index.js";
+import { createOperationalSliceRepository } from "../../packages/database/src/trip-operations/operational-slice-repository.js";
 import { createUuidV7 } from "../../packages/database/src/uuidv7.js";
 import {
   createOwnerClient,
@@ -121,6 +131,9 @@ let pipeline: ReturnType<typeof createPostgresStaffPipelineOperations>;
 let hooks: ReturnType<typeof createPostgresPipelineHooks>;
 let jobs: ReturnType<typeof createPostgresPipelineJobPort>;
 let expiry: ReturnType<typeof createPostgresQuoteExpiryPort>;
+let tripOps: StaffTripOperations;
+let messages: StaffReadyMessageOperations;
+let operatorCookie = "";
 let persistence: PostgresPersistence<Record<string, never>>;
 let workerPersistence: PostgresPersistence<Record<string, never>>;
 
@@ -196,6 +209,39 @@ beforeAll(async () => {
   });
   jobs = createPostgresPipelineJobPort(workerPersistence);
   expiry = createPostgresQuoteExpiryPort(workerPersistence);
+
+  // Confirms reservations and prepares messages: trip editing, the read permissions of a trip, and the agency.
+  const operator = await createStaff(
+    owner,
+    sessions,
+    "post-acceptance-operator",
+    [
+      "trip.edit",
+      "trip.view",
+      "reservation.view",
+      "customer.view",
+      "traveller.view_sensitive",
+      "finance.view_costs",
+      "quote.view",
+      "agency.view",
+      "sales.view",
+      "sales.edit",
+    ],
+    { agencyId: agencyId as string },
+  );
+  operatorCookie = operator.cookie;
+  const staffAccess = createStaffAccessRepository(persistence);
+  tripOps = createStaffTripOperations({
+    repository: createOperationalSliceRepository(persistence),
+    authorizationRepository: staffAccess,
+    sessionResolver,
+  });
+  messages = createStaffReadyMessageOperations({
+    repository: createPostgresReadyMessageRepository(persistence),
+    authorizationRepository: staffAccess,
+    sessionResolver,
+    customerLinkPrefixes: ["https://propostas.test/v/"],
+  });
 });
 
 afterAll(async () => {
@@ -826,5 +872,139 @@ describe.sequential("pipeline board read model and quote dates", () => {
     const sent = automations.find((item) => item.event === "QUOTE_SENT");
     expect(sent?.stageId).toBe(await stageIdNamed("Proposta enviada"));
     expect(automations.find((item) => item.event === "TRIP_DOCS_PUBLISHED")?.stageId).toBeNull();
+  });
+});
+
+describe.sequential("post-acceptance: reservations, deposit and ready messages", () => {
+  it("confirms every reservation with its supplier reference, moves the Lead to Pronto a viajar, and never moves it back", async () => {
+    const lead = await seedLead(await seedCustomer("Confirma Reservas"));
+    const { quoteId, token } = await sendQuoteFor(lead, { start: "2029-07-01", end: "2029-07-03" });
+    expect(await publicQuotes.acceptPublicQuote(token, "Confirma Reservas")).toBe("ACCEPTED");
+    const tripId = (await tripOfQuote(quoteId)) ?? "";
+    expect(await stageNameOf(lead)).toBe("Aguarda pagamento e documentos");
+
+    const reservations = await queryAsOwner<{ id: string; lockVersion: string }>(
+      `SELECT id::text AS id, "lockVersion"::text AS "lockVersion"
+         FROM trip_ops.reservation WHERE "tripId" = '${tripId}'::uuid ORDER BY id`,
+    );
+    expect(reservations.length).toBeGreaterThan(0);
+
+    // A reservation still pending keeps the Lead where it is, so the rule waits for the last one.
+    await expect(
+      tripOps.confirmReservation(operatorCookie, {
+        tripId: asOpaqueId(tripId),
+        reservationId: asOpaqueId(reservations[0]?.id ?? ""),
+        expectedLockVersion: 99n,
+        supplierReference: "LOC-STALE",
+      }),
+    ).rejects.toBeInstanceOf(OptimisticConflictError);
+    await expect(
+      tripOps.confirmReservation(operatorCookie, {
+        tripId: asOpaqueId(tripId),
+        reservationId: asOpaqueId(reservations[0]?.id ?? ""),
+        expectedLockVersion: BigInt(reservations[0]?.lockVersion ?? "0"),
+        supplierReference: "x".repeat(61),
+      }),
+    ).rejects.toBeInstanceOf(InputValidationError);
+
+    for (const [index, reservation] of reservations.entries()) {
+      await tripOps.confirmReservation(operatorCookie, {
+        tripId: asOpaqueId(tripId),
+        reservationId: asOpaqueId(reservation.id),
+        expectedLockVersion: BigInt(reservation.lockVersion),
+        supplierReference: `LOC-${index + 1}`,
+      });
+    }
+    expect(await stageNameOf(lead)).toBe("Pronto a viajar");
+
+    // Unconfirming one reservation returns it to pending and leaves the Lead where it is.
+    const [first] = reservations;
+    if (first === undefined) throw new Error("No reservation of the trip");
+    const confirmed = BigInt(first.lockVersion) + 1n;
+    await expect(
+      tripOps.confirmReservation(operatorCookie, {
+        tripId: asOpaqueId(tripId),
+        reservationId: asOpaqueId(first.id),
+        expectedLockVersion: confirmed,
+        supplierReference: "LOC-AGAIN",
+      }),
+    ).rejects.toBeInstanceOf(ReservationStateError);
+    await tripOps.unconfirmReservation(operatorCookie, {
+      tripId: asOpaqueId(tripId),
+      reservationId: asOpaqueId(first.id),
+      expectedLockVersion: confirmed,
+    });
+    const [state] = await queryAsOwner<{ state: string; supplierReference: string }>(
+      `SELECT state, "supplierReference" FROM trip_ops.reservation WHERE id = '${first.id}'::uuid`,
+    );
+    expect(state).toEqual({ state: "PROVISIONAL", supplierReference: "LOC-1" });
+    expect(await stageNameOf(lead)).toBe("Pronto a viajar");
+
+    // A viewer without trip editing cannot confirm.
+    await expect(
+      tripOps.unconfirmReservation(viewerCookie, {
+        tripId: asOpaqueId(tripId),
+        reservationId: asOpaqueId(first.id),
+        expectedLockVersion: confirmed + 1n,
+      }),
+    ).rejects.toBeInstanceOf(StaffAuthorizationError);
+  });
+
+  it("clears the deposit mark without moving the card back", async () => {
+    const lead = await seedLead(await seedCustomer("Sinal Desfeito"));
+    await pipeline.moveCard(editorCookie, asOpaqueId(lead), {
+      expectedLockVersion: await lockOfLead(lead),
+      toStageId: asOpaqueId(await stageIdNamed("Aceite")),
+    });
+    await pipeline.markDepositReceived(editorCookie, asOpaqueId(lead));
+    await pipeline.markDepositNotReceived(editorCookie, asOpaqueId(lead));
+
+    const [row] = await queryAsOwner<{ deposit: boolean }>(
+      `SELECT "depositReceivedAt" IS NOT NULL AS deposit FROM sales.lead WHERE id = '${lead}'::uuid`,
+    );
+    expect(row?.deposit).toBe(false);
+    expect(await stageNameOf(lead)).toBe("Aceite");
+    // Undoing twice is harmless.
+    await pipeline.markDepositNotReceived(editorCookie, asOpaqueId(lead));
+  });
+
+  it("prepares the acceptance message once the quote is accepted, and the trip documents message only after publication", async () => {
+    const lead = await seedLead(await seedCustomer("Mensagens Pronto"));
+    await expect(
+      messages.acceptanceMessage(operatorCookie, asOpaqueId(lead), null),
+    ).rejects.toBeInstanceOf(ReadyMessageConflictError);
+
+    const { token } = await sendQuoteFor(lead, { start: "2029-08-01", end: "2029-08-03" });
+    expect(await publicQuotes.acceptPublicQuote(token, "Mensagens Pronto")).toBe("ACCEPTED");
+
+    await queryAsOwner(
+      `UPDATE organization.agency SET iban = 'PT50000201231234567890154',
+              "paymentInstructions" = 'Indicar o nome do titular na transferência.'
+        WHERE id = ${agency}::uuid`,
+    );
+    const link = `https://propostas.test/v/${token}`;
+    const message = await messages.acceptanceMessage(operatorCookie, asOpaqueId(lead), link);
+    expect(message.text).toContain("Olá Mensagens,");
+    expect(message.text).toContain("IBAN: PT50 0002 0123 1234 5678 9015 4");
+    expect(message.text).toContain("Indicar o nome do titular na transferência.");
+    expect(message.text).toContain(`${link}`);
+    expect(message.text).toMatch(/sinal de \d[\d\u00a0]*,\d{2}\u00a0€/u);
+    expect(message.whatsappUrl.startsWith("https://wa.me/?text=")).toBe(true);
+
+    // Only a link to this Agency's customer pages is echoed into the text.
+    await expect(
+      messages.acceptanceMessage(
+        operatorCookie,
+        asOpaqueId(lead),
+        "https://evil.example.test/v/abcdefghijklmnopqrstuvwxyz",
+      ),
+    ).rejects.toBeInstanceOf(InputValidationError);
+
+    await expect(messages.tripDocsMessage(operatorCookie, asOpaqueId(lead))).rejects.toMatchObject({
+      code: "TRIP_DOCS_NOT_PUBLISHED",
+    });
+    await expect(
+      messages.acceptanceMessage(viewerCookie, asOpaqueId(lead), null),
+    ).rejects.toBeInstanceOf(StaffAuthorizationError);
   });
 });

@@ -145,4 +145,31 @@ describe.sequential("agency profile (0005)", () => {
       ),
     ).toBe("23514");
   });
+
+  it("stores the IBAN and payment instructions, and refuses a malformed IBAN in the database", async () => {
+    const current = await operations.getProfile(managerCookie);
+    const updated = await operations.updateProfile(managerCookie, {
+      expectedLockVersion: current.lockVersion,
+      profile: {
+        ...draft,
+        iban: "pt50 0002 0123 1234 5678 9015 4",
+        paymentInstructions: "Indicar o nome do titular.\nReferência: a sua viagem",
+      },
+    });
+    expect(updated).toMatchObject({
+      iban: "PT50000201231234567890154",
+      paymentInstructions: "Indicar o nome do titular.\nReferência: a sua viagem",
+    });
+    // Anyone who can read the profile sees the payment details; the write needs settings permission.
+    expect(await operations.getProfile(viewerCookie)).toMatchObject({
+      iban: "PT50000201231234567890154",
+    });
+    expect(
+      await queryErrorCode(() =>
+        queryAsOwner(
+          `UPDATE "organization"."agency" SET "iban" = 'PT50' WHERE "id" = '${agencyId}'::uuid`,
+        ),
+      ),
+    ).toBe("23514");
+  });
 });

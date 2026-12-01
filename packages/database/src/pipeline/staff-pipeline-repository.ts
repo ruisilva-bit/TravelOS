@@ -347,6 +347,27 @@ export const createPostgresPipelineRepository = (
       });
     },
 
+    async clearDepositReceived(agencyId, leadId, authorization) {
+      return inTransaction(agencyId, authorization, PERMISSIONS.MOVE, async (database) => {
+        const cleared = await sql<{ leadId: string }>`
+          UPDATE sales.lead AS lead
+             SET "depositReceivedAt" = NULL,
+                 "lockVersion" = lead."lockVersion" + 1,
+                 "updatedAt" = date_trunc('milliseconds', clock_timestamp())
+           WHERE lead."agencyId" = ${agencyId}::uuid AND lead.id = ${leadId}::uuid
+             AND lead."depositReceivedAt" IS NOT NULL
+          RETURNING lead.id::text AS "leadId"
+        `.execute(database);
+        if (cleared.rows.length === 1) return "CLEARED";
+        const exists = await sql<{ present: boolean }>`
+          SELECT true AS present FROM sales.lead AS lead
+           WHERE lead."agencyId" = ${agencyId}::uuid AND lead.id = ${leadId}::uuid
+        `.execute(database);
+        // A Lead without a deposit mark is already in the requested state.
+        return exists.rows.length === 1 ? "NOT_RECORDED" : "NOT_FOUND";
+      });
+    },
+
     async upsertStage(agencyId, input: PipelineStageInput, authorization) {
       return inTransaction(agencyId, authorization, PERMISSIONS.SETTINGS, async (database) =>
         resultOf(

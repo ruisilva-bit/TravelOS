@@ -9,6 +9,9 @@ const editableShape = {
   email: optionalText(254).pipe(z.email().nullable()),
   phone: optionalText(40),
   website: optionalText(300).pipe(z.url({ protocol: /^https$/u }).nullable()),
+  // Checksum and shape are validated by the backend; the contract only bounds the size.
+  iban: optionalText(60),
+  paymentInstructions: optionalText(1000),
 };
 
 export const AdminAgencyProfileV1ResponseSchema = z
@@ -18,6 +21,8 @@ export const AdminAgencyProfileV1ResponseSchema = z
     email: z.string().nullable(),
     phone: z.string().nullable(),
     website: z.string().nullable(),
+    iban: z.string().nullable(),
+    paymentInstructions: z.string().nullable(),
     lockVersion: AdminLockVersionSchema,
   })
   .strict();

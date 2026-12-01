@@ -9,6 +9,7 @@ import {
 import {
   createPublicShareOperations,
   createStaffAgencyProfileOperations,
+  createStaffReadyMessageOperations,
   createStaffGatewayStatusOperations,
   createStaffRequestFormOperations,
   createStaffInvitationOperations,
@@ -25,6 +26,7 @@ import {
   createPostgresPublicQuoteOperations,
   createPostgresStaffQuoteOperations,
   createPostgresAgencyProfileRepository,
+  createPostgresReadyMessageRepository,
   createPostgresRequestFormRepository,
   createPostgresPublicShareReader,
   createPostgresStaffShareLinkOperations,
@@ -194,6 +196,17 @@ const createAdminAuthOptions = async (
       persistence,
       shareTokenCrypto,
     );
+    // Customer links the ready messages may echo: the LAN proposal page, and the website page when the gateway is on.
+    const customerLinkPrefixes = [
+      `http://${manifest.hosts.admin}/v/`,
+      ...(gatewayLinksAvailable ? [`${manifest.gateway?.publicBaseUrl as string}/p/#`] : []),
+    ];
+    const readyMessageOperations = createStaffReadyMessageOperations({
+      repository: createPostgresReadyMessageRepository(persistence),
+      authorizationRepository: staffAccessRepository,
+      sessionResolver,
+      customerLinkPrefixes,
+    });
     const staffInvitationOperations = createStaffInvitationOperations({
       repository: createPostgresStaffInvitationRepository(persistence),
       authorizationRepository: staffAccessRepository,
@@ -247,6 +260,7 @@ const createAdminAuthOptions = async (
           leadOperations,
           crmOperations,
           agencyProfileOperations,
+          readyMessageOperations,
           gatewayStatusOperations,
           formOperations,
           quoteOperations,

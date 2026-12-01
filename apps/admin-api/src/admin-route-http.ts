@@ -7,6 +7,8 @@ import {
   StaffPublicationInputError,
   ShareLinkInputError,
   ShareLinkNotFoundError,
+  ReadyMessageConflictError,
+  ReservationStateError,
   TripNotFoundError,
   IdempotencyConflictError,
   TripPublicationNotFoundError,
@@ -27,6 +29,7 @@ import {
   type StaffPipelineOperations,
   type StaffAgencyProfileOperations,
   type StaffGatewayStatusOperations,
+  type StaffReadyMessageOperations,
   type StaffRequestFormOperations,
   QuoteNotFoundError,
   QuoteStaleError,
@@ -85,6 +88,7 @@ export interface AdminRouteOptions {
   readonly agencyProfileOperations?: StaffAgencyProfileOperations;
   readonly gatewayStatusOperations?: StaffGatewayStatusOperations;
   readonly formOperations?: StaffRequestFormOperations;
+  readonly readyMessageOperations?: StaffReadyMessageOperations;
 }
 
 /** Admin route policy: URL, Host, Authorization, X-Forwarded-Host and (when required) Origin. */
@@ -194,6 +198,14 @@ export const runHandler = (
     }
     if (error instanceof TripNotFoundError) {
       response.status(404).end();
+      return;
+    }
+    if (error instanceof ReservationStateError) {
+      send(response, 409, { error: error.code });
+      return;
+    }
+    if (error instanceof ReadyMessageConflictError) {
+      send(response, 409, { error: error.code });
       return;
     }
     if (error instanceof StaffPublicationInputError) {

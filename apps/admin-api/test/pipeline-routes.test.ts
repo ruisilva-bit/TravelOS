@@ -84,6 +84,7 @@ const makeOperations = (): {
   moveCard: vi.fn(),
   markLost: vi.fn(),
   markDepositReceived: vi.fn(),
+  markDepositNotReceived: vi.fn(),
   upsertStage: vi.fn(),
   archiveStage: vi.fn(),
   setAutomation: vi.fn(),
@@ -171,7 +172,8 @@ const pipelineHandlerKeys = (harness: { readonly handlers: ReadonlyMap<string, u
         key.includes("/api/admin/pipeline") ||
         key.includes("/move") ||
         key.includes("/lost") ||
-        key.includes("/deposit-received"),
+        key.includes("/deposit-received") ||
+        key.includes("/deposit-not-received"),
     )
     .toSorted();
 
@@ -201,6 +203,7 @@ describe("Admin Pipeline routes", () => {
         "POST /api/admin/leads/:leadId/move",
         "POST /api/admin/leads/:leadId/lost",
         "POST /api/admin/leads/:leadId/deposit-received",
+        "POST /api/admin/leads/:leadId/deposit-not-received",
       ].toSorted(),
     );
   });
@@ -428,6 +431,16 @@ describe("Admin Pipeline routes", () => {
         params: { leadId },
       });
       expect(stale.statusCode).toBe(409);
+    });
+
+    it("clears the deposit mark through deposit-not-received", async () => {
+      const { operations, harness } = ready();
+      operations.markDepositNotReceived.mockResolvedValueOnce(undefined);
+      const ok = await harness.invoke("POST /api/admin/leads/:leadId/deposit-not-received", {
+        params: { leadId },
+      });
+      expect(ok.statusCode).toBe(200);
+      expect(operations.markDepositNotReceived).toHaveBeenCalledWith(cookie, leadId);
     });
   });
 

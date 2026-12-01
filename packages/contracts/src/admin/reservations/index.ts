@@ -1,4 +1,6 @@
 export {
+  AdminReservationConfirmRequestSchema,
+  AdminReservationUnconfirmRequestSchema,
   AdminReservationDraftSchema,
   AdminReservationItemLinkResponseSchema,
   AdminReservationResponseSchema,

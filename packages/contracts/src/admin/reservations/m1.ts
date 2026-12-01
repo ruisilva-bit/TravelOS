@@ -77,3 +77,16 @@ export const AdminSupplierCostNoteUpdateRequestSchema = z
     internalNote: z.string().trim().min(1).max(10_000),
   })
   .strict();
+
+/** Marks a reservation CONFIRMED with its supplier reference (localizador). */
+export const AdminReservationConfirmRequestSchema = z
+  .object({
+    expectedLockVersion: AdminLockVersionSchema,
+    supplierReference: z.string().trim().min(1).max(60),
+  })
+  .strict();
+
+/** Puts a CONFIRMED reservation back to PROVISIONAL (pending); the stored reference is kept. */
+export const AdminReservationUnconfirmRequestSchema = z
+  .object({ expectedLockVersion: AdminLockVersionSchema })
+  .strict();

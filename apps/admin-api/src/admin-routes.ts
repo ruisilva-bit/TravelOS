@@ -4,6 +4,7 @@ import { registerAdminCrmRoutes } from "./crm-routes.js";
 import { registerAdminItineraryRoutes } from "./itinerary-routes.js";
 import { registerAdminLeadRoutes } from "./lead-routes.js";
 import { registerAdminPipelineRoutes } from "./pipeline-routes.js";
+import { registerAdminPostAcceptanceRoutes } from "./post-acceptance-routes.js";
 import type { AdminExpressApplication, AdminRouteOptions } from "./admin-route-http.js";
 import { registerAdminPublicationRoutes } from "./publication-routes.js";
 import { registerAdminQuoteRoutes } from "./quote-routes.js";
@@ -27,4 +28,5 @@ export const registerAdminRoutes = (
   registerAdminPipelineRoutes(application, options);
   registerAdminAgencyRoutes(application, options);
   registerAdminFormRoutes(application, options);
+  registerAdminPostAcceptanceRoutes(application, options);
 };

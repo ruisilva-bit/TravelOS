@@ -9,6 +9,7 @@ import {
   TransactionConflictError,
   isStaffPermissionId,
   type OperationalSliceRepository,
+  type Reservation,
   type TripSlice,
   type OpaqueId,
   type ScheduledLocalDateTime,
@@ -18,6 +19,9 @@ import {
   type StaffPermissionId,
   type Trip,
   type UpdateAccommodationInput,
+  ReservationStateError,
+  TripNotFoundError,
+  type SetReservationConfirmationInput,
   type UpdateInternalNoteInput,
 } from "@travelos/backend-core";
 import { sql, type Kysely } from "kysely";
@@ -923,6 +927,55 @@ class PostgresOperationalSliceRepository implements OperationalSliceRepository {
     } catch (error) {
       return rethrowPersistenceError(error);
     }
+  }
+
+  async setReservationConfirmation(
+    input: SetReservationConfirmationInput,
+    authorization: StaffAuthorizationOperationProof,
+  ): Promise<Reservation> {
+    return withMappedPostgresError(() =>
+      this.persistence.transaction.runInTransaction(async (context) =>
+        this.persistence.withTransactionContext(context, async (database) => {
+          await sql`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`.execute(database);
+          await assertStaffAuthorizationInTransaction(
+            database,
+            authorization,
+            input.agencyId,
+            OPERATION_PERMISSION_REQUIREMENTS.RESERVATION_CONFIRM,
+          );
+          const outcome = await sql<{ readonly outcome: string }>`
+            SELECT "trip_ops"."cas_set_reservation_confirmation"(
+              ${input.agencyId}::uuid, ${input.tripId}::uuid, ${input.reservationId}::uuid,
+              ${input.expectedLockVersion.toString()}::bigint, ${input.confirm}::boolean,
+              ${input.supplierReference}::text
+            ) AS "outcome"
+          `.execute(database);
+          const result = outcome.rows[0]?.outcome;
+          if (result === "NOT_FOUND") throw new TripNotFoundError();
+          if (result === "STALE") throw new OptimisticConflictError();
+          if (result === "INVALID_STATE") throw new ReservationStateError();
+          if (result !== "UPDATED") throw new Error("Reservation confirmation returned no outcome");
+          // Same transaction as the change: RESERVATIONS_CONFIRMED fires only when every reservation is confirmed.
+          await createTransactionalPipelinePort(
+            database,
+            asOpaqueId(input.agencyId),
+          ).onReservationsChanged(asOpaqueId(input.tripId));
+          // The reservation alone: the full trip slice is not readable for trips created from a quote.
+          const row = (
+            await sql<ReservationRow>`
+              SELECT "id"::text AS "id", "agencyId"::text AS "agencyId", "tripId"::text AS "tripId",
+                     "supplierName", "supplierReference", "customerBookingReference", "state",
+                     "lockVersion"::text AS "lockVersion"
+                FROM "trip_ops"."reservation"
+               WHERE "agencyId" = ${input.agencyId}::uuid AND "tripId" = ${input.tripId}::uuid
+                 AND "id" = ${input.reservationId}::uuid
+            `.execute(database)
+          ).rows[0];
+          if (row === undefined) throw new Error("Reservation disappeared during confirmation");
+          return mapReservationRow(row);
+        }),
+      ),
+    );
   }
 }
 

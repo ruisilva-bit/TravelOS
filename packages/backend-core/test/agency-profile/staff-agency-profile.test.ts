@@ -28,6 +28,8 @@ const profile = (overrides: Partial<AgencyProfile> = {}): AgencyProfile => ({
   email: "contacto@agencia.example.test",
   phone: "+351 210 000 000",
   website: "https://agencia.example.test",
+  iban: null,
+  paymentInstructions: null,
   lockVersion: 3n,
   ...overrides,
 });
@@ -91,6 +93,8 @@ describe("agency profile validation", () => {
       email: null,
       phone: null,
       website: null,
+      iban: null,
+      paymentInstructions: null,
     });
   });
 
@@ -167,6 +171,8 @@ describe("staff agency profile operations", () => {
         email: "contacto@agencia.example.test",
         phone: "+351 210 000 000",
         website: "https://agencia.example.test",
+        iban: null,
+        paymentInstructions: null,
       },
       expect.objectContaining({ session: expect.objectContaining({ agencyId }) }),
     );

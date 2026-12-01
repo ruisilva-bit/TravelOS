@@ -257,6 +257,15 @@ export const registerAdminPipelineRoutes = (
     }),
   );
 
+  application.post(
+    "/api/admin/leads/:leadId/deposit-not-received",
+    handle(async (request, response) => {
+      requireOrigin(request, options);
+      await operations.markDepositNotReceived(cookieOf(request), leadIdParam(request));
+      send(response, 200, OK);
+    }),
+  );
+
   application.get(
     "/api/admin/pipeline/stages",
     handle(async (request, response) => {

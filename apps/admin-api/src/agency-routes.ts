@@ -23,6 +23,8 @@ const mapProfile = (profile: AgencyProfile) =>
     email: profile.email,
     phone: profile.phone,
     website: profile.website,
+    iban: profile.iban,
+    paymentInstructions: profile.paymentInstructions,
     lockVersion: profile.lockVersion.toString(),
   });
 

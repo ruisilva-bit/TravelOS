@@ -241,6 +241,9 @@ describe("Stage 5 application invariants", () => {
         calls.updateAccommodation += 1;
         return undefined as never;
       },
+      async setReservationConfirmation() {
+        return undefined as never;
+      },
       async updateInternalSupplierNote() {
         calls.updateInternalNote += 1;
         return undefined as never;
@@ -351,6 +354,9 @@ describe("Stage 5 application invariants", () => {
       },
       async updateAccommodation() {
         calls.updateAccommodation += 1;
+        return undefined as never;
+      },
+      async setReservationConfirmation() {
         return undefined as never;
       },
       async updateInternalSupplierNote() {
@@ -678,6 +684,9 @@ describe("Stage 5 application invariants", () => {
       async updateAccommodation() {
         return undefined as never;
       },
+      async setReservationConfirmation() {
+        return undefined as never;
+      },
       async updateInternalSupplierNote() {
         return undefined as never;
       },
@@ -697,6 +706,9 @@ describe("Stage 5 application invariants", () => {
         return null;
       },
       async updateAccommodation() {
+        return undefined as never;
+      },
+      async setReservationConfirmation() {
         return undefined as never;
       },
       async updateInternalSupplierNote() {
@@ -768,6 +780,9 @@ describe("Stage 5 application invariants", () => {
         calls.push("workspace:update-accommodation");
         return undefined as never;
       },
+      async setReservationConfirmation() {
+        return undefined as never;
+      },
       async updateInternalSupplierNote() {
         calls.push("workspace:update-internal-note");
         return undefined as never;
@@ -835,6 +850,9 @@ describe("Stage 5 application invariants", () => {
       },
       async updateAccommodation() {
         workspaceCalls.push("update-accommodation");
+        return undefined as never;
+      },
+      async setReservationConfirmation() {
         return undefined as never;
       },
       async updateInternalSupplierNote() {

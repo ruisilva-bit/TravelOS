@@ -88,6 +88,29 @@ export interface UpdateInternalNoteInput {
   readonly internalNote: string;
 }
 
+export const RESERVATION_SUPPLIER_REFERENCE_MAXIMUM_LENGTH = 60;
+
+/** Marks a reservation CONFIRMED with its supplier reference, or back to PROVISIONAL (pending). */
+export interface SetReservationConfirmationInput {
+  readonly agencyId: OpaqueId;
+  readonly tripId: OpaqueId;
+  readonly reservationId: OpaqueId;
+  readonly expectedLockVersion: bigint;
+  readonly confirm: boolean;
+  /** Required when confirming; null when unconfirming (the stored reference is kept). */
+  readonly supplierReference: string | null;
+}
+
+/** The reservation is not in a state that allows this change (for example CANCELLED or USED). */
+export class ReservationStateError extends Error {
+  readonly code = "INVALID_STATE" as const;
+
+  constructor() {
+    super("The reservation cannot change to this state");
+    this.name = "ReservationStateError";
+  }
+}
+
 export class OptimisticConflictError extends Error {
   readonly code = "OPTIMISTIC_CONFLICT" as const;
 
@@ -475,6 +498,10 @@ export interface OperationalSliceRepository {
     input: UpdateInternalNoteInput,
     authorization: StaffAuthorizationOperationProof,
   ): Promise<TripSlice>;
+  setReservationConfirmation(
+    input: SetReservationConfirmationInput,
+    authorization: StaffAuthorizationOperationProof,
+  ): Promise<Reservation>;
 }
 
 export const validateCreateTripWorkspaceInput = (input: unknown): CreateTripWorkspaceInput =>
@@ -752,6 +779,43 @@ export const validateUpdateInternalSupplierNoteInput = (input: unknown): UpdateI
         max: 10_000,
       }),
     } satisfies UpdateInternalNoteInput;
+  });
+
+export const validateSetReservationConfirmationInput = (
+  input: unknown,
+): SetReservationConfirmationInput =>
+  runInputValidation(() => {
+    const record = exactRecord(
+      input,
+      [
+        "agencyId",
+        "confirm",
+        "expectedLockVersion",
+        "reservationId",
+        "supplierReference",
+        "tripId",
+      ],
+      "Reservation confirmation",
+    );
+    const confirm = record["confirm"];
+    if (typeof confirm !== "boolean") throw new Error("Reservation confirmation flag is invalid");
+    return {
+      agencyId: requiredOpaqueId(record, "agencyId", "Agency ID"),
+      tripId: requiredOpaqueId(record, "tripId", "Trip ID"),
+      reservationId: requiredOpaqueId(record, "reservationId", "Reservation ID"),
+      expectedLockVersion: requiredLockVersion(
+        record,
+        "expectedLockVersion",
+        "Expected reservation lock version",
+      ),
+      confirm,
+      supplierReference: confirm
+        ? requiredString(record, "supplierReference", "Supplier reference", {
+            min: 1,
+            max: RESERVATION_SUPPLIER_REFERENCE_MAXIMUM_LENGTH,
+          })
+        : null,
+    } satisfies SetReservationConfirmationInput;
   });
 
 export const updateInternalSupplierNote = async (

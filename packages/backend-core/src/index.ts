@@ -111,6 +111,12 @@ export {
   type OperationalSliceRepository,
   type UpdateAccommodationInput,
   type UpdateInternalNoteInput,
+  type SetReservationConfirmationInput,
+} from "./modules/trip-operations/application/trip-slice.js";
+export {
+  RESERVATION_SUPPLIER_REFERENCE_MAXIMUM_LENGTH,
+  ReservationStateError,
+  validateSetReservationConfirmationInput,
 } from "./modules/trip-operations/application/trip-slice.js";
 export {
   createStaffTripOperations,
@@ -121,6 +127,8 @@ export {
   type StaffAuthorizationRepository,
   type StaffSessionResolver,
   type StaffTripOperations,
+  type ReservationConfirmationRequest,
+  type ReservationUnconfirmationRequest,
   type StaffTripOperationsDependencies,
 } from "./modules/trip-operations/application/staff-trip-operations.js";
 export {
@@ -433,6 +441,10 @@ export {
 } from "./modules/quotes/application/staff-quote-operations.js";
 
 export * from "./modules/agency-profile/domain/agency-profile.js";
+export * from "./modules/agency-profile/domain/iban.js";
+export * from "./modules/post-acceptance/domain/ready-messages.js";
+export * from "./modules/post-acceptance/domain/accepted-quote-amounts.js";
+export * from "./modules/post-acceptance/application/staff-ready-messages.js";
 export {
   AGENCY_PROFILE_LOCK_VERSION_MAXIMUM,
   AGENCY_PROFILE_PERMISSION_REQUIREMENTS,

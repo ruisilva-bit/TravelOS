@@ -374,6 +374,7 @@ describe.sequential("Trip workspace persistence", () => {
         return repository.updateAccommodation(input, authorization);
       },
       updateInternalSupplierNote: repository.updateInternalSupplierNote,
+      setReservationConfirmation: repository.setReservationConfirmation,
     };
     const operations = createStaffTripOperations({
       repository: revokingRepository,

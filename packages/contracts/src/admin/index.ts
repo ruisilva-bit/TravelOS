@@ -23,3 +23,4 @@ export * from "./reservations/index.js";
 export * from "./sales/index.js";
 export * from "./staff/index.js";
 export * from "./trips/index.js";
+export * from "./post-acceptance/ready-messages-v1.js";

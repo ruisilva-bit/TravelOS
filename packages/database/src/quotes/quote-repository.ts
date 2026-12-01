@@ -690,10 +690,13 @@ export const createPostgresQuoteRepository = (
               email: string | null;
               phone: string | null;
               website: string | null;
+              iban: string | null;
+              paymentInstructions: string | null;
               lockVersion: string;
             }>`
               SELECT agency."id"::text AS "agencyId", agency."displayName", agency."email",
-                     agency."phone", agency."website", agency."lockVersion"::text AS "lockVersion"
+                     agency."phone", agency."website", agency."iban", agency."paymentInstructions",
+                     agency."lockVersion"::text AS "lockVersion"
                 FROM "organization"."agency" AS agency
                WHERE agency."id" = ${agencyId}::uuid
             `.execute(database)
@@ -706,6 +709,8 @@ export const createPostgresQuoteRepository = (
           email: row.email,
           phone: row.phone,
           website: row.website,
+          iban: row.iban,
+          paymentInstructions: row.paymentInstructions,
           lockVersion: BigInt(row.lockVersion),
         };
       });

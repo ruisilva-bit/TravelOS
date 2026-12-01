@@ -1,6 +1,9 @@
-import { asOpaqueId } from "@travelos/backend-core";
+import { asOpaqueId, type Reservation } from "@travelos/backend-core";
 import {
   AdminAccommodationUpdateRequestSchema,
+  AdminReservationConfirmRequestSchema,
+  AdminReservationResponseSchema,
+  AdminReservationUnconfirmRequestSchema,
   AdminSupplierCostNoteUpdateRequestSchema,
 } from "@travelos/contracts/admin";
 
@@ -15,6 +18,18 @@ import {
   type AdminRouteOptions,
 } from "./admin-route-http.js";
 import { headersFor } from "./request-boundary.js";
+
+const reservationResponse = (reservation: Reservation) =>
+  AdminReservationResponseSchema.parse({
+    id: reservation.id,
+    agencyId: reservation.agencyId,
+    tripId: reservation.tripId,
+    supplierName: reservation.supplierName,
+    supplierReference: reservation.supplierReference,
+    customerBookingReference: reservation.customerBookingReference,
+    state: reservation.state,
+    lockVersion: reservation.lockVersion.toString(),
+  });
 
 export const registerAdminItineraryRoutes = (
   application: AdminExpressApplication,
@@ -83,6 +98,74 @@ export const registerAdminItineraryRoutes = (
             },
           );
           send(response, 200, mapSlice(slice));
+        },
+        response,
+        next,
+      );
+    },
+  );
+  // Reservation confirmation: the supplier reference (localizador) goes with CONFIRMED; unconfirming returns
+  // the reservation to PROVISIONAL. Both need trip editing; the Lead's stage follows in the same transaction.
+  application.post(
+    "/api/admin/trips/:tripId/reservations/:reservationId/confirm",
+    (request, response, next) => {
+      runHandler(
+        async () => {
+          const tripId = idFrom(request.params?.tripId);
+          const reservationId = idFrom(request.params?.reservationId);
+          const parsed = AdminReservationConfirmRequestSchema.safeParse(request.body);
+          if (!parsed.success || tripId === null || reservationId === null) {
+            badRequest(response);
+            return;
+          }
+          const rejection = surfaceRejectionStatus(request, options.policy, true);
+          if (rejection !== null) {
+            response.status(rejection).end();
+            return;
+          }
+          const reservation = await options.tripOperations.confirmReservation(
+            headersFor(request).get("cookie"),
+            {
+              tripId,
+              reservationId,
+              expectedLockVersion: BigInt(parsed.data.expectedLockVersion),
+              supplierReference: parsed.data.supplierReference,
+            },
+          );
+          send(response, 200, reservationResponse(reservation));
+        },
+        response,
+        next,
+      );
+    },
+  );
+
+  application.post(
+    "/api/admin/trips/:tripId/reservations/:reservationId/unconfirm",
+    (request, response, next) => {
+      runHandler(
+        async () => {
+          const tripId = idFrom(request.params?.tripId);
+          const reservationId = idFrom(request.params?.reservationId);
+          const parsed = AdminReservationUnconfirmRequestSchema.safeParse(request.body);
+          if (!parsed.success || tripId === null || reservationId === null) {
+            badRequest(response);
+            return;
+          }
+          const rejection = surfaceRejectionStatus(request, options.policy, true);
+          if (rejection !== null) {
+            response.status(rejection).end();
+            return;
+          }
+          const reservation = await options.tripOperations.unconfirmReservation(
+            headersFor(request).get("cookie"),
+            {
+              tripId,
+              reservationId,
+              expectedLockVersion: BigInt(parsed.data.expectedLockVersion),
+            },
+          );
+          send(response, 200, reservationResponse(reservation));
         },
         response,
         next,

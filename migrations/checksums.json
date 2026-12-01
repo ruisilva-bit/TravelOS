@@ -45,6 +45,10 @@
     {
       "file": "0011_gateway_sync.cjs",
       "sha256": "ac9fd6dbb050c77f8cec0c94ada5f87dd022af8a441b783bc9052341bf99f5c3"
+    },
+    {
+      "file": "0012_post_acceptance.cjs",
+      "sha256": "bccc59b63e3acf13fc8beb4165b911dad9d317fac61b69298f44e75d92ca27e0"
     }
   ]
 }
