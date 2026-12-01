@@ -258,7 +258,7 @@ describe("default pipeline seeding", () => {
 describe("legacy lead backfill", () => {
   it("maps OPEN, QUALIFIED, DISQUALIFIED and ACCEPTED-quote leads to their stages", async () => {
     const migrated = await runMigrationChain(targetFor(legacyDatabaseName), productionChain);
-    expect(migrated.currentVersion).toBe("0008_request_forms");
+    expect(migrated.currentVersion).toBe("0009_intake_import");
     const check = await clientFor("travelos_admin_api", legacyDatabaseName);
     try {
       const rows = (

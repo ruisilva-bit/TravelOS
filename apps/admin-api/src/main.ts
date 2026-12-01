@@ -37,7 +37,7 @@ import {
   createStaffAccessRepository,
   createPostgresStaffInvitationRepository,
 } from "@travelos/database";
-import { TripSnapshotV1Schema } from "@travelos/contracts/admin";
+import { FormDraftV1Schema, TripSnapshotV1Schema } from "@travelos/contracts/admin";
 
 import { createAdminApi, type CreateAdminApiOptions } from "./app.js";
 import { createAdminStaffSessionResolver } from "./staff-session-resolver.js";
@@ -148,6 +148,7 @@ const createAdminAuthOptions = async (
       repository: createPostgresRequestFormRepository(persistence),
       authorizationRepository: staffAccessRepository,
       sessionResolver,
+      isPublishableDraft: (draft) => FormDraftV1Schema.safeParse(draft).success,
     });
     const quoteOperations = createPostgresStaffQuoteOperations(persistence, {
       sessionResolver,

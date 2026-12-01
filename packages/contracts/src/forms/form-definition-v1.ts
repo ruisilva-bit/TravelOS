@@ -5,7 +5,7 @@ import { AdminOpaqueIdSchema } from "../admin/money.js";
 /**
  * Configurable request form (Pedido de viagem). A draft is edited in place; publishing copies it into
  * an immutable version. The fixed fields name, email, phone and consent are always present.
- * validateAnswers (form-answers.ts) is the answer-side counterpart of these rules.
+ * validateAnswers (backend-core, modules/forms/domain/form-answers.ts) is the answer-side counterpart of these rules.
  */
 export const FORM_FIELD_TYPES = [
   "text",

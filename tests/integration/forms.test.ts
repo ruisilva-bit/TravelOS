@@ -15,7 +15,10 @@ import {
   createUuidV7,
   type PostgresPersistence,
 } from "../../packages/database/src/index.js";
-import { defaultRequestFormDraft } from "../../packages/contracts/src/forms/form-definition-v1.js";
+import {
+  defaultRequestFormDraft,
+  FormDraftV1Schema,
+} from "../../packages/contracts/src/forms/form-definition-v1.js";
 import {
   createOwnerClient,
   createStaff,
@@ -58,6 +61,7 @@ beforeAll(async () => {
     repository: createPostgresRequestFormRepository(persistence),
     authorizationRepository: createStaffAccessRepository(persistence),
     sessionResolver,
+    isPublishableDraft: (draft) => FormDraftV1Schema.safeParse(draft).success,
   });
 });
 

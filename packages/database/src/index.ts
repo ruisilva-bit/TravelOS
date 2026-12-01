@@ -42,6 +42,11 @@ export {
 } from "./job-runtime/pipeline-job-port.js";
 export { createPostgresPipelineHooks, type PipelineHooks } from "./pipeline/pipeline-hooks.js";
 export {
+  createPostgresIntakeImport,
+  createWorkerIntakeStore,
+  type IntakeImport,
+} from "./intake/intake-import.js";
+export {
   createPostgresPipelineRepository,
   createPostgresStaffPipelineOperations,
 } from "./pipeline/staff-pipeline-repository.js";

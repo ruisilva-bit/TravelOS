@@ -19,6 +19,7 @@ export interface FormAnswerField {
   readonly type: FormAnswerFieldType;
   readonly required: boolean;
   readonly options?: readonly string[] | undefined;
+  readonly role?: string | undefined;
 }
 
 export interface FormAnswerDefinition {
@@ -44,12 +45,13 @@ export type ValidateAnswersResult =
 const TEXT_MAX_LENGTH = 300;
 const LONGTEXT_MAX_LENGTH = 3000;
 const EMAIL_MAX_LENGTH = 254;
+/** Head count ceiling for ADULTS and CHILDREN. A BUDGET answer has no such ceiling. */
 const COUNT_MAXIMUM = 1_000_000;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 const PHONE_PATTERN = /^\+?[0-9][0-9 ()\-./]{5,24}$/u;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
 const COUNTRY_PATTERN = /^[A-Z]{2}$/u;
-const DIGITS_PATTERN = /^\d{1,7}$/u;
+const DIGITS_PATTERN = /^\d{1,16}$/u;
 
 const isValidIsoDate = (value: string): boolean => {
   if (!DATE_PATTERN.test(value)) return false;
@@ -66,15 +68,20 @@ const isMissing = (value: unknown): boolean =>
   (typeof value === "string" && value.trim().length === 0) ||
   (Array.isArray(value) && value.length === 0);
 
-/** A count or budget in whole euros: a non-negative integer, given as a number or as digits. */
-const parseCount = (value: unknown): number | null => {
+/**
+ * A non-negative whole number, given as a number or as digits. ADULTS and CHILDREN stop at COUNT_MAXIMUM;
+ * a BUDGET (whole euros) accepts any non-negative safe integer.
+ */
+const parseCount = (value: unknown, maximum: number): number | null => {
   let count: number | null = null;
   if (typeof value === "number") {
     count = Number.isSafeInteger(value) ? value : null;
   } else if (typeof value === "string" && DIGITS_PATTERN.test(value.trim())) {
     count = Number(value.trim());
   }
-  return count !== null && count >= 0 && count <= COUNT_MAXIMUM ? count : null;
+  return count !== null && Number.isSafeInteger(count) && count >= 0 && count <= maximum
+    ? count
+    : null;
 };
 
 const parseText = (value: unknown, maxLength: number): string | "TOO_LONG" | null => {
@@ -122,7 +129,8 @@ const validateField = (field: FormAnswerField, value: unknown): Outcome => {
       return text === "TOO_LONG" ? { code: "too_long" } : { normalized: text };
     }
     case "number": {
-      const count = parseCount(value);
+      const maximum = field.role === "BUDGET" ? Number.MAX_SAFE_INTEGER : COUNT_MAXIMUM;
+      const count = parseCount(value, maximum);
       return count === null ? { code: "invalid_number" } : { normalized: count };
     }
     case "date": {
@@ -173,13 +181,14 @@ const validateField = (field: FormAnswerField, value: unknown): Outcome => {
 };
 
 /**
- * Validates and normalizes a submission against a form definition. Unknown answer keys are dropped.
- * Fixed keys email and phone follow the email-or-phone rule: at least one of them must be present.
+ * Normalizes every answer that is valid and lists every issue, so a caller can keep the valid part of a
+ * submission that is not fully valid. Unknown answer keys are dropped. Fixed keys email and phone follow
+ * the email-or-phone rule: at least one of them must be present.
  */
-export const validateAnswers = (
+export const inspectAnswers = (
   definition: FormAnswerDefinition,
   answers: Record<string, unknown>,
-): ValidateAnswersResult => {
+): { readonly normalized: Record<string, NormalizedAnswer>; readonly issues: AnswerIssue[] } => {
   const issues: AnswerIssue[] = [];
   const normalized: Record<string, NormalizedAnswer> = {};
 
@@ -205,5 +214,14 @@ export const validateAnswers = (
     issues.push({ key: "email", code: "contact_required" });
   }
 
+  return { normalized, issues };
+};
+
+/** All-or-nothing form of inspectAnswers: a result is ok only when there are no issues. */
+export const validateAnswers = (
+  definition: FormAnswerDefinition,
+  answers: Record<string, unknown>,
+): ValidateAnswersResult => {
+  const { normalized, issues } = inspectAnswers(definition, answers);
   return issues.length === 0 ? { ok: true, normalized } : { ok: false, issues };
 };

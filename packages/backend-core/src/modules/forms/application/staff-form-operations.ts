@@ -70,6 +70,11 @@ export interface RequestFormRepository {
 
 export interface StaffRequestFormOperationsDependencies extends StaffAuthorizationDependencies {
   readonly repository: RequestFormRepository;
+  /**
+   * The FormDraftV1 contract, supplied by the composition root: this module cannot import the zod schema.
+   * Publish refuses a draft this returns false for, before any database write.
+   */
+  readonly isPublishableDraft: (draft: unknown) => boolean;
 }
 
 export class RequestFormNotFoundError extends Error {
@@ -217,6 +222,12 @@ export const createStaffRequestFormOperations = (
     async publish(cookieHeader, formId, input) {
       const expectedLockVersion = validateLockVersion(input.expectedLockVersion);
       const { agencyId, authorization } = await authorize(cookieHeader);
+      // Re-validate the stored draft with the FormDraftV1 contract before the publish writes a version.
+      const current = await requireDetail(agencyId, formId, authorization);
+      if (current.lockVersion !== expectedLockVersion) throw new OptimisticConflictError();
+      if (!dependencies.isPublishableDraft(current.draft)) {
+        throw new InputValidationError("Request form draft is not publishable");
+      }
       const outcome = await repository.publish(
         agencyId,
         formId,
