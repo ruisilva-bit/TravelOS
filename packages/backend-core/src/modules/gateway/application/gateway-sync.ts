@@ -1,11 +1,19 @@
-// Gateway sync (Task 9): the CT200 side of the Supabase exchange. A run pulls the website submissions that
-// Supabase holds, imports each one into the local database, and only after that local commit deletes the
-// remote row. Import is idempotent by the remote id, so a run that crashes between the commit and the delete
-// imports the same submission again without duplicating it.
+// Gateway sync (Task 9): the CT200 side of the Supabase exchange. One run, in this order:
+//   1. pull website submissions: import locally, and only after that local commit delete the remote row;
+//   2. pull public events (ACCEPT, REQUEST_CHANGES): apply with the click time, then delete the remote row;
+//   3. push what changed locally (quote pages, form definitions) from the push queue, with retries;
+//   4. once an hour, purge what nobody collected.
+// Import and event handling are idempotent by the remote id, so a run that crashes between the local commit
+// and the remote delete handles the same row again without duplicating it.
 //
-// Not in this part yet (Task 9, next part): public_events, upload_blobs, the push queue and the
-// remote purge. Their result fields are zero until they land.
+// TRAVELLER_DATA events and upload blobs are not touched here (Task 10): they stay remote.
+// Logs and the recorded state carry counts and error kinds only, never submissions, comments or names.
 
+import type { StaffPermissionId } from "../../../staff-access/permission-registry.js";
+import {
+  authorizeOperation,
+  type StaffAuthorizationDependencies,
+} from "../../trip-operations/application/staff-trip-operations.js";
 import {
   IntakeFormVersionNotFoundError,
   IntakeSubmissionError,
@@ -15,9 +23,30 @@ import {
 
 /** Pulled per run. Small on purpose: one run must stay well under the 60 s tick. */
 export const GATEWAY_PULL_BATCH_SIZE = 50;
+/** Push jobs handled per run. */
+export const GATEWAY_PUSH_BATCH_SIZE = 20;
+/** A push that failed this many times is dead-lettered. */
+export const GATEWAY_PUSH_MAX_ATTEMPTS = 8;
+/** A claimed push job is not handed out again for this long. */
+export const GATEWAY_PUSH_LEASE_SECONDS = 120;
+/** The purge runs about once an hour. */
+export const GATEWAY_PURGE_INTERVAL_MS = 60 * 60 * 1000;
 
-/** Error kinds only: no driver messages, no payloads, no personal data. */
+/** Error kinds of a run: no driver messages, no payloads, no personal data. */
 export type GatewayErrorKind = "REMOTE_UNAVAILABLE" | "LOCAL_UNAVAILABLE";
+
+/** Why a row can never succeed. Stored with the dead letter. */
+export type GatewayDeadLetterKind =
+  | "UNKNOWN_FORM"
+  | "UNKNOWN_FORM_VERSION"
+  | "INVALID_SUBMISSION"
+  | "MALFORMED_ID"
+  | "MALFORMED_EVENT"
+  | "UNSAFE_PAYLOAD"
+  | "INVALID_DEFINITION";
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+const HASH_PATTERN = /^[0-9a-f]{64}$/u;
 
 export interface RemoteSubmission {
   readonly id: string;
@@ -28,17 +57,96 @@ export interface RemoteSubmission {
   readonly createdAt: string;
 }
 
+export type RemoteEventKind = "ACCEPT" | "REQUEST_CHANGES";
+
+/** A client action from the public page. tokenHash is the 64-character hex of the link's SHA-256. */
+export interface RemoteEvent {
+  readonly id: string;
+  readonly tokenHash: string;
+  readonly kind: RemoteEventKind;
+  readonly payload: Readonly<Record<string, unknown>>;
+  /** ISO timestamp of the click, taken by the website with its own clock. */
+  readonly clickedAt: string;
+}
+
+export interface RemoteDocument {
+  readonly tokenHash: string;
+  /** The customer proposal (QuoteProposalV1). Only an allowlisted snapshot ever gets here. */
+  readonly payload: Readonly<Record<string, unknown>>;
+  readonly latest: boolean;
+  readonly expiresAt: string;
+  readonly acceptedAt: string | null;
+}
+
+export interface RemoteFormDefinition {
+  readonly slug: string;
+  readonly version: number;
+  /** Public fields only: what the website form shows. */
+  readonly definition: Readonly<Record<string, unknown>>;
+}
+
 export interface GatewayRemotePort {
-  readonly listSubmissions: (limit: number) => Promise<readonly RemoteSubmission[]>;
+  readonly listSubmissions: (
+    limit: number,
+    skipIds: readonly string[],
+  ) => Promise<readonly RemoteSubmission[]>;
   /** Deletes one collected submission. Called only after its local import committed. */
   readonly deleteSubmission: (id: string) => Promise<void>;
+  /** ACCEPT and REQUEST_CHANGES only; TRAVELLER_DATA stays where it is. */
+  readonly listEvents: (
+    limit: number,
+    skipIds: readonly string[],
+  ) => Promise<readonly RemoteEvent[]>;
+  readonly deleteEvent: (id: string) => Promise<void>;
+  readonly putDocument: (document: RemoteDocument) => Promise<void>;
+  readonly deleteDocument: (tokenHash: string) => Promise<void>;
+  readonly putFormDefinition: (definition: RemoteFormDefinition) => Promise<void>;
+  readonly deleteFormDefinition: (slug: string) => Promise<void>;
+  /** purge_stale_exchange(now) on the website database. */
+  readonly purgeStale: (now: number) => Promise<void>;
 }
 
 export interface GatewayRunRecord {
   readonly at: number;
   readonly outcome: "SUCCEEDED" | "FAILED";
   readonly errorKind: GatewayErrorKind | null;
-  readonly deadLetterCount: number;
+}
+
+/** What the local database did with a public event. Refusals are normal outcomes, not errors. */
+export type GatewayEventOutcome =
+  | "DUPLICATE"
+  | "ACCEPTED"
+  | "CHANGES_RECORDED"
+  | "ALREADY_ACCEPTED"
+  | "SUPERSEDED"
+  | "UNAVAILABLE"
+  | "INVALID";
+
+export interface GatewayPushJob {
+  readonly id: string;
+  readonly kind: "QUOTE" | "FORM";
+  readonly subjectId: string;
+  /** Failed attempts so far. */
+  readonly attempts: number;
+  /** Moves on each time the subject changes; a stale version is never deleted. */
+  readonly version: string;
+}
+
+export interface QuotePushRow {
+  readonly tokenHash: string;
+  readonly payload: unknown;
+  readonly quoteState: string;
+  readonly linkExpiresAt: string;
+  readonly revokedAt: string | null;
+  readonly isLatest: boolean;
+  readonly acceptedAt: string | null;
+}
+
+export interface FormPushRow {
+  readonly slug: string;
+  readonly latestVersion: number;
+  readonly isAccepting: boolean;
+  readonly definition: unknown;
 }
 
 export interface GatewayLocalPort {
@@ -47,6 +155,28 @@ export interface GatewayLocalPort {
   /** Imports one submission in its own transaction. Idempotent by remoteId. */
   readonly importSubmission: (submission: IntakeSubmission) => Promise<ImportRequestResult>;
   readonly recordRun: (run: GatewayRunRecord) => Promise<void>;
+  /** Remote ids already dead-lettered: they stay remote and are not fetched again. */
+  readonly deadLetterRefs: (kind: "SUBMISSION" | "EVENT") => Promise<readonly string[]>;
+  readonly recordDeadLetter: (
+    kind: "SUBMISSION" | "EVENT",
+    ref: string,
+    errorKind: GatewayDeadLetterKind,
+  ) => Promise<void>;
+  /** Applies one event in one transaction (rules, comment, pipeline move). Idempotent by event id. */
+  readonly applyEvent: (event: RemoteEvent) => Promise<GatewayEventOutcome>;
+  readonly claimPush: (now: number, limit: number) => Promise<readonly GatewayPushJob[]>;
+  readonly readQuotePushRows: (quoteId: string) => Promise<readonly QuotePushRow[]>;
+  readonly readFormPushRow: (formId: string) => Promise<FormPushRow | null>;
+  readonly completePush: (job: GatewayPushJob) => Promise<void>;
+  readonly failPush: (
+    job: GatewayPushJob,
+    failure: {
+      readonly now: number;
+      readonly errorKind: string;
+      readonly delaySeconds: number;
+      readonly permanent: boolean;
+    },
+  ) => Promise<void>;
 }
 
 export interface GatewaySyncDependencies {
@@ -54,24 +184,181 @@ export interface GatewaySyncDependencies {
   readonly local: GatewayLocalPort;
 }
 
-export interface GatewaySyncResult {
-  readonly pulledSubmissions: number;
-  readonly pulledEvents: number;
-  readonly pulledBlobs: number;
-  readonly pushed: number;
-  /** Transient failures in this run. The rows stay remote and are tried again on the next run. */
-  readonly errors: number;
-  /** Rows that can never be imported (unknown form, unknown version, malformed id). They stay remote. */
-  readonly deadLetters: number;
+export interface GatewaySyncOptions {
+  /** Run purge_stale_exchange in this run. The task asks for it about once an hour. */
+  readonly purge?: boolean;
 }
 
+export interface GatewaySyncResult {
+  readonly pulledSubmissions: number;
+  /** Events handled and removed from the website, refusals included. */
+  readonly pulledEvents: number;
+  /** Events the local rules refused (superseded, expired, revoked, already accepted). */
+  readonly refusedEvents: number;
+  readonly pulledBlobs: number;
+  readonly pushed: number;
+  /** Transient failures in this run. The rows stay remote or queued and are tried again. */
+  readonly errors: number;
+  /** Rows that can never succeed, newly dead-lettered in this run. They stay where they are. */
+  readonly deadLetters: number;
+  readonly purged: boolean;
+}
+
+/** A failure that retrying cannot fix. Carries the kind that is stored with the dead letter. */
+export class GatewayPermanentError extends Error {
+  constructor(readonly kind: GatewayDeadLetterKind) {
+    super(kind);
+    this.name = "GatewayPermanentError";
+  }
+}
+
+/** Seconds to wait after a failed push: 30 s, then doubling, at most one hour. */
+export const gatewayPushDelaySeconds = (failedAttempts: number): number =>
+  Math.min(3600, 30 * 2 ** Math.min(Math.max(failedAttempts, 0), 7));
+
+// ---------------------------------------------------------------------------------------------------
+// Push plans: pure functions from what the local database holds to what the website gets.
+// ---------------------------------------------------------------------------------------------------
+
+export type GatewayPushAction =
+  | { readonly type: "PUT_DOCUMENT"; readonly document: RemoteDocument }
+  | { readonly type: "DELETE_DOCUMENT"; readonly tokenHash: string }
+  | { readonly type: "PUT_FORM"; readonly form: RemoteFormDefinition }
+  | { readonly type: "DELETE_FORM"; readonly slug: string };
+
+/** Top-level keys of QuoteProposalV1: the customer contract. Anything else is refused, not trimmed. */
+const QUOTE_PROPOSAL_KEYS: ReadonlySet<string> = new Set([
+  "schemaVersion",
+  "agency",
+  "quote",
+  "totals",
+  "flights",
+  "accommodations",
+  "otherServices",
+  "days",
+  "options",
+  "included",
+  "excluded",
+]);
+
+/** Quote states in which no page may stay on the website. */
+const CLOSED_QUOTE_STATES: ReadonlySet<string> = new Set(["EXPIRED", "DECLINED", "ARCHIVED"]);
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * One action per share link of a quote. Revoked, expired and closed quotes are removed; a live link
+ * is published with the frozen allowlisted proposal and its state (latest, expiry, accepted).
+ */
+export const planQuotePush = (rows: readonly QuotePushRow[], now: number): GatewayPushAction[] =>
+  rows.map((row): GatewayPushAction => {
+    if (
+      row.revokedAt !== null ||
+      CLOSED_QUOTE_STATES.has(row.quoteState) ||
+      Date.parse(row.linkExpiresAt) <= now
+    ) {
+      return { type: "DELETE_DOCUMENT", tokenHash: row.tokenHash };
+    }
+    if (
+      !HASH_PATTERN.test(row.tokenHash) ||
+      !isRecord(row.payload) ||
+      Object.keys(row.payload).some((key) => !QUOTE_PROPOSAL_KEYS.has(key))
+    ) {
+      throw new GatewayPermanentError("UNSAFE_PAYLOAD");
+    }
+    return {
+      type: "PUT_DOCUMENT",
+      document: {
+        tokenHash: row.tokenHash,
+        payload: row.payload,
+        latest: row.isLatest && (row.quoteState === "SENT" || row.quoteState === "ACCEPTED"),
+        expiresAt: row.linkExpiresAt,
+        acceptedAt: row.acceptedAt,
+      },
+    };
+  });
+
+const FORM_FIELD_KEYS = ["key", "label", "help", "type", "required", "options", "role"] as const;
+
+/**
+ * The public part of a published form definition, by allowlist: what the website shows and validates.
+ * The form id and anything the agency adds later stay local.
+ */
+export const publicFormDefinition = (
+  slug: string,
+  version: number,
+  definition: unknown,
+): Readonly<Record<string, unknown>> => {
+  if (!isRecord(definition) || !Array.isArray(definition["fields"])) {
+    throw new GatewayPermanentError("INVALID_DEFINITION");
+  }
+  const style = isRecord(definition["style"]) ? definition["style"] : {};
+  const fields = definition["fields"].map((field: unknown) => {
+    if (!isRecord(field)) throw new GatewayPermanentError("INVALID_DEFINITION");
+    const copy: Record<string, unknown> = {};
+    for (const key of FORM_FIELD_KEYS) {
+      if (field[key] !== undefined) copy[key] = field[key];
+    }
+    return copy;
+  });
+  const result: Record<string, unknown> = { slug, version };
+  for (const key of ["title", "intro", "thankYou", "consentText"] as const) {
+    if (definition[key] !== undefined) result[key] = definition[key];
+  }
+  result["style"] = {
+    primary: style["primary"],
+    font: style["font"],
+    radius: style["radius"],
+  };
+  result["fields"] = fields;
+  return result;
+};
+
+export const planFormPush = (row: FormPushRow | null): GatewayPushAction[] => {
+  if (row === null) return [];
+  if (!row.isAccepting || row.latestVersion < 1 || row.definition === null) {
+    return [{ type: "DELETE_FORM", slug: row.slug }];
+  }
+  return [
+    {
+      type: "PUT_FORM",
+      form: {
+        slug: row.slug,
+        version: row.latestVersion,
+        definition: publicFormDefinition(row.slug, row.latestVersion, row.definition),
+      },
+    },
+  ];
+};
+
+// ---------------------------------------------------------------------------------------------------
+// The run
+// ---------------------------------------------------------------------------------------------------
+
 type RowOutcome = "IMPORTED" | "DEAD_LETTER" | "REMOTE_FAILED" | "LOCAL_FAILED";
+
+const deadLetter = async (
+  local: GatewayLocalPort,
+  kind: "SUBMISSION" | "EVENT",
+  ref: string,
+  errorKind: GatewayDeadLetterKind,
+): Promise<RowOutcome> => {
+  try {
+    await local.recordDeadLetter(kind, ref, errorKind);
+  } catch {
+    return "LOCAL_FAILED";
+  }
+  return "DEAD_LETTER";
+};
 
 const importOne = async (
   local: GatewayLocalPort,
   remote: GatewayRemotePort,
   row: RemoteSubmission,
 ): Promise<RowOutcome> => {
+  if (!UUID_PATTERN.test(row.id))
+    return deadLetter(local, "SUBMISSION", row.id.slice(0, 64), "MALFORMED_ID");
   let formId: string | null;
   try {
     formId = await local.findFormIdBySlug(row.slug);
@@ -79,7 +366,7 @@ const importOne = async (
     return "LOCAL_FAILED";
   }
   // No form with this slug: the website sent something TravelOS never published. Keep the row.
-  if (formId === null) return "DEAD_LETTER";
+  if (formId === null) return deadLetter(local, "SUBMISSION", row.id, "UNKNOWN_FORM");
 
   try {
     await local.importSubmission({
@@ -91,8 +378,11 @@ const importOne = async (
     });
   } catch (error) {
     // Permanent: the same input can never import. Anything else is a local failure to retry.
-    if (error instanceof IntakeSubmissionError || error instanceof IntakeFormVersionNotFoundError) {
-      return "DEAD_LETTER";
+    if (error instanceof IntakeFormVersionNotFoundError) {
+      return deadLetter(local, "SUBMISSION", row.id, "UNKNOWN_FORM_VERSION");
+    }
+    if (error instanceof IntakeSubmissionError) {
+      return deadLetter(local, "SUBMISSION", row.id, "INVALID_SUBMISSION");
     }
     return "LOCAL_FAILED";
   }
@@ -106,74 +396,256 @@ const importOne = async (
   return "IMPORTED";
 };
 
+type EventRowOutcome = RowOutcome | "REFUSED";
+
+const handleEvent = async (
+  local: GatewayLocalPort,
+  remote: GatewayRemotePort,
+  event: RemoteEvent,
+): Promise<EventRowOutcome> => {
+  if (
+    !UUID_PATTERN.test(event.id) ||
+    !HASH_PATTERN.test(event.tokenHash) ||
+    !isRecord(event.payload) ||
+    Number.isNaN(Date.parse(event.clickedAt))
+  ) {
+    return deadLetter(local, "EVENT", event.id.slice(0, 64), "MALFORMED_EVENT");
+  }
+  let outcome: GatewayEventOutcome;
+  try {
+    outcome = await local.applyEvent(event);
+  } catch {
+    return "LOCAL_FAILED";
+  }
+  // The local transaction is committed (applied, or refused and logged). Only now may the remote row go.
+  try {
+    await remote.deleteEvent(event.id);
+  } catch {
+    return "REMOTE_FAILED";
+  }
+  return outcome === "ACCEPTED" || outcome === "CHANGES_RECORDED" || outcome === "DUPLICATE"
+    ? "IMPORTED"
+    : "REFUSED";
+};
+
+const applyAction = async (remote: GatewayRemotePort, action: GatewayPushAction): Promise<void> => {
+  switch (action.type) {
+    case "PUT_DOCUMENT":
+      return remote.putDocument(action.document);
+    case "DELETE_DOCUMENT":
+      return remote.deleteDocument(action.tokenHash);
+    case "PUT_FORM":
+      return remote.putFormDefinition(action.form);
+    case "DELETE_FORM":
+      return remote.deleteFormDefinition(action.slug);
+  }
+};
+
+interface PushSummary {
+  pushed: number;
+  errors: number;
+  deadLetters: number;
+  errorKind: GatewayErrorKind | null;
+}
+
+const pushQueue = async (
+  { remote, local }: GatewaySyncDependencies,
+  now: number,
+): Promise<PushSummary> => {
+  const summary: PushSummary = { pushed: 0, errors: 0, deadLetters: 0, errorKind: null };
+  let jobs: readonly GatewayPushJob[];
+  try {
+    jobs = await local.claimPush(now, GATEWAY_PUSH_BATCH_SIZE);
+  } catch {
+    return { ...summary, errors: 1, errorKind: "LOCAL_UNAVAILABLE" };
+  }
+  for (const job of jobs) {
+    let actions: GatewayPushAction[];
+    try {
+      actions =
+        job.kind === "QUOTE"
+          ? planQuotePush(await local.readQuotePushRows(job.subjectId), now)
+          : planFormPush(await local.readFormPushRow(job.subjectId));
+    } catch (error) {
+      if (error instanceof GatewayPermanentError) {
+        try {
+          await local.failPush(job, {
+            now,
+            errorKind: error.kind,
+            delaySeconds: 0,
+            permanent: true,
+          });
+          summary.deadLetters += 1;
+        } catch {
+          summary.errors += 1;
+          summary.errorKind = "LOCAL_UNAVAILABLE";
+        }
+      } else {
+        // A local read failed: the lease runs out and the job comes back. It is not the website's fault.
+        summary.errors += 1;
+        summary.errorKind = "LOCAL_UNAVAILABLE";
+      }
+      continue;
+    }
+
+    try {
+      for (const action of actions) await applyAction(remote, action);
+    } catch {
+      summary.errors += 1;
+      summary.errorKind = "REMOTE_UNAVAILABLE";
+      try {
+        await local.failPush(job, {
+          now,
+          errorKind: "REMOTE_UNAVAILABLE",
+          delaySeconds: gatewayPushDelaySeconds(job.attempts),
+          permanent: false,
+        });
+        if (job.attempts + 1 >= GATEWAY_PUSH_MAX_ATTEMPTS) summary.deadLetters += 1;
+      } catch {
+        summary.errorKind = "LOCAL_UNAVAILABLE";
+      }
+      continue;
+    }
+    try {
+      await local.completePush(job);
+      summary.pushed += 1;
+    } catch {
+      summary.errors += 1;
+      summary.errorKind = "LOCAL_UNAVAILABLE";
+    }
+  }
+  return summary;
+};
+
+const emptyResult: GatewaySyncResult = {
+  pulledSubmissions: 0,
+  pulledEvents: 0,
+  refusedEvents: 0,
+  pulledBlobs: 0,
+  pushed: 0,
+  errors: 0,
+  deadLetters: 0,
+  purged: false,
+};
+
 /** One sync run. Never throws: failures become counts and the recorded run state. */
 export const runGatewaySync = async (
   dependencies: GatewaySyncDependencies,
   now: number,
+  options: GatewaySyncOptions = {},
 ): Promise<GatewaySyncResult> => {
   const { remote, local } = dependencies;
-  let rows: readonly RemoteSubmission[];
+  const fail = async (errorKind: GatewayErrorKind, partial: GatewaySyncResult) => {
+    await local.recordRun({ at: now, outcome: "FAILED", errorKind }).catch(() => undefined);
+    return { ...partial, errors: partial.errors + 1 };
+  };
+
+  let skipSubmissions: readonly string[];
+  let skipEvents: readonly string[];
   try {
-    rows = await remote.listSubmissions(GATEWAY_PULL_BATCH_SIZE);
+    skipSubmissions = await local.deadLetterRefs("SUBMISSION");
+    skipEvents = await local.deadLetterRefs("EVENT");
   } catch {
-    await local.recordRun({
-      at: now,
-      outcome: "FAILED",
-      errorKind: "REMOTE_UNAVAILABLE",
-      deadLetterCount: 0,
-    });
-    return {
-      pulledSubmissions: 0,
-      pulledEvents: 0,
-      pulledBlobs: 0,
-      pushed: 0,
-      errors: 1,
-      deadLetters: 0,
-    };
+    return fail("LOCAL_UNAVAILABLE", emptyResult);
   }
 
-  let imported = 0;
-  let errors = 0;
-  let deadLetters = 0;
-  let errorKind: GatewayErrorKind | null = null;
+  let rows: readonly RemoteSubmission[];
+  try {
+    rows = await remote.listSubmissions(GATEWAY_PULL_BATCH_SIZE, skipSubmissions);
+  } catch {
+    return fail("REMOTE_UNAVAILABLE", emptyResult);
+  }
+
+  let submissions = 0;
+  const tally: { errors: number; deadLetters: number; errorKind: GatewayErrorKind | null } = {
+    errors: 0,
+    deadLetters: 0,
+    errorKind: null,
+  };
+  const note = (outcome: RowOutcome | EventRowOutcome): boolean => {
+    if (outcome === "DEAD_LETTER") tally.deadLetters += 1;
+    else if (outcome === "REMOTE_FAILED" || outcome === "LOCAL_FAILED") {
+      tally.errors += 1;
+      tally.errorKind = outcome === "REMOTE_FAILED" ? "REMOTE_UNAVAILABLE" : "LOCAL_UNAVAILABLE";
+    } else return true;
+    return false;
+  };
   for (const row of rows) {
-    const outcome = await importOne(local, remote, row);
-    if (outcome === "IMPORTED") imported += 1;
-    else if (outcome === "DEAD_LETTER") deadLetters += 1;
-    else {
-      errors += 1;
-      errorKind = outcome === "REMOTE_FAILED" ? "REMOTE_UNAVAILABLE" : "LOCAL_UNAVAILABLE";
+    if (note(await importOne(local, remote, row))) submissions += 1;
+  }
+
+  let events: readonly RemoteEvent[];
+  try {
+    events = await remote.listEvents(GATEWAY_PULL_BATCH_SIZE, skipEvents);
+  } catch {
+    return fail("REMOTE_UNAVAILABLE", {
+      ...emptyResult,
+      pulledSubmissions: submissions,
+      errors: tally.errors,
+      deadLetters: tally.deadLetters,
+    });
+  }
+  let handledEvents = 0;
+  let refusedEvents = 0;
+  for (const event of events) {
+    const outcome = await handleEvent(local, remote, event);
+    if (note(outcome)) handledEvents += 1;
+    if (outcome === "REFUSED") refusedEvents += 1;
+  }
+
+  const push = await pushQueue(dependencies, now);
+  tally.errors += push.errors;
+  tally.deadLetters += push.deadLetters;
+  if (push.errorKind !== null) tally.errorKind = push.errorKind;
+
+  let purged = false;
+  if (options.purge === true) {
+    try {
+      await remote.purgeStale(now);
+      purged = true;
+    } catch {
+      tally.errors += 1;
+      tally.errorKind = "REMOTE_UNAVAILABLE";
     }
   }
 
-  await local.recordRun({
-    at: now,
-    outcome: errors === 0 ? "SUCCEEDED" : "FAILED",
-    errorKind: errors === 0 ? null : errorKind,
-    deadLetterCount: deadLetters,
-  });
+  await local
+    .recordRun({
+      at: now,
+      outcome: tally.errors === 0 ? "SUCCEEDED" : "FAILED",
+      errorKind: tally.errors === 0 ? null : tally.errorKind,
+    })
+    .catch(() => undefined);
   return {
-    pulledSubmissions: imported,
-    pulledEvents: 0,
+    pulledSubmissions: submissions,
+    pulledEvents: handledEvents,
+    refusedEvents,
     pulledBlobs: 0,
-    pushed: 0,
-    errors,
-    deadLetters,
+    pushed: push.pushed,
+    errors: tally.errors,
+    deadLetters: tally.deadLetters,
+    purged,
   };
 };
+
+// ---------------------------------------------------------------------------------------------------
+// Status for the admin API
+// ---------------------------------------------------------------------------------------------------
 
 export interface GatewayStatus {
   readonly enabled: boolean;
   readonly lastSuccessAt: string | null;
   readonly lastError?: GatewayErrorKind;
-  /** Push queue depth. The push side is not built yet, so this stays 0 in this part. */
+  /** Push queue rows waiting to be sent. */
   readonly pendingPush: number;
+  /** Pull dead letters plus push jobs that gave up. */
   readonly deadLetters: number;
 }
 
 export interface GatewayStateRow {
   readonly lastSuccessAt: Date | null;
   readonly lastErrorKind: GatewayErrorKind | null;
+  readonly pendingPush: number;
   readonly deadLetterCount: number;
 }
 
@@ -181,8 +653,35 @@ export const toGatewayStatus = (enabled: boolean, state: GatewayStateRow | null)
   const status: GatewayStatus = {
     enabled,
     lastSuccessAt: state?.lastSuccessAt ? state.lastSuccessAt.toISOString() : null,
-    pendingPush: 0,
+    pendingPush: state?.pendingPush ?? 0,
     deadLetters: state?.deadLetterCount ?? 0,
   };
   return state?.lastErrorKind ? { ...status, lastError: state.lastErrorKind } : status;
 };
+
+export interface StaffGatewayStatusOperationsDependencies extends StaffAuthorizationDependencies {
+  readonly enabled: boolean;
+  readonly readState: () => Promise<GatewayStateRow | null>;
+}
+
+export interface StaffGatewayStatusOperations {
+  getStatus(cookieHeader: unknown): Promise<GatewayStatus>;
+}
+
+export const GATEWAY_STATUS_PERMISSION_REQUIREMENTS = Object.freeze({
+  VIEW: Object.freeze(["agency.view"] as const satisfies readonly StaffPermissionId[]),
+});
+
+export const createStaffGatewayStatusOperations = (
+  dependencies: StaffGatewayStatusOperationsDependencies,
+): StaffGatewayStatusOperations => ({
+  async getStatus(cookieHeader) {
+    await authorizeOperation(
+      dependencies,
+      cookieHeader,
+      null,
+      GATEWAY_STATUS_PERMISSION_REQUIREMENTS.VIEW,
+    );
+    return toGatewayStatus(dependencies.enabled, await dependencies.readState());
+  },
+});

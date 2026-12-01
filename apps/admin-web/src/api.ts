@@ -2,6 +2,7 @@ import {
   ADMIN_IDEMPOTENCY_KEY_HEADER,
   AdminAgencyProfileV1ResponseSchema,
   AdminAgencyProfileV1UpdateRequestSchema,
+  AdminGatewayStatusV1ResponseSchema,
   AdminIdempotencyKeySchema,
   AdminCustomerCreateV1RequestSchema,
   AdminCustomerDetailV1ResponseSchema,
@@ -46,6 +47,7 @@ import {
   type AdminCustomerRolesV1Request,
   type AdminAgencyProfileV1Response,
   type AdminAgencyProfileV1UpdateRequest,
+  type AdminGatewayStatusV1Response,
   type AdminCustomerUpdateV1Request,
   type AdminPersonCreateV1Request,
   type AdminPersonUpdateV1Request,
@@ -662,6 +664,9 @@ export const dismissAdminDuplicate = (
 
 export const getAdminAgencyProfile = (): Promise<AdminAgencyProfileV1Response> =>
   getJson("/api/admin/agency/profile", AdminAgencyProfileV1ResponseSchema);
+
+export const getAdminGatewayStatus = (): Promise<AdminGatewayStatusV1Response> =>
+  getJson("/api/admin/gateway/status", AdminGatewayStatusV1ResponseSchema);
 
 export const updateAdminAgencyProfile = (
   input: AdminAgencyProfileV1UpdateRequest,

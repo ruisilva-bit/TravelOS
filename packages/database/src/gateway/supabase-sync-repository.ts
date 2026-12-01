@@ -22,7 +22,7 @@ export const createSupabaseSyncRepository = (connectionString: string): Supabase
   pool.on("error", () => undefined);
 
   return {
-    listSubmissions: async (limit) => {
+    listSubmissions: async (limit, skipIds) => {
       const result = await pool.query<{
         id: string;
         slug: string;
@@ -32,9 +32,10 @@ export const createSupabaseSyncRepository = (connectionString: string): Supabase
       }>(
         `SELECT id::text AS id, slug, version, answers, created_at
            FROM form_submissions
+          WHERE id <> ALL($2::uuid[])
           ORDER BY created_at, id
           LIMIT $1`,
-        [limit],
+        [limit, [...skipIds]],
       );
       return result.rows.map((row) => ({
         id: row.id,
@@ -46,6 +47,76 @@ export const createSupabaseSyncRepository = (connectionString: string): Supabase
     },
     deleteSubmission: async (id) => {
       await pool.query(`DELETE FROM form_submissions WHERE id = $1::uuid`, [id]);
+    },
+
+    // TRAVELLER_DATA events stay remote (Task 10), so they are never listed here.
+    listEvents: async (limit, skipIds) => {
+      const result = await pool.query<{
+        id: string;
+        token_hash: string;
+        kind: "ACCEPT" | "REQUEST_CHANGES";
+        payload: Record<string, unknown>;
+        clicked_at: Date;
+      }>(
+        `SELECT id::text AS id, encode(token_hash, 'hex') AS token_hash, kind, payload, clicked_at
+           FROM public_events
+          WHERE kind IN ('ACCEPT', 'REQUEST_CHANGES') AND id <> ALL($2::uuid[])
+          ORDER BY created_at, id
+          LIMIT $1`,
+        [limit, [...skipIds]],
+      );
+      return result.rows.map((row) => ({
+        id: row.id,
+        tokenHash: row.token_hash,
+        kind: row.kind,
+        payload: row.payload,
+        clickedAt: new Date(row.clicked_at).toISOString(),
+      }));
+    },
+    deleteEvent: async (id) => {
+      await pool.query(`DELETE FROM public_events WHERE id = $1::uuid`, [id]);
+    },
+
+    // accepted_at is never cleared by a push: a click the website accepted but the CT200 has not yet
+    // collected must keep blocking a second acceptance.
+    putDocument: async (document) => {
+      await pool.query(
+        `INSERT INTO public_documents (token_hash, kind, payload, latest, expires_at, revoked_at, accepted_at)
+         VALUES (decode($1, 'hex'), 'QUOTE', $2::jsonb, $3::boolean, $4::timestamptz, NULL, $5::timestamptz)
+         ON CONFLICT (token_hash) DO UPDATE
+           SET payload = EXCLUDED.payload, latest = EXCLUDED.latest, expires_at = EXCLUDED.expires_at,
+               revoked_at = NULL,
+               accepted_at = COALESCE(public_documents.accepted_at, EXCLUDED.accepted_at)`,
+        [
+          document.tokenHash,
+          JSON.stringify(document.payload),
+          document.latest,
+          document.expiresAt,
+          document.acceptedAt,
+        ],
+      );
+    },
+    deleteDocument: async (tokenHash) => {
+      await pool.query(`DELETE FROM public_documents WHERE token_hash = decode($1, 'hex')`, [
+        tokenHash,
+      ]);
+    },
+    putFormDefinition: async (form) => {
+      await pool.query(
+        `INSERT INTO form_definitions (slug, version, definition, published_at)
+         VALUES ($1, $2::integer, $3::jsonb, now())
+         ON CONFLICT (slug) DO UPDATE
+           SET version = EXCLUDED.version, definition = EXCLUDED.definition, published_at = now()`,
+        [form.slug, form.version, JSON.stringify(form.definition)],
+      );
+    },
+    deleteFormDefinition: async (slug) => {
+      await pool.query(`DELETE FROM form_definitions WHERE slug = $1`, [slug]);
+    },
+    purgeStale: async (now) => {
+      await pool.query(`SELECT purge_stale_exchange($1::timestamptz)`, [
+        new Date(now).toISOString(),
+      ]);
     },
     close: () => pool.end(),
   };

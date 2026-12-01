@@ -13,7 +13,8 @@ import { createPostgresQuoteRepository } from "./quote-repository.js";
 export type PostgresStaffQuoteDependencies = Pick<
   StaffQuoteOperationsDependencies,
   "sessionResolver" | "shareTokens" | "publicBaseUrl" | "nowEpochMs"
->;
+> &
+  Partial<Pick<StaffQuoteOperationsDependencies, "gatewayPublicBaseUrl">>;
 
 /** Authorized quote use cases over the PostgreSQL adapter. */
 export const createPostgresStaffQuoteOperations = (

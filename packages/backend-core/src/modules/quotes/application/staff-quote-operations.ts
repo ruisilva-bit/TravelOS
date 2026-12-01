@@ -319,6 +319,11 @@ export interface StaffQuoteOperationsDependencies extends StaffAuthorizationDepe
   readonly shareTokens: ShareTokenCryptoPort;
   /** Origin that serves the customer proposal page, without a trailing slash. */
   readonly publicBaseUrl: string;
+  /**
+   * Origin of the public proposal page on the website (gateway enabled), without a trailing slash. When set,
+   * the link sent to the customer is `<origin>/p/#<token>`; the LAN `/v/<token>` page keeps working.
+   */
+  readonly gatewayPublicBaseUrl?: string;
 }
 
 export interface StaffQuoteOperations {
@@ -979,7 +984,10 @@ export const createStaffQuoteOperations = (
         current.quote.leadId,
         authorization,
       );
-      const url = `${dependencies.publicBaseUrl}/v/${generated.token}`;
+      const url =
+        dependencies.gatewayPublicBaseUrl === undefined
+          ? `${dependencies.publicBaseUrl}/v/${generated.token}`
+          : `${dependencies.gatewayPublicBaseUrl}/p/#${generated.token}`;
       const messageText = buildProposalMessageText({
         givenName: context?.customer?.primaryGivenName ?? null,
         destination: current.quote.destination,

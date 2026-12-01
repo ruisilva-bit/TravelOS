@@ -6,13 +6,24 @@ export const GATEWAY_SYNC_INTERVAL_MS = 60 * 1000;
 
 export interface GatewaySyncRunCounts {
   readonly pulledSubmissions: number;
+  readonly pulledEvents?: number;
+  readonly refusedEvents?: number;
+  readonly pushed?: number;
   readonly errors: number;
   readonly deadLetters: number;
+  /** True when the remote purge ran in this run. */
+  readonly purged?: boolean;
 }
+
+/** The remote purge runs about once an hour. */
+export const GATEWAY_PURGE_INTERVAL_MS = 60 * 60 * 1000;
 
 export interface GatewaySyncTaskOptions {
   readonly enabled: boolean;
-  readonly run: (now: number) => Promise<GatewaySyncRunCounts>;
+  readonly run: (
+    now: number,
+    options: { readonly purge: boolean },
+  ) => Promise<GatewaySyncRunCounts>;
   readonly clock: () => number;
   readonly log: (record: unknown) => void;
   readonly intervalMs?: number;
@@ -28,6 +39,7 @@ export const createGatewaySyncTask = (options: GatewaySyncTaskOptions): GatewayS
   let nextRunAt = Number.NEGATIVE_INFINITY;
   let inFlight: Promise<void> | null = null;
   let loggedDisabled = false;
+  let lastPurgeAt = Number.NEGATIVE_INFINITY;
 
   if (!options.enabled) {
     return {
@@ -41,13 +53,19 @@ export const createGatewaySyncTask = (options: GatewaySyncTaskOptions): GatewayS
 
   const run = async (now: number): Promise<void> => {
     try {
-      const counts = await options.run(now);
+      const purge = now - lastPurgeAt >= GATEWAY_PURGE_INTERVAL_MS;
+      const counts = await options.run(now, { purge });
+      if (counts.purged === true) lastPurgeAt = now;
       options.log({
         action: "gateway_sync",
         outcome: counts.errors === 0 ? "SUCCEEDED" : "FAILED",
         pulledSubmissions: counts.pulledSubmissions,
+        pulledEvents: counts.pulledEvents ?? 0,
+        refusedEvents: counts.refusedEvents ?? 0,
+        pushed: counts.pushed ?? 0,
         errorCount: counts.errors,
         deadLetterCount: counts.deadLetters,
+        purged: counts.purged === true,
       });
     } catch {
       // Only the kind: driver and network messages can carry hosts or query text.

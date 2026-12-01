@@ -29,7 +29,7 @@ O servidor CT200 nunca fica exposto; fala com o Supabase só pelo utilizador de 
 ## Regras que o CT200 tem de cumprir (Tarefa 9)
 
 - Gerar o token de partilha com 32 bytes aleatórios em base64url (43 caracteres).
-- Guardar e enviar só o SHA-256 do texto do token (UTF-8). O token em bruto só existe no link.
+- Guardar e enviar só o SHA-256 dos 32 bytes do token (o mesmo valor que o CT200 guarda no link, ADR-017). O token em bruto só existe no link.
 - Recolher `form_submissions` e `public_events` e apagar depois de importar com sucesso.
 - Chamar `purge_stale_exchange(now())` periodicamente; apaga o que não foi recolhido há 30 dias.
 

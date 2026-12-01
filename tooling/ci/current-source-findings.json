@@ -311,6 +311,13 @@
       "rationale": "Test fixture uses a reserved example address; no real-person data."
     },
     {
+      "path": "packages/backend-core/test/gateway/gateway-sync.test.ts",
+      "rule": "email-address",
+      "lineSha256": "99b7a97a440d9c476d4c0b71baf2ca695a4926b67321c42d62c47f0c1dd5423d",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a reserved example address; no real-person data."
+    },
+    {
       "path": "packages/backend-core/test/intake/import-request.test.ts",
       "rule": "email-address",
       "lineSha256": "18ce836dfdba0401ce7f8fd78056da767ca97c4f0dee28c4a35a253c0b34944c",
@@ -678,6 +685,20 @@
       "path": "tests/integration/agency-profile.test.ts",
       "rule": "email-address",
       "lineSha256": "572f11c7d7136dd0830d4551ae98b2b44967d23dd25560d324e1e070fcfdb8ee",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a reserved example address; no real-person data."
+    },
+    {
+      "path": "tests/integration/gateway-sync.test.ts",
+      "rule": "email-address",
+      "lineSha256": "31f7051777ae34036fa4f9dd0489295d0a41d77ad51d728f32be35377cd9267e",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a reserved example address; no real-person data."
+    },
+    {
+      "path": "tests/integration/gateway-sync.test.ts",
+      "rule": "email-address",
+      "lineSha256": "53f8e6ec6897c16260a4042e805ea654248edd021a51f9ca41bde1c9670b583e",
       "category": "SYNTHETIC_TEST_FIXTURE",
       "rationale": "Test fixture uses a reserved example address; no real-person data."
     },

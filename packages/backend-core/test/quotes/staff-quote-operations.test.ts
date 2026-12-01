@@ -233,6 +233,7 @@ const makeOperations = (
   options: {
     readonly permissions?: readonly StaffPermissionId[];
     readonly recentMfa?: boolean;
+    readonly gatewayPublicBaseUrl?: string;
   } = {},
 ) => {
   const { repository, authorizationRepository } = makeRepository(repositoryOverrides);
@@ -267,6 +268,9 @@ const makeOperations = (
       sha256: (bytes) => new Uint8Array(32).fill(bytes.length),
     },
     publicBaseUrl: "https://propostas.example.test",
+    ...(options.gatewayPublicBaseUrl === undefined
+      ? {}
+      : { gatewayPublicBaseUrl: options.gatewayPublicBaseUrl }),
     nowEpochMs: () => nowEpochMs,
   });
   return { operations, repository };
@@ -420,8 +424,36 @@ describe("line automations", () => {
 /** Sending needs recent MFA; the default session in these tests has just verified it. */
 const makeSendOperations = (
   repositoryOverrides: Partial<QuoteRepository> = {},
-  options: { readonly permissions?: readonly StaffPermissionId[] } = {},
+  options: {
+    readonly permissions?: readonly StaffPermissionId[];
+    readonly gatewayPublicBaseUrl?: string;
+  } = {},
 ) => makeOperations(repositoryOverrides, { ...options, recentMfa: true });
+
+describe("sendQuote link", () => {
+  it("sends the website link /p/#token when the gateway is enabled, with the same token as the LAN page", async () => {
+    const { operations } = makeSendOperations(
+      {},
+      { gatewayPublicBaseUrl: "https://propostas.agencia.example.test" },
+    );
+    const sent = await operations.sendQuote(cookie, quoteId, {
+      expectedLockVersion: 3n,
+      expiresAt: null,
+    });
+    expect(sent.url).toBe(`https://propostas.agencia.example.test/p/#${sent.token}`);
+    expect(sent.messageText).toContain(`https://propostas.agencia.example.test/p/#${sent.token}`);
+    expect(sent.messageText).not.toContain("/v/");
+  });
+
+  it("keeps the LAN /v/<token> link when the gateway is disabled", async () => {
+    const { operations } = makeSendOperations();
+    const sent = await operations.sendQuote(cookie, quoteId, {
+      expectedLockVersion: 3n,
+      expiresAt: null,
+    });
+    expect(sent.url).toBe(`https://propostas.example.test/v/${sent.token}`);
+  });
+});
 
 describe("sendQuote", () => {
   it("previews the current draft as the customer snapshot, without MFA and without publishing", async () => {

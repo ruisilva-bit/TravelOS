@@ -49,9 +49,53 @@ describe("gateway sync task", () => {
       action: "gateway_sync",
       outcome: "SUCCEEDED",
       pulledSubmissions: 1,
+      pulledEvents: 0,
+      refusedEvents: 0,
+      pushed: 0,
       errorCount: 0,
       deadLetterCount: 0,
+      purged: false,
     });
+  });
+
+  it("asks for the remote purge on the first run and then about once an hour", async () => {
+    let now = 0;
+    const purgeFlags: boolean[] = [];
+    const task = createGatewaySyncTask({
+      enabled: true,
+      run: async (_now, options) => {
+        purgeFlags.push(options.purge);
+        return { ...counts, purged: options.purge };
+      },
+      clock: () => now,
+      log: () => undefined,
+    });
+
+    await task.tick();
+    now += 60_000;
+    await task.tick();
+    now += 59 * 60_000;
+    await task.tick();
+    expect(purgeFlags).toEqual([true, false, true]);
+  });
+
+  it("retries the purge on the next run when it did not happen", async () => {
+    let now = 0;
+    const purgeFlags: boolean[] = [];
+    const task = createGatewaySyncTask({
+      enabled: true,
+      run: async (_now, options) => {
+        purgeFlags.push(options.purge);
+        return counts;
+      },
+      clock: () => now,
+      log: () => undefined,
+    });
+
+    await task.tick();
+    now += 60_000;
+    await task.tick();
+    expect(purgeFlags).toEqual([true, true]);
   });
 
   it("logs only the error kind when the run throws", async () => {
@@ -59,7 +103,7 @@ describe("gateway sync task", () => {
     const task = createGatewaySyncTask({
       enabled: true,
       run: async () => {
-        throw new Error("postgres://travelos_sync:hunter2@db.example.test/x failed");
+        throw new Error("connect failed for host db-secret-host with word hunter2");
       },
       clock: () => 0,
       log: (record) => logged.push(record),

@@ -9,6 +9,7 @@ import {
 import {
   createPublicShareOperations,
   createStaffAgencyProfileOperations,
+  createStaffGatewayStatusOperations,
   createStaffRequestFormOperations,
   createStaffInvitationOperations,
   type TripSnapshotV1,
@@ -36,6 +37,7 @@ import {
   createPostgresPersistence,
   createStaffAccessRepository,
   createPostgresStaffInvitationRepository,
+  readGatewayStateRow,
 } from "@travelos/database";
 import { FormDraftV1Schema, TripSnapshotV1Schema } from "@travelos/contracts/admin";
 
@@ -144,6 +146,12 @@ const createAdminAuthOptions = async (
       authorizationRepository: staffAccessRepository,
       sessionResolver,
     });
+    const gatewayStatusOperations = createStaffGatewayStatusOperations({
+      enabled: manifest.gateway?.enabled === true,
+      readState: () => readGatewayStateRow(persistence),
+      authorizationRepository: staffAccessRepository,
+      sessionResolver,
+    });
     const formOperations = createStaffRequestFormOperations({
       repository: createPostgresRequestFormRepository(persistence),
       authorizationRepository: staffAccessRepository,
@@ -154,6 +162,10 @@ const createAdminAuthOptions = async (
       sessionResolver,
       shareTokens: shareTokenCrypto,
       publicBaseUrl: `http://${manifest.hosts.admin}`,
+      // Customers get the website link when the gateway is on; staff keep the LAN page.
+      ...(manifest.gateway?.enabled === true
+        ? { gatewayPublicBaseUrl: manifest.gateway.publicBaseUrl }
+        : {}),
       nowEpochMs: Date.now,
     });
     const publicQuoteOperations = createPostgresPublicQuoteOperations(
@@ -197,6 +209,7 @@ const createAdminAuthOptions = async (
           leadOperations,
           crmOperations,
           agencyProfileOperations,
+          gatewayStatusOperations,
           formOperations,
           quoteOperations,
           pipelineOperations,

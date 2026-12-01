@@ -1,11 +1,24 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  GATEWAY_PUSH_MAX_ATTEMPTS,
+  GatewayPermanentError,
+  gatewayPushDelaySeconds,
+  planFormPush,
+  planQuotePush,
+  publicFormDefinition,
   runGatewaySync,
   toGatewayStatus,
+  type GatewayEventOutcome,
   type GatewayLocalPort,
+  type GatewayPushJob,
   type GatewayRemotePort,
   type GatewayRunRecord,
+  type FormPushRow,
+  type QuotePushRow,
+  type RemoteDocument,
+  type RemoteEvent,
+  type RemoteFormDefinition,
   type RemoteSubmission,
 } from "../../src/index.js";
 import { IntakeFormVersionNotFoundError, IntakeSubmissionError } from "../../src/index.js";
@@ -19,12 +32,46 @@ const REMOTE_ROW: RemoteSubmission = {
   answers: { name: "Cliente Sintético", email: "cliente@example.test" },
   createdAt: "2026-11-30T10:00:00.000Z",
 };
+const HASH = "ab".repeat(32);
+const EVENT: RemoteEvent = {
+  id: "44444444-4444-4444-8444-444444444444",
+  tokenHash: HASH,
+  kind: "ACCEPT",
+  payload: {},
+  clickedAt: "2026-11-30T10:00:00.000Z",
+};
 
-/** A fake remote table: rows leave only when deleted. failDeletesOnce simulates a crash after the commit. */
-const fakeRemote = (rows: RemoteSubmission[], options: { failDeletesOnce?: boolean } = {}) => {
-  let failNextDelete = options.failDeletesOnce ?? false;
+interface FakeRemote {
+  readonly remote: GatewayRemotePort;
+  readonly rows: RemoteSubmission[];
+  readonly events: RemoteEvent[];
+  readonly documents: Map<string, RemoteDocument>;
+  readonly forms: Map<string, RemoteFormDefinition>;
+  readonly calls: string[];
+}
+
+/** A fake remote: rows leave only when deleted. failDeletesOnce simulates a crash after the commit. */
+const fakeRemote = (
+  initial: {
+    rows?: RemoteSubmission[];
+    events?: RemoteEvent[];
+    failDeletesOnce?: boolean;
+    failWrites?: boolean;
+    failPurge?: boolean;
+  } = {},
+): FakeRemote => {
+  const rows = initial.rows ?? [];
+  const events = initial.events ?? [];
+  const documents = new Map<string, RemoteDocument>();
+  const forms = new Map<string, RemoteFormDefinition>();
+  const calls: string[] = [];
+  let failNextDelete = initial.failDeletesOnce ?? false;
+  const guardWrite = () => {
+    if (initial.failWrites === true) throw new Error("connection reset");
+  };
   const remote: GatewayRemotePort = {
-    listSubmissions: async () => rows.map((row) => ({ ...row })),
+    listSubmissions: async (_limit, skip) =>
+      rows.filter((row) => !skip.includes(row.id)).map((row) => ({ ...row })),
     deleteSubmission: async (id) => {
       if (failNextDelete) {
         failNextDelete = false;
@@ -33,16 +80,67 @@ const fakeRemote = (rows: RemoteSubmission[], options: { failDeletesOnce?: boole
       const index = rows.findIndex((row) => row.id === id);
       if (index !== -1) rows.splice(index, 1);
     },
+    listEvents: async (_limit, skip) => events.filter((event) => !skip.includes(event.id)),
+    deleteEvent: async (id) => {
+      if (failNextDelete) {
+        failNextDelete = false;
+        throw new Error("connection reset");
+      }
+      const index = events.findIndex((event) => event.id === id);
+      if (index !== -1) events.splice(index, 1);
+    },
+    putDocument: async (document) => {
+      guardWrite();
+      calls.push("putDocument");
+      documents.set(document.tokenHash, document);
+    },
+    deleteDocument: async (tokenHash) => {
+      guardWrite();
+      calls.push("deleteDocument");
+      documents.delete(tokenHash);
+    },
+    putFormDefinition: async (form) => {
+      guardWrite();
+      calls.push("putForm");
+      forms.set(form.slug, form);
+    },
+    deleteFormDefinition: async (slug) => {
+      guardWrite();
+      calls.push("deleteForm");
+      forms.delete(slug);
+    },
+    purgeStale: async () => {
+      if (initial.failPurge === true) throw new Error("timeout");
+      calls.push("purge");
+    },
   };
-  return { remote, rows };
+  return { remote, rows, events, documents, forms, calls };
 };
 
-/** A fake local store that is idempotent by remoteId, like the import function. */
-const fakeLocal = (options: { formIds?: Record<string, string> } = {}) => {
+interface FakeLocalOptions {
+  readonly formIds?: Record<string, string>;
+  readonly eventOutcome?: GatewayEventOutcome;
+  readonly queue?: GatewayPushJob[];
+  readonly quoteRows?: Record<string, readonly QuotePushRow[]>;
+  readonly formRows?: Record<string, FormPushRow | null>;
+}
+
+/** A fake local store that is idempotent by remoteId, like the import and event functions. */
+const fakeLocal = (options: FakeLocalOptions = {}) => {
   const leads = new Map<string, { leadId: string }>();
   const runs: GatewayRunRecord[] = [];
   const imports: IntakeSubmission[] = [];
+  const handledEvents = new Map<string, GatewayEventOutcome>();
+  const deadLetters: { kind: string; ref: string; errorKind: string }[] = [];
+  const failures: {
+    job: GatewayPushJob;
+    errorKind: string;
+    delaySeconds: number;
+    permanent: boolean;
+  }[] = [];
+  const completed: string[] = [];
   const formIds = options.formIds ?? { contacto: FORM_ID };
+  const queue = options.queue ?? [];
   const local: GatewayLocalPort = {
     findFormIdBySlug: async (slug) => formIds[slug] ?? null,
     importSubmission: async (submission) => {
@@ -58,13 +156,55 @@ const fakeLocal = (options: { formIds?: Record<string, string> } = {}) => {
     recordRun: async (run) => {
       runs.push(run);
     },
+    deadLetterRefs: async (kind) =>
+      deadLetters.filter((letter) => letter.kind === kind).map((letter) => letter.ref),
+    recordDeadLetter: async (kind, ref, errorKind) => {
+      if (!deadLetters.some((letter) => letter.kind === kind && letter.ref === ref)) {
+        deadLetters.push({ kind, ref, errorKind });
+      }
+    },
+    applyEvent: async (event) => {
+      if (handledEvents.has(event.id)) return "DUPLICATE";
+      const outcome = options.eventOutcome ?? "ACCEPTED";
+      handledEvents.set(event.id, outcome);
+      return outcome;
+    },
+    claimPush: async () => queue.splice(0, queue.length),
+    readQuotePushRows: async (quoteId) => options.quoteRows?.[quoteId] ?? [],
+    readFormPushRow: async (formId) => options.formRows?.[formId] ?? null,
+    completePush: async (job) => {
+      completed.push(job.id);
+    },
+    failPush: async (job, failure) => {
+      failures.push({ job, ...failure });
+    },
   };
-  return { local, leads, runs, imports };
+  return { local, leads, runs, imports, handledEvents, deadLetters, failures, completed };
 };
 
-describe("gateway sync pull", () => {
+const quoteRow = (overrides: Partial<QuotePushRow> = {}): QuotePushRow => ({
+  tokenHash: HASH,
+  payload: { schemaVersion: 1, quote: { number: "ORC-2026-0001" }, totals: {} },
+  quoteState: "SENT",
+  linkExpiresAt: "2026-12-30T00:00:00.000Z",
+  revokedAt: null,
+  isLatest: true,
+  acceptedAt: null,
+  ...overrides,
+});
+
+const job = (overrides: Partial<GatewayPushJob> = {}): GatewayPushJob => ({
+  id: "55555555-5555-4555-8555-555555555555",
+  kind: "QUOTE",
+  subjectId: "66666666-6666-4666-8666-666666666666",
+  attempts: 0,
+  version: "1",
+  ...overrides,
+});
+
+describe("gateway sync pull of submissions", () => {
   it("reimport is idempotent across a crash between commit and delete", async () => {
-    const { remote, rows } = fakeRemote([REMOTE_ROW], { failDeletesOnce: true });
+    const { remote, rows } = fakeRemote({ rows: [REMOTE_ROW], failDeletesOnce: true });
     const { local, leads, runs } = fakeLocal();
 
     const first = await runGatewaySync({ remote, local }, 1_000);
@@ -80,45 +220,244 @@ describe("gateway sync pull", () => {
     expect(runs.at(-1)).toMatchObject({ outcome: "SUCCEEDED", errorKind: null, at: 2_000 });
   });
 
-  it("keeps a submission whose slug has no local form as a dead letter, and never deletes it", async () => {
-    const { remote, rows } = fakeRemote([{ ...REMOTE_ROW, slug: "desconhecido" }]);
-    const { local, leads, runs } = fakeLocal();
+  it("keeps a submission whose slug has no local form as a stored dead letter, and never deletes it", async () => {
+    const { remote, rows } = fakeRemote({ rows: [{ ...REMOTE_ROW, slug: "desconhecido" }] });
+    const { local, leads, deadLetters } = fakeLocal();
 
     const result = await runGatewaySync({ remote, local }, 1_000);
     expect(result).toMatchObject({ deadLetters: 1, errors: 0, pulledSubmissions: 0 });
     expect(leads.size).toBe(0);
     expect(rows).toHaveLength(1);
-    expect(runs.at(-1)).toMatchObject({ outcome: "SUCCEEDED", deadLetterCount: 1 });
+    expect(deadLetters).toEqual([
+      { kind: "SUBMISSION", ref: REMOTE_ROW.id, errorKind: "UNKNOWN_FORM" },
+    ]);
+
+    // The dead letter is not fetched again: the next run does not count it a second time.
+    const again = await runGatewaySync({ remote, local }, 2_000);
+    expect(again).toMatchObject({ deadLetters: 0, errors: 0 });
   });
 
   it("dead-letters a malformed remote id and an unknown form version, and keeps both rows", async () => {
-    const { remote, rows } = fakeRemote([
-      { ...REMOTE_ROW, id: "nao-e-um-uuid" },
-      { ...REMOTE_ROW, id: "33333333-3333-4333-8333-333333333333", version: 9 },
-    ]);
-    const { local } = fakeLocal();
+    const { remote, rows } = fakeRemote({
+      rows: [
+        { ...REMOTE_ROW, id: "nao-e-um-uuid" },
+        { ...REMOTE_ROW, id: "33333333-3333-4333-8333-333333333333", version: 9 },
+      ],
+    });
+    const { local, deadLetters } = fakeLocal();
 
     const result = await runGatewaySync({ remote, local }, 1_000);
     expect(result).toMatchObject({ deadLetters: 2, errors: 0 });
     expect(rows).toHaveLength(2);
+    expect(deadLetters.map((letter) => letter.errorKind).sort()).toEqual([
+      "MALFORMED_ID",
+      "UNKNOWN_FORM_VERSION",
+    ]);
   });
 
   it("records a failed run without throwing when the remote is unreachable", async () => {
-    const remote: GatewayRemotePort = {
+    const { remote } = fakeRemote();
+    const broken: GatewayRemotePort = {
+      ...remote,
       listSubmissions: async () => {
         throw new Error("getaddrinfo ENOTFOUND secret-host");
       },
-      deleteSubmission: async () => undefined,
     };
     const { local, runs } = fakeLocal();
 
-    const result = await runGatewaySync({ remote, local }, 1_000);
+    const result = await runGatewaySync({ remote: broken, local }, 1_000);
     expect(result).toMatchObject({ errors: 1, pulledSubmissions: 0 });
-    expect(runs).toEqual([
-      { at: 1_000, outcome: "FAILED", errorKind: "REMOTE_UNAVAILABLE", deadLetterCount: 0 },
-    ]);
+    expect(runs).toEqual([{ at: 1_000, outcome: "FAILED", errorKind: "REMOTE_UNAVAILABLE" }]);
     // The error text (which names a host) is never part of the recorded run.
     expect(JSON.stringify(runs)).not.toContain("secret-host");
+  });
+});
+
+describe("gateway sync pull of events", () => {
+  it("applies an event locally and then deletes the remote event", async () => {
+    const { remote, events } = fakeRemote({ events: [EVENT] });
+    const { local, handledEvents } = fakeLocal();
+
+    const result = await runGatewaySync({ remote, local }, 1_000);
+    expect(result).toMatchObject({ pulledEvents: 1, refusedEvents: 0, errors: 0 });
+    expect(handledEvents.get(EVENT.id)).toBe("ACCEPTED");
+    expect(events).toHaveLength(0);
+  });
+
+  it("records a local refusal and still deletes the remote event", async () => {
+    const { remote, events } = fakeRemote({ events: [EVENT] });
+    const { local } = fakeLocal({ eventOutcome: "SUPERSEDED" });
+
+    const result = await runGatewaySync({ remote, local }, 1_000);
+    expect(result).toMatchObject({ pulledEvents: 1, refusedEvents: 1, errors: 0 });
+    expect(events).toHaveLength(0);
+  });
+
+  it("an event applied before a crash is a no-op the second time", async () => {
+    const { remote, events } = fakeRemote({ events: [EVENT], failDeletesOnce: true });
+    const { local, handledEvents } = fakeLocal();
+
+    const first = await runGatewaySync({ remote, local }, 1_000);
+    expect(first.errors).toBe(1);
+    expect(events).toHaveLength(1);
+    const second = await runGatewaySync({ remote, local }, 2_000);
+    expect(second).toMatchObject({ pulledEvents: 1, errors: 0 });
+    expect(handledEvents.size).toBe(1);
+    expect(events).toHaveLength(0);
+  });
+
+  it("keeps a malformed event remote and stores a dead letter", async () => {
+    const { remote, events } = fakeRemote({ events: [{ ...EVENT, tokenHash: "zz" }] });
+    const { local, deadLetters } = fakeLocal();
+
+    const result = await runGatewaySync({ remote, local }, 1_000);
+    expect(result).toMatchObject({ deadLetters: 1, pulledEvents: 0 });
+    expect(events).toHaveLength(1);
+    expect(deadLetters[0]).toMatchObject({ kind: "EVENT", errorKind: "MALFORMED_EVENT" });
+  });
+});
+
+describe("gateway sync push", () => {
+  it("publishes a live quote with its state and removes a revoked or closed one", async () => {
+    const quoteId = "66666666-6666-4666-8666-666666666666";
+    const { remote, documents } = fakeRemote();
+    const { local, completed } = fakeLocal({
+      queue: [job()],
+      quoteRows: { [quoteId]: [quoteRow({ acceptedAt: "2026-11-30T09:00:00.000Z" })] },
+    });
+
+    const result = await runGatewaySync({ remote, local }, Date.parse("2026-11-30T10:00:00.000Z"));
+    expect(result).toMatchObject({ pushed: 1, errors: 0 });
+    expect(completed).toEqual([job().id]);
+    expect(documents.get(HASH)).toMatchObject({
+      latest: true,
+      expiresAt: "2026-12-30T00:00:00.000Z",
+      acceptedAt: "2026-11-30T09:00:00.000Z",
+    });
+
+    const revoked = fakeLocal({
+      queue: [job()],
+      quoteRows: { [quoteId]: [quoteRow({ revokedAt: "2026-11-30T11:00:00.000Z" })] },
+    });
+    await runGatewaySync({ remote, local: revoked.local }, Date.parse("2026-11-30T12:00:00.000Z"));
+    expect(documents.has(HASH)).toBe(false);
+  });
+
+  it("plans: expired link, closed quote and superseded version", () => {
+    const now = Date.parse("2026-12-31T00:00:00.000Z");
+    expect(planQuotePush([quoteRow()], now)).toEqual([
+      { type: "DELETE_DOCUMENT", tokenHash: HASH },
+    ]);
+    expect(planQuotePush([quoteRow({ quoteState: "EXPIRED" })], 0)).toEqual([
+      { type: "DELETE_DOCUMENT", tokenHash: HASH },
+    ]);
+    const [older] = planQuotePush([quoteRow({ isLatest: false })], 0);
+    expect(older).toMatchObject({ type: "PUT_DOCUMENT", document: { latest: false } });
+    const [reopened] = planQuotePush([quoteRow({ quoteState: "DRAFT" })], 0);
+    expect(reopened).toMatchObject({ document: { latest: false } });
+  });
+
+  it("refuses a snapshot with a key outside the customer contract", () => {
+    const poisoned = quoteRow({ payload: { schemaVersion: 1, internalNotes: "margem 20%" } });
+    expect(() => planQuotePush([poisoned], 0)).toThrow(GatewayPermanentError);
+  });
+
+  it("dead-letters at once a job that can never be published, without touching the remote", async () => {
+    const quoteId = "66666666-6666-4666-8666-666666666666";
+    const { remote, calls } = fakeRemote();
+    const { local, failures } = fakeLocal({
+      queue: [job()],
+      quoteRows: { [quoteId]: [quoteRow({ payload: { supplier: "x" } })] },
+    });
+
+    const result = await runGatewaySync({ remote, local }, 1_000);
+    expect(result).toMatchObject({ pushed: 0, deadLetters: 1, errors: 0 });
+    expect(failures).toEqual([
+      expect.objectContaining({ errorKind: "UNSAFE_PAYLOAD", permanent: true }),
+    ]);
+    expect(calls).toEqual([]);
+  });
+
+  it("retries a failed push with exponential backoff and dead-letters after 8 attempts", async () => {
+    const quoteId = "66666666-6666-4666-8666-666666666666";
+    const { remote } = fakeRemote({ failWrites: true });
+    expect(GATEWAY_PUSH_MAX_ATTEMPTS).toBe(8);
+    expect([0, 1, 2, 3, 4, 5, 6, 7].map(gatewayPushDelaySeconds)).toEqual([
+      30, 60, 120, 240, 480, 960, 1920, 3600,
+    ]);
+
+    const first = fakeLocal({
+      queue: [job({ attempts: 2 })],
+      quoteRows: { [quoteId]: [quoteRow()] },
+    });
+    const retry = await runGatewaySync({ remote, local: first.local }, 1_000);
+    expect(retry).toMatchObject({ pushed: 0, errors: 1, deadLetters: 0 });
+    expect(first.failures).toEqual([
+      expect.objectContaining({
+        errorKind: "REMOTE_UNAVAILABLE",
+        delaySeconds: 120,
+        permanent: false,
+      }),
+    ]);
+
+    const last = fakeLocal({
+      queue: [job({ attempts: 7 })],
+      quoteRows: { [quoteId]: [quoteRow()] },
+    });
+    const dead = await runGatewaySync({ remote, local: last.local }, 1_000);
+    expect(dead).toMatchObject({ errors: 1, deadLetters: 1 });
+  });
+
+  it("publishes only the public fields of a form definition and removes an unpublished form", () => {
+    const definition = {
+      formId: "11111111-1111-4111-8111-111111111111",
+      slug: "pedido",
+      version: 3,
+      title: "Pedido",
+      thankYou: "Obrigado",
+      consentText: "Autorizo",
+      style: { primary: "#0f766e", font: "system", radius: 8, secretNote: "x" },
+      internalComment: "só para a equipa",
+      fields: [{ key: "name", label: "Nome", type: "text", required: true, adminOnly: "x" }],
+    };
+    const published = publicFormDefinition("pedido", 3, definition);
+    expect(JSON.stringify(published)).not.toContain("formId");
+    expect(JSON.stringify(published)).not.toContain("internalComment");
+    expect(JSON.stringify(published)).not.toContain("secretNote");
+    expect(JSON.stringify(published)).not.toContain("adminOnly");
+    expect(published).toMatchObject({ slug: "pedido", version: 3, title: "Pedido" });
+
+    const row: FormPushRow = { slug: "pedido", latestVersion: 3, isAccepting: true, definition };
+    expect(planFormPush(row)).toEqual([
+      expect.objectContaining({ type: "PUT_FORM", form: expect.objectContaining({ version: 3 }) }),
+    ]);
+    expect(planFormPush({ ...row, isAccepting: false })).toEqual([
+      { type: "DELETE_FORM", slug: "pedido" },
+    ]);
+    expect(planFormPush(null)).toEqual([]);
+    expect(() => publicFormDefinition("pedido", 1, { title: "sem campos" })).toThrow(
+      GatewayPermanentError,
+    );
+  });
+});
+
+describe("gateway sync purge", () => {
+  it("purges the website only when asked, and a failed purge marks the run failed", async () => {
+    const quiet = fakeRemote();
+    const { local } = fakeLocal();
+    const without = await runGatewaySync({ remote: quiet.remote, local }, 1_000);
+    expect(without.purged).toBe(false);
+    const withPurge = await runGatewaySync({ remote: quiet.remote, local }, 2_000, { purge: true });
+    expect(withPurge.purged).toBe(true);
+    expect(quiet.calls).toContain("purge");
+
+    const failing = fakeRemote({ failPurge: true });
+    const other = fakeLocal();
+    const failed = await runGatewaySync({ remote: failing.remote, local: other.local }, 3_000, {
+      purge: true,
+    });
+    expect(failed).toMatchObject({ purged: false, errors: 1 });
+    expect(other.runs.at(-1)).toMatchObject({ outcome: "FAILED", errorKind: "REMOTE_UNAVAILABLE" });
   });
 });
 
@@ -127,12 +466,13 @@ describe("gateway status", () => {
     const status = toGatewayStatus(true, {
       lastSuccessAt: new Date("2026-11-30T10:01:00.000Z"),
       lastErrorKind: null,
+      pendingPush: 3,
       deadLetterCount: 0,
     });
     expect(status).toEqual({
       enabled: true,
       lastSuccessAt: "2026-11-30T10:01:00.000Z",
-      pendingPush: 0,
+      pendingPush: 3,
       deadLetters: 0,
     });
   });
@@ -142,6 +482,7 @@ describe("gateway status", () => {
       toGatewayStatus(true, {
         lastSuccessAt: null,
         lastErrorKind: "REMOTE_UNAVAILABLE",
+        pendingPush: 0,
         deadLetterCount: 2,
       }),
     ).toEqual({

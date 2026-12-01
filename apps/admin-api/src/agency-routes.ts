@@ -2,6 +2,7 @@ import type { AgencyProfile, StaffAgencyProfileOperations } from "@travelos/back
 import {
   AdminAgencyProfileV1ResponseSchema,
   AdminAgencyProfileV1UpdateRequestSchema,
+  AdminGatewayStatusV1ResponseSchema,
 } from "@travelos/contracts/admin";
 
 import {
@@ -28,6 +29,24 @@ export const registerAdminAgencyRoutes = (
   application: AdminExpressApplication,
   options: AdminRouteOptions,
 ): void => {
+  const gatewayStatusOperations = options.gatewayStatusOperations;
+  if (gatewayStatusOperations !== undefined) {
+    application.get("/api/admin/gateway/status", (request, response, next) => {
+      runHandler(
+        async () => {
+          const rejection = surfaceRejectionStatus(request, options.policy, false);
+          if (rejection !== null) {
+            response.status(rejection).end();
+            return;
+          }
+          const status = await gatewayStatusOperations.getStatus(headersFor(request).get("cookie"));
+          send(response, 200, AdminGatewayStatusV1ResponseSchema.parse(status));
+        },
+        response,
+        next,
+      );
+    });
+  }
   if (options.agencyProfileOperations === undefined) return;
   const agencyProfileOperations: StaffAgencyProfileOperations = options.agencyProfileOperations;
 

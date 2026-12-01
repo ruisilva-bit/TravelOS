@@ -26,6 +26,7 @@ import {
   type StaffQuoteOperations,
   type StaffPipelineOperations,
   type StaffAgencyProfileOperations,
+  type StaffGatewayStatusOperations,
   type StaffRequestFormOperations,
   QuoteNotFoundError,
   QuoteStaleError,
@@ -82,6 +83,7 @@ export interface AdminRouteOptions {
   readonly quoteOperations?: StaffQuoteOperations;
   readonly pipelineOperations?: StaffPipelineOperations;
   readonly agencyProfileOperations?: StaffAgencyProfileOperations;
+  readonly gatewayStatusOperations?: StaffGatewayStatusOperations;
   readonly formOperations?: StaffRequestFormOperations;
 }
 

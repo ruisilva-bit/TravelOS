@@ -217,6 +217,18 @@ export const createWorkerPipelineStore = (database: Kysely<DatabaseShape>): Pipe
   },
 
   async moveStage(input) {
+    // A customer action (accept, ask for changes) is recorded with the customer link as the actor.
+    if (input.actor === "CUSTOMER_LINK") {
+      return outcomeOf(
+        (
+          await sql<{ result: string }>`
+            SELECT job_runtime.move_lead_stage_for_customer_link(${input.agencyId}::uuid, ${input.leadId}::uuid,
+                                                                 ${input.expectedLockVersion.toString()}::bigint,
+                                                                 ${input.toStageId}::uuid, ${input.reason}::text) AS "result"
+          `.execute(database)
+        ).rows,
+      ) as MoveStageOutcome;
+    }
     return outcomeOf(
       (
         await sql<{ result: string }>`

@@ -120,11 +120,12 @@ const main = async (): Promise<void> => {
   }
   const gatewaySync = createGatewaySyncTask({
     enabled: supabaseSync !== null,
-    run: (now) => {
+    run: (now, runOptions) => {
       if (supabaseSync === null) throw new Error("Gateway sync is not configured");
       return runGatewaySync(
         { remote: supabaseSync, local: createPostgresGatewayLocal(persistence) },
         now,
+        runOptions,
       );
     },
     clock: Date.now,
