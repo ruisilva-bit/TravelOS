@@ -14,6 +14,8 @@ import type { getAdminTripWorkspace, listAdminTrips } from "./api.js";
 import { CustomersView } from "./customers-view.js";
 import { GlobalSearch } from "./global-search.js";
 import { LeadsView } from "./leads-view.js";
+import { PipelineBoardView } from "./pipeline/board-view.js";
+import { StageSettingsView } from "./pipeline/stage-settings-view.js";
 import { QuotesView } from "./quotes-view.js";
 import { StaffInvitationsView } from "./staff-invitations-view.js";
 import { TripCreateForm, TripWorkspaceEditor } from "./trip-workflows.js";
@@ -47,6 +49,8 @@ interface AdminWorkspaceViewProps {
     | "overview"
     | "trips"
     | "leads"
+    | "pipeline"
+    | "stage-settings"
     | "lead-detail"
     | "staff-invitations"
     | "detail"
@@ -404,8 +408,11 @@ export function AdminWorkspaceView({
       ? "#/"
       : page === "staff-invitations"
         ? "#/equipa"
-        : page === "leads" || page === "lead-detail"
-          ? "#/leads"
+        : page === "leads" ||
+            page === "lead-detail" ||
+            page === "pipeline" ||
+            page === "stage-settings"
+          ? "#/pedidos"
           : page === "customers" || page === "customer-detail"
             ? "#/clientes"
             : page === "quotes" || page === "quote-detail"
@@ -416,7 +423,7 @@ export function AdminWorkspaceView({
   const navigation = [
     { href: "#/", label: "Hoje" },
     { href: "#/clientes", label: "Clientes" },
-    { href: "#/leads", label: "Leads" },
+    { href: "#/pedidos", label: "Pedidos" },
     { href: "#/orcamentos", label: "Orçamentos" },
     { href: "#/viagens", label: "Viagens" },
     { href: "#/tarefas", label: "Tarefas" },
@@ -444,7 +451,11 @@ export function AdminWorkspaceView({
           {signOutError}
         </StateMessage>
       ) : null}
-      {page === "leads" || page === "lead-detail" ? (
+      {page === "pipeline" ? (
+        <PipelineBoardView onAuthenticationRequired={onAuthenticationRequired} />
+      ) : page === "stage-settings" ? (
+        <StageSettingsView onAuthenticationRequired={onAuthenticationRequired} />
+      ) : page === "leads" || page === "lead-detail" ? (
         <LeadsView
           leadId={page === "lead-detail" ? leadId : null}
           onAuthenticationRequired={onAuthenticationRequired}

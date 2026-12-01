@@ -2,6 +2,7 @@
 
 @import "./quotes.css";
 @import "./proposal.css";
+@import "./pipeline.css";
 
 /* Sign-in, MFA and invitation acceptance */
 .auth-page {

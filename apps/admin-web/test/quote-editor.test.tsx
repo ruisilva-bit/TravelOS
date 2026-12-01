@@ -5,7 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { QuoteCreateDialog } from "../src/quote-create-dialog.js";
 import { QuoteEditor } from "../src/quote-editor.js";
-import { SEND_RECENT_MFA_MESSAGE } from "../src/quote-send-dialog.js";
+import { ToastProvider } from "@travelos/design-system";
+
+import type { QuoteDetail } from "../src/quote-format.js";
+import {
+  QuoteSendDialog,
+  SEND_DATES_REQUIRED_MESSAGE,
+  SEND_RECENT_MFA_MESSAGE,
+} from "../src/quote-send-dialog.js";
 import { MockQuoteApi, QUOTE_ID } from "./quote-fixtures.js";
 
 let api: MockQuoteApi;
@@ -296,6 +303,40 @@ describe("sending", () => {
     const dialog = await screen.findByRole("dialog", { name: "Enviar ao cliente" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Criar link e mensagem" }));
     expect(await screen.findByText(SEND_RECENT_MFA_MESSAGE)).toBeInTheDocument();
+  });
+});
+
+describe("send without trip dates", () => {
+  it("asks for the trip dates when the server answers DATES_REQUIRED", async () => {
+    const detail = {
+      quote: { id: "019b0301-0000-7000-8000-000000000001", lockVersion: "1", validUntil: null },
+    } as unknown as QuoteDetail;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ error: "DATES_REQUIRED" }), {
+            status: 422,
+            headers: { "content-type": "application/json" },
+          }),
+      ),
+    );
+    render(
+      <ToastProvider>
+        <QuoteSendDialog
+          detail={detail}
+          onSent={vi.fn()}
+          onClose={vi.fn()}
+          onAuthenticationRequired={vi.fn()}
+        />
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Criar link e mensagem" }));
+    expect(await screen.findByText(SEND_DATES_REQUIRED_MESSAGE)).toBeInTheDocument();
+    expect(SEND_DATES_REQUIRED_MESSAGE).toBe(
+      "Indique as datas da viagem antes de enviar a proposta.",
+    );
+    vi.unstubAllGlobals();
   });
 });
 

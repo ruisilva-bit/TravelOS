@@ -185,8 +185,8 @@ export const createPostgresPipelineRepository = (
                        lead."intakeChannel",
                        latest.destination, latest."startDate", latest."endDate",
                        latest."valueMinor"::text AS "valueMinor", latest."currencyCode" AS "valueCurrencyCode",
-                       ((now() AT TIME ZONE 'Europe/Lisbon')::date
-                         - (lead."stageChangedAt" AT TIME ZONE 'Europe/Lisbon')::date)::integer AS "daysInStage"
+                       GREATEST(((now() AT TIME ZONE 'Europe/Lisbon')::date
+                         - (lead."stageChangedAt" AT TIME ZONE 'Europe/Lisbon')::date), 0)::integer AS "daysInStage"
                   FROM sales.lead AS lead
                   LEFT JOIN crm.customer AS customer
                     ON customer.id = lead."customerId" AND customer."agencyId" = lead."agencyId"

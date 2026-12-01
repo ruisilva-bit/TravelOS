@@ -752,6 +752,15 @@ describe.sequential("pipeline board read model and quote dates", () => {
     expect(column?.name).toBe("Em orçamentação");
   });
 
+  it("never shows negative days in stage when the stage change lies in the future", async () => {
+    const lead = await seedBareLead("Ana", "Futuro");
+    await queryAsOwner(
+      `UPDATE sales.lead SET "stageChangedAt" = now() + interval '5 days', "lockVersion" = "lockVersion" + 1 WHERE id = '${lead}'::uuid`,
+    );
+    const board = await pipeline.listBoard(viewerCookie, noFilter);
+    expect(board.leads.find((item) => item.id === lead)?.daysInStage).toBe(0);
+  });
+
   it("falls back to the contact name and leaves the quote fields empty for a Lead without either", async () => {
     const lead = await seedBareLead("Ana", "Sem Cliente");
     const board = await pipeline.listBoard(viewerCookie, noFilter);

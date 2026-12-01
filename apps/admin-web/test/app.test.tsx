@@ -771,7 +771,7 @@ describe("Admin Web", () => {
     expect(mocks.fetch).not.toHaveBeenCalledWith("/api/admin/trips?limit=25", expect.anything());
   });
 
-  it("routes the Leads navigation entry to the lead list without loading Trips", async () => {
+  it("keeps the old #/leads address working under the Pedidos navigation entry without loading Trips", async () => {
     window.history.replaceState({}, "", "/#/leads");
     mocks.fetch.mockImplementation(async (input: unknown) => {
       const path = pathOf(input);
@@ -784,9 +784,32 @@ describe("Admin Web", () => {
     render(<AdminRoot />);
 
     expect(await screen.findByRole("heading", { name: "Leads", level: 1 })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Leads" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Pedidos" })).toHaveAttribute("aria-current", "page");
     expect(await screen.findByText("Não existem leads neste estado.")).toBeInTheDocument();
     expect(mocks.fetch).not.toHaveBeenCalledWith("/api/admin/trips?limit=25", expect.anything());
+  });
+
+  it("routes #/pedidos to the board and #/definicoes/etapas to the stage settings", async () => {
+    window.history.replaceState({}, "", "/#/pedidos");
+    mocks.fetch.mockImplementation(async (input: unknown) => {
+      const path = pathOf(input);
+      if (path === "/api/staff/session-context") return jsonResponse(staffContext);
+      if (path === "/api/admin/pipeline/board") return jsonResponse({ stages: [] });
+      if (path === "/api/admin/pipeline/stages") return jsonResponse({ stages: [] });
+      if (path === "/api/admin/pipeline/automations") return jsonResponse({ automations: [] });
+      throw new Error(`Unexpected Admin API request: ${path}`);
+    });
+    render(<AdminRoot />);
+    expect(await screen.findByRole("heading", { name: "Pedidos", level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Pedidos" })).toHaveAttribute("aria-current", "page");
+    expect(mocks.fetch).not.toHaveBeenCalledWith("/api/admin/trips?limit=25", expect.anything());
+    cleanup();
+
+    window.history.replaceState({}, "", "/#/definicoes/etapas");
+    render(<AdminRoot />);
+    expect(
+      await screen.findByRole("heading", { name: "Etapas dos pedidos", level: 1 }),
+    ).toBeInTheDocument();
   });
 
   it("opens a lead detail route and rejects a malformed lead identifier", async () => {
@@ -800,7 +823,7 @@ describe("Admin Web", () => {
     });
     render(<AdminRoot />);
     expect(await screen.findByRole("heading", { name: "Lead não encontrado" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Leads" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Pedidos" })).toHaveAttribute("aria-current", "page");
     cleanup();
 
     window.history.replaceState({}, "", "/#/leads/not-a-uuid");
@@ -829,7 +852,7 @@ describe("Admin Web", () => {
     ).toEqual([
       ["Hoje", "#/"],
       ["Clientes", "#/clientes"],
-      ["Leads", "#/leads"],
+      ["Pedidos", "#/pedidos"],
       ["Orçamentos", "#/orcamentos"],
       ["Viagens", "#/viagens"],
       ["Tarefas", "#/tarefas"],
