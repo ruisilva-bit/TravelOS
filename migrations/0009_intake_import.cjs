@@ -102,7 +102,7 @@ exports.up = (pgm) => {
          WHERE person."agencyId" = p_agency_id
            AND (p_email IS NOT NULL OR p_phone IS NOT NULL)
            AND (
-             (p_email IS NOT NULL AND lower(person.email) = p_email)
+             (p_email IS NOT NULL AND lower(btrim(person.email)) = p_email)
              OR (p_phone IS NOT NULL AND person.phone IS NOT NULL
                  AND right(regexp_replace(person.phone, '[^0-9]', '', 'g'), 6)
                      = right(regexp_replace(p_phone, '[^0-9]', '', 'g'), 6))

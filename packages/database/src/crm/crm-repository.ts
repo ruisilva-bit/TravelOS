@@ -12,11 +12,14 @@ import {
   type CrmCustomerPage,
   type CrmCustomerPerson,
   type CrmCustomerSummary,
+  type CrmDuplicateCandidate,
   type CrmLeadSummary,
+  CrmMergeRejectedError,
   type CrmPersonRecord,
   type CrmRepository,
   type CrmSearchResult,
   type CrmTripSummary,
+  type MergeCustomerInput,
   type CrmCustomerRole,
   type OpaqueId,
   type PersonUpdateDraft,
@@ -61,6 +64,7 @@ type CustomerRow = {
   readonly phone: string | null;
   readonly notes: string | null;
   readonly lockVersion: string;
+  readonly mergedIntoCustomerId: string | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 };
@@ -165,7 +169,8 @@ const readCustomerRow = async (
     (
       await sql<CustomerRow>`
         SELECT "id"::text AS "id", "agencyId"::text AS "agencyId", "displayName", "email", "phone",
-               "notes", "lockVersion"::text AS "lockVersion", "createdAt", "updatedAt"
+               "notes", "lockVersion"::text AS "lockVersion",
+               "mergedIntoCustomerId"::text AS "mergedIntoCustomerId", "createdAt", "updatedAt"
           FROM "crm"."customer"
          WHERE "agencyId" = ${agencyId}::uuid AND "id" = ${customerId}::uuid
       `.execute(database)
@@ -252,6 +257,23 @@ const readTrips = async (
     state: row.state,
   }));
 
+const readDuplicateCandidates = async (
+  database: Kysely<DatabaseShape>,
+  agencyId: OpaqueId,
+  customerId: OpaqueId,
+): Promise<readonly CrmDuplicateCandidate[]> =>
+  (
+    await sql<{ readonly customerId: string; readonly displayName: string }>`
+      SELECT candidate."candidateCustomerId"::text AS "customerId", customer."displayName"
+        FROM "crm"."customer_duplicate_candidate" AS candidate
+        JOIN "crm"."customer" AS customer
+          ON customer."id" = candidate."candidateCustomerId" AND customer."agencyId" = candidate."agencyId"
+       WHERE candidate."agencyId" = ${agencyId}::uuid AND candidate."customerId" = ${customerId}::uuid
+       ORDER BY customer."displayName" ASC, customer."id" ASC
+       LIMIT ${CRM_NESTED_LIMIT}
+    `.execute(database)
+  ).rows.map((row) => ({ customerId: asOpaqueId(row.customerId), displayName: row.displayName }));
+
 const readCustomerDetail = async (
   database: Kysely<DatabaseShape>,
   agencyId: OpaqueId,
@@ -272,6 +294,9 @@ const readCustomerDetail = async (
     people: await readPersonLinks(database, agencyId, customerId),
     leads: await readLeads(database, agencyId, customerId),
     trips: await readTrips(database, agencyId, customerId),
+    mergedIntoCustomerId:
+      row.mergedIntoCustomerId === null ? null : asOpaqueId(row.mergedIntoCustomerId),
+    duplicateCandidates: await readDuplicateCandidates(database, agencyId, customerId),
   };
 };
 
@@ -297,7 +322,7 @@ const readPersonRow = async (
 
 /** Customer filter used by list and search: name, email or phone of the Customer or any Person. */
 const customerMatches = (pattern: string | null) => sql`
-  (
+  customer."mergedIntoCustomerId" IS NULL AND (
     ${pattern}::text IS NULL OR
     lower(customer."displayName") LIKE ${pattern}::text OR
     lower(customer."email") LIKE ${pattern}::text OR
@@ -356,6 +381,10 @@ const mapCrmError = (error: unknown): unknown => {
   }
   return error;
 };
+
+/** Optional lock version for the merge function: NULL means the expectation is not checked. */
+const optionalLockVersion = (value: bigint | null | undefined): string | null =>
+  value === undefined || value === null ? null : value.toString();
 
 const createRequestHash = (input: CreateCustomerInput): string =>
   sha256Hex(
@@ -622,6 +651,44 @@ export const createPostgresCrmRepository = (
           ) AS "outcome"
         `.execute(database);
         if (first(outcome.rows)?.outcome === "NOT_FOUND") return null;
+        return requireDetail(database, agencyId, customerId);
+      });
+    },
+
+    async mergeCustomers(agencyId, keepCustomerId, input: MergeCustomerInput, authorization) {
+      return withCrmTransaction(agencyId, authorization, PERMISSIONS.EDIT, async (database) => {
+        const outcome = await sql<{ readonly outcome: string }>`
+          SELECT "crm"."merge_customers"(
+            ${agencyId}::uuid, ${keepCustomerId}::uuid, ${input.mergeCustomerId}::uuid,
+            ${optionalLockVersion(input.expectedKeepLockVersion)}::bigint,
+            ${optionalLockVersion(input.expectedMergeLockVersion)}::bigint
+          ) AS "outcome"
+        `.execute(database);
+        const result = first(outcome.rows)?.outcome;
+        if (result === "NOT_FOUND") return null;
+        if (result === "STALE") throw new OptimisticConflictError();
+        if (
+          result === "SAME_CUSTOMER" ||
+          result === "ALREADY_MERGED" ||
+          result === "PRIMARY_CONFLICT"
+        ) {
+          throw new CrmMergeRejectedError(result);
+        }
+        if (result !== "MERGED") throw new Error("CRM customer merge returned no outcome");
+        return requireDetail(database, agencyId, keepCustomerId);
+      });
+    },
+
+    async dismissDuplicate(agencyId, customerId, candidateCustomerId, authorization) {
+      return withCrmTransaction(agencyId, authorization, PERMISSIONS.EDIT, async (database) => {
+        const outcome = await sql<{ readonly outcome: string }>`
+          SELECT "crm"."dismiss_duplicate"(
+            ${agencyId}::uuid, ${customerId}::uuid, ${candidateCustomerId}::uuid
+          ) AS "outcome"
+        `.execute(database);
+        const result = first(outcome.rows)?.outcome;
+        if (result === "NOT_FOUND") return null;
+        if (result !== "DISMISSED") throw new Error("CRM duplicate dismissal returned no outcome");
         return requireDetail(database, agencyId, customerId);
       });
     },

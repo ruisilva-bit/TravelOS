@@ -36,7 +36,11 @@
     },
     {
       "file": "0009_intake_import.cjs",
-      "sha256": "2f3a29bd1b8fd8dcb75ac2c713b6c63d8d4ccdd7500d5c1fcbeb86bc8883c546"
+      "sha256": "433385a2dbfe8abd55c698a98c386f6b89b3f10bd730cf09643a1194ea1ed671"
+    },
+    {
+      "file": "0010_customer_merge.cjs",
+      "sha256": "0862e4bffa76e8154cbdae039aa804d5565c53267e1dd32cdbca1f9e970ccb07"
     }
   ]
 }

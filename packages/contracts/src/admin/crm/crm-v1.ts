@@ -98,6 +98,18 @@ export const AdminPersonUpdateV1RequestSchema = z
   })
   .strict();
 
+/** Merges mergeCustomerId into the Customer named in the path; the path Customer is kept. */
+export const AdminCustomerMergeV1RequestSchema = z
+  .object({
+    mergeCustomerId: AdminOpaqueIdSchema,
+    expectedKeepLockVersion: AdminLockVersionSchema.optional(),
+    expectedMergeLockVersion: AdminLockVersionSchema.optional(),
+  })
+  .strict();
+
+/** Dismissing a possible duplicate takes no body; the schema makes the empty request explicit. */
+export const AdminCustomerDuplicateDismissV1RequestSchema = z.object({}).strict();
+
 export const AdminCustomerRolesV1RequestSchema = z
   .object({
     roles: CrmRolesSchema,
@@ -158,6 +170,11 @@ export const AdminCustomerDetailV1ResponseSchema = z
     people: z.array(AdminCustomerPersonV1ResponseSchema).max(100),
     /** Whether the caller may view traveller sensitive fields; an empty value then means "not recorded". */
     canViewSensitive: z.boolean(),
+    /** The Customer that kept this one after a merge; the record is then read-only history. */
+    mergedIntoCustomerId: AdminOpaqueIdSchema.nullable(),
+    duplicateCandidates: z
+      .array(z.object({ customerId: AdminOpaqueIdSchema, displayName: z.string() }).strict())
+      .max(50),
     leads: z
       .array(z.object({ id: AdminOpaqueIdSchema, name: z.string(), state: z.string() }).strict())
       .max(100),
@@ -213,6 +230,7 @@ export type AdminCustomerUpdateV1Request = z.infer<typeof AdminCustomerUpdateV1R
 export type AdminPersonCreateV1Request = z.infer<typeof AdminPersonCreateV1RequestSchema>;
 export type AdminPersonUpdateV1Request = z.infer<typeof AdminPersonUpdateV1RequestSchema>;
 export type AdminCustomerRolesV1Request = z.infer<typeof AdminCustomerRolesV1RequestSchema>;
+export type AdminCustomerMergeV1Request = z.infer<typeof AdminCustomerMergeV1RequestSchema>;
 export type AdminPersonV1Response = z.infer<typeof AdminPersonV1ResponseSchema>;
 export type AdminCustomerPersonV1Response = z.infer<typeof AdminCustomerPersonV1ResponseSchema>;
 export type AdminCustomerSummaryV1Response = z.infer<typeof AdminCustomerSummaryV1ResponseSchema>;

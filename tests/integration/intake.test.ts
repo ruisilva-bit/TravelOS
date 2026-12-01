@@ -281,3 +281,78 @@ describe.sequential("website request import as the worker (0009)", () => {
     }
   });
 });
+
+describe.sequential("website request import hardening (Task 6 fixes)", () => {
+  const DUARTE_CUSTOMER = createUuidV7();
+
+  it("a NUL byte in an answer never loses the request: it is imported, NUL stripped, tagged REVIEW", async () => {
+    const result = await intake.importSubmission(
+      submission("site-nul-1", {
+        name: "Dara Nul",
+        email: "dara.nul@synthetic.test",
+        consent: true,
+        destino: "A\u0000çores",
+        origem: "Lis\u0000boa",
+        adultos: 1,
+      }),
+    );
+    expect(result.created).toBe(true);
+    const [lead] = await leadByRemoteId("site-nul-1");
+    expect(lead).toMatchObject({ tags: ["REVIEW"], destination: "Açores", originText: "Lisboa" });
+    const questions = (lead?.formAnswers as { questions: { key: string; value: unknown }[] })
+      .questions;
+    expect(questions.find((question) => question.key === "destino")?.value).toBe("Açores");
+  });
+
+  it("an over-long name is imported: stored raw answers are capped at 3000 characters and the lead names are clipped", async () => {
+    const result = await intake.importSubmission(
+      submission("site-long-1", {
+        name: `Dara ${"x".repeat(4_000)}`,
+        email: "dara.longa@synthetic.test",
+        consent: true,
+        destino: "Porto",
+        adultos: 1,
+      }),
+    );
+    expect(result.created).toBe(true);
+    const [lead] = await leadByRemoteId("site-long-1");
+    expect(lead?.tags).toEqual(["REVIEW"]);
+    expect(lead?.contactGivenName).toBe("Dara");
+    expect(lead?.contactFamilyName).toHaveLength(200);
+    const questions = (lead?.formAnswers as { questions: { key: string; value: unknown }[] })
+      .questions;
+    const name = questions.find((question) => question.key === "name")?.value;
+    expect(typeof name).toBe("string");
+    expect((name as string).length).toBeLessThanOrEqual(3_000);
+  });
+
+  it("matches a stored email that has stray spaces and capitals against the normalized request email", async () => {
+    await seedCustomer(DUARTE_CUSTOMER, "Duarte", "Lima", "  Duarte.Lima@synthetic.test  ", null);
+    const result = await intake.importSubmission(
+      submission("site-duarte-1", {
+        name: "Duarte Lima",
+        email: "duarte.lima@synthetic.test",
+        consent: true,
+        destino: "Madeira",
+        adultos: 1,
+      }),
+    );
+    expect(result.created).toBe(true);
+    const [lead] = await leadByRemoteId("site-duarte-1");
+    expect(lead).toMatchObject({ customerId: DUARTE_CUSTOMER, tags: [] });
+  });
+
+  it("the worker role has no privilege on the duplicate candidate table", async () => {
+    const worker = await clientFor("travelos_worker", databaseName);
+    try {
+      await expect(
+        worker.query("SELECT count(*) FROM crm.customer_duplicate_candidate"),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(
+        worker.query(`DELETE FROM crm.customer_duplicate_candidate`),
+      ).rejects.toMatchObject({ code: "42501" });
+    } finally {
+      await worker.end();
+    }
+  });
+});

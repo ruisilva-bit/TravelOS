@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   asOpaqueId,
   CrmIdempotencyConflictError,
+  CrmMergeRejectedError,
   CrmNotFoundError,
   OptimisticConflictError,
   StaffAuthorizationError,
@@ -54,6 +55,8 @@ const detail = (overrides: Partial<CrmCustomerDetail> = {}): CrmCustomerDetail =
   createdAt: "2026-11-25T10:00:00.000Z",
   updatedAt: "2026-11-25T10:00:00.000Z",
   canViewSensitive: true,
+  mergedIntoCustomerId: null,
+  duplicateCandidates: [],
   people: [{ ...person(), roles: ["PRIMARY_CONTACT"], isPrimary: true }],
   leads: [{ id: leadId, name: "Marta Quintela", state: "QUALIFIED" }],
   trips: [
@@ -115,6 +118,8 @@ const makeOperations = (): { [Key in keyof StaffCrmOperations]: ReturnType<typeo
   updatePerson: vi.fn(),
   setPersonRoles: vi.fn(),
   search: vi.fn(),
+  mergeCustomers: vi.fn(),
+  dismissDuplicate: vi.fn(),
 });
 
 type Handler = Parameters<AdminExpressApplication["get"]>[1];
@@ -210,6 +215,8 @@ describe("Admin CRM routes", () => {
         "POST /api/admin/customers/:customerId/persons",
         "PATCH /api/admin/persons/:personId",
         "PUT /api/admin/customers/:customerId/persons/:personId/roles",
+        "POST /api/admin/customers/:keepId/merge",
+        "POST /api/admin/customers/:customerId/duplicates/:candidateId/dismiss",
         "GET /api/admin/search",
       ].toSorted(),
     );
@@ -813,6 +820,112 @@ describe("Admin CRM routes", () => {
       });
       expect(response.statusCode).toBe(404);
       expect(operations.search).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("POST merge and duplicate dismissal", () => {
+    const mergedCustomerId = asOpaqueId("00000000-0000-7000-8000-000000000040");
+    const candidateId = asOpaqueId("00000000-0000-7000-8000-000000000041");
+
+    it("merges the named Customer into the path Customer and returns the kept Customer", async () => {
+      const operations = makeOperations();
+      operations.mergeCustomers.mockResolvedValue(detail());
+      const harness = makeHarness(operations as unknown as StaffCrmOperations);
+      const response = await harness.invoke("POST /api/admin/customers/:keepId/merge", {
+        params: { keepId: customerId },
+        body: { mergeCustomerId: mergedCustomerId, expectedKeepLockVersion: "1" },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.body).toMatchObject({ id: customerId, mergedIntoCustomerId: null });
+      expect(operations.mergeCustomers).toHaveBeenCalledWith("session=opaque", customerId, {
+        mergeCustomerId: mergedCustomerId,
+        expectedKeepLockVersion: 1n,
+        expectedMergeLockVersion: null,
+      });
+    });
+
+    it("maps a same-Customer merge to 422, the state conflicts to 409 and an unknown Customer to 404", async () => {
+      const operations = makeOperations();
+      const harness = makeHarness(operations as unknown as StaffCrmOperations);
+      const body = { mergeCustomerId: mergedCustomerId };
+      operations.mergeCustomers.mockRejectedValueOnce(new CrmMergeRejectedError("SAME_CUSTOMER"));
+      const same = await harness.invoke("POST /api/admin/customers/:keepId/merge", {
+        params: { keepId: customerId },
+        body,
+      });
+      expect(same.statusCode).toBe(422);
+      expect(same.body).toEqual({ error: "SAME_CUSTOMER" });
+      for (const code of ["ALREADY_MERGED", "PRIMARY_CONFLICT"] as const) {
+        operations.mergeCustomers.mockRejectedValueOnce(new CrmMergeRejectedError(code));
+        const conflict = await harness.invoke("POST /api/admin/customers/:keepId/merge", {
+          params: { keepId: customerId },
+          body,
+        });
+        expect(conflict.statusCode).toBe(409);
+        expect(conflict.body).toEqual({ error: code });
+      }
+      operations.mergeCustomers.mockRejectedValueOnce(new OptimisticConflictError());
+      expect(
+        (
+          await harness.invoke("POST /api/admin/customers/:keepId/merge", {
+            params: { keepId: customerId },
+            body,
+          })
+        ).statusCode,
+      ).toBe(409);
+      operations.mergeCustomers.mockRejectedValueOnce(new CrmNotFoundError());
+      expect(
+        (
+          await harness.invoke("POST /api/admin/customers/:keepId/merge", {
+            params: { keepId: customerId },
+            body,
+          })
+        ).statusCode,
+      ).toBe(404);
+    });
+
+    it("rejects a missing or malformed merge target, unknown fields and malformed lock versions before any use case runs", async () => {
+      const operations = makeOperations();
+      const harness = makeHarness(operations as unknown as StaffCrmOperations);
+      const invalid: unknown[] = [
+        {},
+        { mergeCustomerId: "not-an-id" },
+        { mergeCustomerId: mergedCustomerId, extra: true },
+        { mergeCustomerId: mergedCustomerId, expectedKeepLockVersion: "-1" },
+      ];
+      for (const body of invalid) {
+        const response = await harness.invoke("POST /api/admin/customers/:keepId/merge", {
+          params: { keepId: customerId },
+          body,
+        });
+        expect(response.statusCode).toBe(400);
+      }
+      expect(operations.mergeCustomers).not.toHaveBeenCalled();
+    });
+
+    it("dismisses one possible duplicate and returns the Customer that kept it separate", async () => {
+      const operations = makeOperations();
+      operations.dismissDuplicate.mockResolvedValue(detail());
+      const harness = makeHarness(operations as unknown as StaffCrmOperations);
+      const response = await harness.invoke(
+        "POST /api/admin/customers/:customerId/duplicates/:candidateId/dismiss",
+        { params: { customerId, candidateId: candidateId } },
+      );
+      expect(response.statusCode).toBe(200);
+      expect(operations.dismissDuplicate).toHaveBeenCalledWith(
+        "session=opaque",
+        customerId,
+        candidateId,
+      );
+      operations.dismissDuplicate.mockRejectedValueOnce(new CrmNotFoundError());
+      expect(
+        (
+          await harness.invoke(
+            "POST /api/admin/customers/:customerId/duplicates/:candidateId/dismiss",
+            { params: { customerId, candidateId: candidateId } },
+          )
+        ).statusCode,
+      ).toBe(404);
     });
   });
 });

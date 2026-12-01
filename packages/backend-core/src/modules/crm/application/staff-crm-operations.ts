@@ -111,6 +111,15 @@ export interface CrmCustomerDetailRecord {
   readonly people: readonly CrmCustomerPerson[];
   readonly leads: readonly CrmLeadSummary[];
   readonly trips: readonly CrmTripSummary[];
+  /** The Customer that kept this one's relationships after a merge; null while the Customer is live. */
+  readonly mergedIntoCustomerId: OpaqueId | null;
+  /** Customers this Customer may duplicate, awaiting a merge or a "kept separate" decision. */
+  readonly duplicateCandidates: readonly CrmDuplicateCandidate[];
+}
+
+export interface CrmDuplicateCandidate {
+  readonly customerId: OpaqueId;
+  readonly displayName: string;
 }
 
 export interface CrmCustomerDetail extends CrmCustomerDetailRecord {
@@ -154,6 +163,14 @@ export interface AddPersonInput {
 export interface UpdatePersonInput {
   readonly expectedLockVersion: bigint;
   readonly person: PersonUpdateDraft;
+}
+
+export interface MergeCustomerInput {
+  /** The Customer that is archived into the kept one. */
+  readonly mergeCustomerId: OpaqueId;
+  /** Optional compare-and-swap expectations; a mismatch is a conflict (409). */
+  readonly expectedKeepLockVersion?: bigint | null;
+  readonly expectedMergeLockVersion?: bigint | null;
 }
 
 export interface SetPersonRolesInput {
@@ -209,6 +226,18 @@ export interface CrmRepository {
     query: string,
     authorization: StaffAuthorizationOperationProof,
   ): Promise<CrmSearchResult>;
+  mergeCustomers(
+    agencyId: OpaqueId,
+    keepCustomerId: OpaqueId,
+    input: MergeCustomerInput,
+    authorization: StaffAuthorizationOperationProof,
+  ): Promise<CrmCustomerDetailRecord | null>;
+  dismissDuplicate(
+    agencyId: OpaqueId,
+    customerId: OpaqueId,
+    candidateCustomerId: OpaqueId,
+    authorization: StaffAuthorizationOperationProof,
+  ): Promise<CrmCustomerDetailRecord | null>;
 }
 
 export interface StaffCrmOperations {
@@ -237,6 +266,16 @@ export interface StaffCrmOperations {
     input: SetPersonRolesInput,
   ): Promise<CrmCustomerDetail>;
   search(cookieHeader: unknown, query: unknown): Promise<CrmSearchResult>;
+  mergeCustomers(
+    cookieHeader: unknown,
+    keepCustomerId: OpaqueId,
+    input: MergeCustomerInput,
+  ): Promise<CrmCustomerDetail>;
+  dismissDuplicate(
+    cookieHeader: unknown,
+    customerId: OpaqueId,
+    candidateCustomerId: OpaqueId,
+  ): Promise<CrmCustomerDetail>;
 }
 
 export interface StaffCrmOperationsDependencies extends StaffAuthorizationDependencies {
@@ -250,6 +289,17 @@ export class CrmNotFoundError extends Error {
   constructor() {
     super("CRM resource not found");
     this.name = "CrmNotFoundError";
+  }
+}
+
+/** A merge the rules refuse: the caller may fix the request (SAME_CUSTOMER) or must resolve the conflict. */
+export class CrmMergeRejectedError extends Error {
+  readonly code: "SAME_CUSTOMER" | "ALREADY_MERGED" | "PRIMARY_CONFLICT";
+
+  constructor(code: "SAME_CUSTOMER" | "ALREADY_MERGED" | "PRIMARY_CONFLICT") {
+    super("The Customer merge was refused");
+    this.name = "CrmMergeRejectedError";
+    this.code = code;
   }
 }
 
@@ -510,6 +560,54 @@ export const createStaffCrmOperations = (
           normalizedCustomerId,
           normalizedPersonId,
           { roles, isPrimary: input.isPrimary },
+          authorization,
+        ),
+      );
+      return redactDetail(detail, await sensitiveViewAllowed(cookieHeader));
+    },
+
+    async mergeCustomers(cookieHeader, keepCustomerId, input) {
+      const normalizedKeepId = validateId(keepCustomerId, "Customer");
+      const mergeCustomerId = validateId(input.mergeCustomerId, "Customer");
+      const expectedKeepLockVersion =
+        input.expectedKeepLockVersion === undefined || input.expectedKeepLockVersion === null
+          ? null
+          : validateLockVersion(input.expectedKeepLockVersion);
+      const expectedMergeLockVersion =
+        input.expectedMergeLockVersion === undefined || input.expectedMergeLockVersion === null
+          ? null
+          : validateLockVersion(input.expectedMergeLockVersion);
+      const authorization = await authorizeOperation(
+        dependencies,
+        cookieHeader,
+        null,
+        CRM_PERMISSION_REQUIREMENTS.EDIT,
+      );
+      const detail = requireFound(
+        await repository.mergeCustomers(
+          asOpaqueId(authorization.session.agencyId),
+          normalizedKeepId,
+          { mergeCustomerId, expectedKeepLockVersion, expectedMergeLockVersion },
+          authorization,
+        ),
+      );
+      return redactDetail(detail, await sensitiveViewAllowed(cookieHeader));
+    },
+
+    async dismissDuplicate(cookieHeader, customerId, candidateCustomerId) {
+      const normalizedCustomerId = validateId(customerId, "Customer");
+      const normalizedCandidateId = validateId(candidateCustomerId, "Customer");
+      const authorization = await authorizeOperation(
+        dependencies,
+        cookieHeader,
+        null,
+        CRM_PERMISSION_REQUIREMENTS.EDIT,
+      );
+      const detail = requireFound(
+        await repository.dismissDuplicate(
+          asOpaqueId(authorization.session.agencyId),
+          normalizedCustomerId,
+          normalizedCandidateId,
           authorization,
         ),
       );

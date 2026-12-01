@@ -27,6 +27,8 @@ const detailRecord = (): CrmCustomerDetailRecord => ({
   lockVersion: 1n,
   createdAt: "2026-11-25T10:00:00.000Z",
   updatedAt: "2026-11-25T10:00:00.000Z",
+  mergedIntoCustomerId: null,
+  duplicateCandidates: [],
   people: [
     {
       id: id(3),

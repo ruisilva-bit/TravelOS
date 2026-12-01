@@ -168,6 +168,52 @@ const parseDefinition = (value: unknown): ParsedDefinition => {
 
 const clip = (text: string, maximum: number): string => text.slice(0, maximum);
 
+/** Raw answers are stored as the website sent them, but never longer than this many characters. */
+const RAW_ANSWER_MAXIMUM = 3_000;
+
+/** Lead destination and origin columns hold at most this many characters. */
+const LEAD_TEXT_MAXIMUM = 300;
+
+/** Text the lead columns can keep: trimmed, non-empty, and within the column limit. */
+const leadText = (value: NormalizedAnswer | undefined): string | null => {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed === "" ? null : clip(trimmed, LEAD_TEXT_MAXIMUM);
+};
+
+/**
+ * PostgreSQL text and jsonb cannot hold NUL bytes, and an over-long raw answer would overflow the stored form.
+ * Every string is stripped of NUL and capped by code points, so surrogate pairs are never split. Any key whose
+ * value changed is returned, so the request is tagged REVIEW: it is imported, never lost.
+ */
+const sanitizeAnswers = (
+  answers: Readonly<Record<string, unknown>>,
+): { readonly answers: Record<string, unknown>; readonly changedKeys: readonly string[] } => {
+  const sanitize = (value: unknown): { readonly value: unknown; readonly changed: boolean } => {
+    if (typeof value === "string") {
+      const stripped = value.replaceAll("\u0000", "");
+      const capped = Array.from(stripped).slice(0, RAW_ANSWER_MAXIMUM).join("");
+      return { value: capped, changed: capped !== value };
+    }
+    if (Array.isArray(value)) {
+      const items = value.map(sanitize);
+      return {
+        value: items.map((item) => item.value),
+        changed: items.some((item) => item.changed),
+      };
+    }
+    return { value, changed: false };
+  };
+  const cleaned: Record<string, unknown> = {};
+  const changedKeys: string[] = [];
+  for (const [key, value] of Object.entries(answers)) {
+    const result = sanitize(value);
+    cleaned[key] = result.value;
+    if (result.changed) changedKeys.push(key);
+  }
+  return { answers: cleaned, changedKeys };
+};
+
 const isDateRange = (
   value: NormalizedAnswer | undefined,
 ): value is { start: string; end: string } =>
@@ -190,11 +236,15 @@ export const importSubmission = async (
   const version = await store.readFormVersion(submission.formId, submission.version);
   if (version === null) throw new IntakeFormVersionNotFoundError();
   const definition = parseDefinition(version.definition);
-  const answers = submission.answers;
+  const sanitized = sanitizeAnswers(submission.answers);
+  const answers = sanitized.answers;
 
   // Nothing is dropped: invalid answers keep their typed value in formAnswers and set REVIEW.
   const inspected = inspectAnswers(definition, answers);
-  const issues: AnswerIssue[] = [...inspected.issues];
+  const issues: AnswerIssue[] = [
+    ...inspected.issues,
+    ...sanitized.changedKeys.map((key): AnswerIssue => ({ key, code: "invalid_text" })),
+  ];
   const normalized = inspected.normalized;
   const answerOf = (key: string): NormalizedAnswer | undefined =>
     Object.hasOwn(normalized, key) ? normalized[key] : undefined;
@@ -275,8 +325,8 @@ export const importSubmission = async (
       submittedAt: submission.submittedAt,
       questions,
     },
-    destination: typeof destination === "string" ? destination : null,
-    originText: typeof originText === "string" ? originText : null,
+    destination: leadText(destination),
+    originText: leadText(originText),
     travelStartDate: isDateRange(dates) ? dates.start : null,
     travelEndDate: isDateRange(dates) ? dates.end : null,
     adultCount: typeof adults === "number" ? adults : null,

@@ -8,7 +8,9 @@ import {
   createAdminCustomer,
   createAdminFlight,
   createAdminTripWorkspace,
+  dismissAdminDuplicate,
   getAdminCustomer,
+  mergeAdminCustomers,
   getAdminPublicationPreview,
   getAdminSessionContext,
   getAdminTripWorkspace,
@@ -378,6 +380,8 @@ describe("Admin same-origin API client", () => {
     const customerPerson = { ...person, roles: ["PRIMARY_CONTACT"], isPrimary: true };
     const detail = {
       canViewSensitive: true,
+      mergedIntoCustomerId: null,
+      duplicateCandidates: [],
       id: customerId,
       agencyId,
       displayName: "Família Quintela",
@@ -449,6 +453,39 @@ describe("Admin same-origin API client", () => {
         code: "INVALID_REQUEST",
       });
       expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("merges a duplicate into the kept customer and keeps another one separate", async () => {
+      const duplicateId = "019a0101-0000-7000-8000-000000000050";
+      fetchMock.mockResolvedValueOnce(response(detail));
+      await expect(
+        mergeAdminCustomers(customerId, {
+          mergeCustomerId: duplicateId,
+          expectedKeepLockVersion: "1",
+        }),
+      ).resolves.toEqual(detail);
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        `/api/admin/customers/${customerId}/merge`,
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ mergeCustomerId: duplicateId, expectedKeepLockVersion: "1" }),
+        }),
+      );
+      fetchMock.mockResolvedValueOnce(response(detail));
+      await expect(dismissAdminDuplicate(customerId, duplicateId)).resolves.toEqual(detail);
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        `/api/admin/customers/${customerId}/duplicates/${duplicateId}/dismiss`,
+        expect.objectContaining({ method: "POST" }),
+      );
+      await expect(dismissAdminDuplicate(customerId, "not-an-id")).rejects.toMatchObject({
+        code: "INVALID_REQUEST",
+      });
+      await expect(
+        mergeAdminCustomers(customerId, { mergeCustomerId: "not-an-id" }),
+      ).rejects.toMatchObject({
+        code: "INVALID_REQUEST",
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
     it("creates a customer with an idempotency header and strict body", async () => {

@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   asOpaqueId,
   CrmIdempotencyConflictError,
+  CrmMergeRejectedError,
   CrmNotFoundError,
   InputValidationError,
   OptimisticConflictError,
@@ -843,6 +844,413 @@ describe.sequential("CRM customers, people, search and privileges", () => {
         isPrimary: true,
       }),
       InputValidationError,
+    );
+  });
+});
+
+describe.sequential("CRM customer merge and possible duplicates", () => {
+  let mergeOwner: Awaited<ReturnType<typeof createOwnerClient>> | undefined;
+  let mergeEditor: StaffFixture | undefined;
+  let mergeReader: StaffFixture | undefined;
+
+  beforeAll(async () => {
+    requireHarness();
+    mergeOwner = await createOwnerClient(crmDatabaseName);
+    mergeEditor = await createStaff(
+      mergeOwner,
+      crmSessions,
+      "merge-editor",
+      [...EDITOR_PERMISSIONS],
+      {
+        agencyId,
+      },
+    );
+    mergeReader = await createStaff(
+      mergeOwner,
+      crmSessions,
+      "merge-reader",
+      [...READER_PERMISSIONS],
+      {
+        agencyId,
+      },
+    );
+  });
+
+  afterAll(async () => {
+    await mergeOwner?.end();
+  });
+
+  const db = () => mergeOwner!;
+  const editor = () => mergeEditor!.cookie;
+
+  const insertCustomerRow = async (displayName: string): Promise<string> => {
+    const id = randomUUID();
+    await db().query(
+      `INSERT INTO crm.customer (id, "agencyId", "displayName") VALUES ($1, $2, $3)`,
+      [id, agencyId, displayName],
+    );
+    return id;
+  };
+
+  const insertPersonRow = async (givenName: string, familyName: string): Promise<string> => {
+    const id = randomUUID();
+    await db().query(
+      `INSERT INTO crm.person (id, "agencyId", "givenName", "familyName") VALUES ($1, $2, $3, $4)`,
+      [id, agencyId, givenName, familyName],
+    );
+    return id;
+  };
+
+  const linkPerson = (
+    customerId: string,
+    personId: string,
+    role: string,
+    isPrimary: boolean,
+  ): Promise<unknown> =>
+    db().query(
+      `INSERT INTO crm.customer_person ("agencyId", "customerId", "personId", role, "isPrimary")
+       VALUES ($1, $2, $3, $4, $5)`,
+      [agencyId, customerId, personId, role, isPrimary],
+    );
+
+  const insertLeadRow = async (input: {
+    readonly customerId: string;
+    readonly qualified?: boolean;
+    readonly tags?: readonly string[];
+  }): Promise<string> => {
+    const id = randomUUID();
+    const qualified = input.qualified === true;
+    await db().query(
+      `INSERT INTO sales.lead
+         (id, "agencyId", source, "contactGivenName", "contactFamilyName", state,
+          "customerId", "qualifiedCustomerId", "closedAt", tags)
+       VALUES ($1, $2, 'OTHER', 'Lead', 'Teste', $3, $4, $5, $6, $7)`,
+      [
+        id,
+        agencyId,
+        qualified ? "QUALIFIED" : "OPEN",
+        input.customerId,
+        qualified ? input.customerId : null,
+        qualified ? new Date() : null,
+        [...(input.tags ?? [])],
+      ],
+    );
+    return id;
+  };
+
+  const insertQuoteRow = async (input: {
+    readonly customerId: string;
+    readonly leadId: string;
+    readonly number: string;
+  }): Promise<string> => {
+    const id = randomUUID();
+    await db().query(
+      `INSERT INTO sales.quote
+         (id, "agencyId", "customerId", "leadId", number, title, "createdByStaffPrincipalId")
+       VALUES ($1, $2, $3, $4, $5, 'Proposta de teste', $6)`,
+      [id, agencyId, input.customerId, input.leadId, input.number, mergeEditor!.principalId],
+    );
+    return id;
+  };
+
+  const insertCandidate = (customerId: string, candidateCustomerId: string): Promise<unknown> =>
+    db().query(
+      `INSERT INTO crm.customer_duplicate_candidate ("agencyId", "customerId", "candidateCustomerId")
+       VALUES ($1, $2, $3)`,
+      [agencyId, customerId, candidateCustomerId],
+    );
+
+  const tagsOf = async (leadId: string): Promise<string[]> =>
+    (await db().query<{ tags: string[] }>(`SELECT tags FROM sales.lead WHERE id = $1`, [leadId]))
+      .rows[0]!.tags;
+
+  const candidatesOf = async (customerId: string): Promise<string[]> =>
+    (
+      await db().query<{ candidateCustomerId: string }>(
+        `SELECT "candidateCustomerId"::text AS "candidateCustomerId"
+           FROM crm.customer_duplicate_candidate WHERE "customerId" = $1`,
+        [customerId],
+      )
+    ).rows.map((row) => row.candidateCustomerId);
+
+  /** A trip whose only primary traveller is the given person (the trip fixtures pattern, owner-written). */
+  const insertTripWithPrimaryTraveller = async (personId: string): Promise<string> => {
+    const tripId = randomUUID();
+    await withOwnerTransaction(async (client) => {
+      await client.query(
+        `INSERT INTO "trip_ops"."trip" ("id", "agencyId", "title", "startDate", "endDate", "state")
+         VALUES ($1, $2, 'Viagem de fusao', '2026-09-25', '2026-09-28', 'DRAFT')`,
+        [tripId, agencyId],
+      );
+      await client.query(
+        `INSERT INTO "trip_ops"."trip_traveller" ("id", "agencyId", "tripId", "personId", "role")
+         VALUES ($1, $2, $3, $4, 'PRIMARY_TRAVELLER')`,
+        [randomUUID(), agencyId, tripId, personId],
+      );
+    });
+    return tripId;
+  };
+
+  it("moves leads, quotes and people to the kept customer and archives the merged one", async () => {
+    const keepId = await insertCustomerRow("Familia Fusao Keep");
+    const mergeId = await insertCustomerRow("Familia Fusao Merge");
+    const keepPrimary = await insertPersonRow("Keep", "Primary");
+    await linkPerson(keepId, keepPrimary, "PRIMARY_CONTACT", true);
+    const mergePrimary = await insertPersonRow("Merge", "Primary");
+    await linkPerson(mergeId, mergePrimary, "PRIMARY_CONTACT", true);
+    const shared = await insertPersonRow("Shared", "Traveller");
+    await linkPerson(keepId, shared, "TRAVELLER", false);
+    await linkPerson(mergeId, shared, "TRAVELLER", false);
+    await linkPerson(mergeId, shared, "PAYER", false);
+    const mergeOnly = await insertPersonRow("Only", "Merged");
+    await linkPerson(mergeId, mergeOnly, "GUARDIAN", false);
+    const qualifiedLead = await insertLeadRow({ customerId: mergeId, qualified: true });
+    const openLead = await insertLeadRow({ customerId: mergeId });
+    const quoteId = await insertQuoteRow({
+      customerId: mergeId,
+      leadId: qualifiedLead,
+      number: "ORC-2026-0001",
+    });
+
+    const detail = await crmOperations!.mergeCustomers(editor(), asOpaqueId(keepId), {
+      mergeCustomerId: asOpaqueId(mergeId),
+    });
+
+    expect(detail.id).toBe(keepId);
+    expect(primaryOf(detail).id).toBe(keepPrimary);
+    const people = new Map(detail.people.map((person) => [person.id as string, person]));
+    expect([...people.keys()].toSorted()).toEqual(
+      [keepPrimary, mergePrimary, shared, mergeOnly].toSorted(),
+    );
+    expect(people.get(mergePrimary)?.isPrimary).toBe(false);
+    expect([...(people.get(shared)?.roles ?? [])].toSorted()).toEqual(["PAYER", "TRAVELLER"]);
+    expect(people.get(mergeOnly)?.roles).toEqual(["GUARDIAN"]);
+
+    const leads = await db().query<{
+      id: string;
+      customerId: string;
+      qualifiedCustomerId: string | null;
+    }>(
+      `SELECT id::text AS id, "customerId"::text AS "customerId",
+              "qualifiedCustomerId"::text AS "qualifiedCustomerId"
+         FROM sales.lead WHERE id = ANY($1::uuid[])`,
+      [[qualifiedLead, openLead]],
+    );
+    const byId = new Map(leads.rows.map((row) => [row.id, row]));
+    expect(byId.get(qualifiedLead)).toMatchObject({
+      customerId: keepId,
+      qualifiedCustomerId: keepId,
+    });
+    expect(byId.get(openLead)).toMatchObject({ customerId: keepId, qualifiedCustomerId: null });
+
+    const quote = await db().query<{ customerId: string }>(
+      `SELECT "customerId"::text AS "customerId" FROM sales.quote WHERE id = $1`,
+      [quoteId],
+    );
+    expect(quote.rows[0]?.customerId).toBe(keepId);
+
+    const archived = await db().query<{
+      mergedIntoCustomerId: string | null;
+      hasMergedAt: boolean;
+    }>(
+      `SELECT "mergedIntoCustomerId"::text AS "mergedIntoCustomerId",
+              "mergedAt" IS NOT NULL AS "hasMergedAt"
+         FROM crm.customer WHERE id = $1`,
+      [mergeId],
+    );
+    expect(archived.rows[0]).toEqual({ mergedIntoCustomerId: keepId, hasMergedAt: true });
+    expect(
+      (
+        await db().query(
+          `SELECT count(*)::integer AS count FROM crm.customer_person WHERE "customerId" = $1`,
+          [mergeId],
+        )
+      ).rows[0],
+    ).toEqual({ count: 0 });
+
+    const merged = await crmOperations!.getCustomer(editor(), asOpaqueId(mergeId));
+    expect(merged.mergedIntoCustomerId).toBe(keepId);
+
+    const listed = await crmOperations!.listCustomers(editor(), {
+      limit: 50,
+      cursor: null,
+      query: null,
+    });
+    expect(listed.items.map((item) => item.id)).not.toContain(mergeId);
+    const searchedMerged = await crmOperations!.search(editor(), "Fusao Merge");
+    expect(searchedMerged.customers.map((item) => item.id)).not.toContain(mergeId);
+    const searchedKept = await crmOperations!.search(editor(), "Fusao Keep");
+    expect(searchedKept.customers.map((item) => item.id)).toContain(keepId);
+  });
+
+  it("refuses a merge into itself, from or into an unknown or archived customer, and with a stale version", async () => {
+    const keepId = await insertCustomerRow("Familia Recusa Keep");
+    const otherId = await insertCustomerRow("Familia Recusa Other");
+    const thirdId = await insertCustomerRow("Familia Recusa Third");
+
+    const same = await expectError(
+      crmOperations!.mergeCustomers(editor(), asOpaqueId(keepId), {
+        mergeCustomerId: asOpaqueId(keepId),
+      }),
+      CrmMergeRejectedError,
+    );
+    expect(same).toMatchObject({ code: "SAME_CUSTOMER" });
+
+    await expectError(
+      crmOperations!.mergeCustomers(editor(), asOpaqueId(keepId), {
+        mergeCustomerId: asOpaqueId(randomUUID()),
+      }),
+      CrmNotFoundError,
+    );
+    await expectError(
+      crmOperations!.mergeCustomers(editor(), asOpaqueId(keepId), {
+        mergeCustomerId: asOpaqueId(otherAgencyCustomerId),
+      }),
+      CrmNotFoundError,
+    );
+    await expectError(
+      crmOperations!.mergeCustomers(editor(), asOpaqueId(keepId), {
+        mergeCustomerId: asOpaqueId(otherId),
+        expectedKeepLockVersion: 99n,
+      }),
+      OptimisticConflictError,
+    );
+    await expectError(
+      crmOperations!.mergeCustomers(mergeReader!.cookie, asOpaqueId(keepId), {
+        mergeCustomerId: asOpaqueId(thirdId),
+      }),
+      StaffAuthorizationError,
+    );
+
+    await crmOperations!.mergeCustomers(editor(), asOpaqueId(keepId), {
+      mergeCustomerId: asOpaqueId(otherId),
+    });
+    const archivedAsKeep = await expectError(
+      crmOperations!.mergeCustomers(editor(), asOpaqueId(otherId), {
+        mergeCustomerId: asOpaqueId(thirdId),
+      }),
+      CrmMergeRejectedError,
+    );
+    expect(archivedAsKeep).toMatchObject({ code: "ALREADY_MERGED" });
+    const stillThere = await db().query(
+      `SELECT "mergedIntoCustomerId" FROM crm.customer WHERE id = $1`,
+      [thirdId],
+    );
+    expect(stillThere.rows[0]).toEqual({ mergedIntoCustomerId: null });
+  });
+
+  it("refuses a merge that would leave a primary traveller without a primary contact", async () => {
+    const keepId = await insertCustomerRow("Familia Conflito Keep");
+    const mergeId = await insertCustomerRow("Familia Conflito Merge");
+    await linkPerson(keepId, await insertPersonRow("Conflito", "Keep"), "PRIMARY_CONTACT", true);
+    const mergePrimary = await insertPersonRow("Conflito", "Merge");
+    await linkPerson(mergeId, mergePrimary, "PRIMARY_CONTACT", true);
+    await insertTripWithPrimaryTraveller(mergePrimary);
+
+    const error = await expectError(
+      crmOperations!.mergeCustomers(editor(), asOpaqueId(keepId), {
+        mergeCustomerId: asOpaqueId(mergeId),
+      }),
+      CrmMergeRejectedError,
+    );
+    expect(error).toMatchObject({ code: "PRIMARY_CONFLICT" });
+    const untouched = await db().query(
+      `SELECT "mergedIntoCustomerId" FROM crm.customer WHERE id = $1`,
+      [mergeId],
+    );
+    expect(untouched.rows[0]).toEqual({ mergedIntoCustomerId: null });
+  });
+
+  it("keeps a primary traveller valid when the kept customer already holds that primary contact", async () => {
+    const keepId = await insertCustomerRow("Familia Continuidade Keep");
+    const mergeId = await insertCustomerRow("Familia Continuidade Merge");
+    const keepPrimary = await insertPersonRow("Continuidade", "Keep");
+    await linkPerson(keepId, keepPrimary, "PRIMARY_CONTACT", true);
+    await linkPerson(
+      mergeId,
+      await insertPersonRow("Continuidade", "Merge"),
+      "PRIMARY_CONTACT",
+      true,
+    );
+    await linkPerson(mergeId, keepPrimary, "PAYER", false);
+    const tripId = await insertTripWithPrimaryTraveller(keepPrimary);
+
+    const detail = await crmOperations!.mergeCustomers(editor(), asOpaqueId(keepId), {
+      mergeCustomerId: asOpaqueId(mergeId),
+    });
+
+    expect(primaryOf(detail).id).toBe(keepPrimary);
+    expect([...(detail.people.find((p) => p.id === keepPrimary)?.roles ?? [])].toSorted()).toEqual([
+      "PAYER",
+      "PRIMARY_CONTACT",
+    ]);
+    const travellers = await db().query(
+      `SELECT count(*)::integer AS count FROM trip_ops.trip_traveller WHERE "tripId" = $1 AND "personId" = $2`,
+      [tripId, keepPrimary],
+    );
+    expect(travellers.rows[0]).toEqual({ count: 1 });
+  });
+
+  it("removes candidate rows that involve the merged customer and clears POSSIBLE_DUPLICATE only when no candidate remains", async () => {
+    const keepId = await insertCustomerRow("Familia Tag Keep");
+    const mergeId = await insertCustomerRow("Familia Tag Merge");
+    const newcomerId = await insertCustomerRow("Familia Tag Newcomer");
+    const keepLead = await insertLeadRow({ customerId: keepId, tags: ["POSSIBLE_DUPLICATE"] });
+    const newcomerLead = await insertLeadRow({
+      customerId: newcomerId,
+      tags: ["REVIEW", "POSSIBLE_DUPLICATE"],
+    });
+    await insertCandidate(keepId, mergeId);
+    await insertCandidate(newcomerId, mergeId);
+
+    await crmOperations!.mergeCustomers(editor(), asOpaqueId(keepId), {
+      mergeCustomerId: asOpaqueId(mergeId),
+    });
+
+    expect(await candidatesOf(keepId)).toEqual([]);
+    expect(await candidatesOf(newcomerId)).toEqual([]);
+    expect(await tagsOf(keepLead)).toEqual([]);
+    expect(await tagsOf(newcomerLead)).toEqual(["REVIEW"]);
+  });
+
+  it("dismisses one possible duplicate and clears the tag only when no candidate remains", async () => {
+    const newcomerId = await insertCustomerRow("Familia Dispensa");
+    const firstId = await insertCustomerRow("Familia Dispensa Candidata Um");
+    const secondId = await insertCustomerRow("Familia Dispensa Candidata Dois");
+    const lead = await insertLeadRow({ customerId: newcomerId, tags: ["POSSIBLE_DUPLICATE"] });
+    await insertCandidate(newcomerId, firstId);
+    await insertCandidate(newcomerId, secondId);
+
+    const afterFirst = await crmOperations!.dismissDuplicate(
+      editor(),
+      asOpaqueId(newcomerId),
+      asOpaqueId(firstId),
+    );
+    expect(afterFirst.id).toBe(newcomerId);
+    expect(afterFirst.duplicateCandidates).toEqual([
+      { customerId: secondId, displayName: "Familia Dispensa Candidata Dois" },
+    ]);
+    expect(await tagsOf(lead)).toEqual(["POSSIBLE_DUPLICATE"]);
+
+    const afterSecond = await crmOperations!.dismissDuplicate(
+      editor(),
+      asOpaqueId(newcomerId),
+      asOpaqueId(secondId),
+    );
+    expect(afterSecond.duplicateCandidates).toEqual([]);
+    expect(await tagsOf(lead)).toEqual([]);
+
+    await expectError(
+      crmOperations!.dismissDuplicate(editor(), asOpaqueId(newcomerId), asOpaqueId(secondId)),
+      CrmNotFoundError,
+    );
+    await expectError(
+      crmOperations!.dismissDuplicate(
+        mergeReader!.cookie,
+        asOpaqueId(newcomerId),
+        asOpaqueId(firstId),
+      ),
+      StaffAuthorizationError,
     );
   });
 });

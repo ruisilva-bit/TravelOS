@@ -14,6 +14,7 @@ import {
   AdminCustomerDetailV1ResponseSchema,
   AdminCustomerListV1QuerySchema,
   AdminCustomerListV1ResponseSchema,
+  AdminCustomerMergeV1RequestSchema,
   AdminCustomerRolesV1RequestSchema,
   AdminCustomerSummaryV1ResponseSchema,
   AdminCustomerUpdateV1RequestSchema,
@@ -104,6 +105,11 @@ const mapDetail = (detail: CrmCustomerDetail) =>
     updatedAt: detail.updatedAt,
     people: detail.people.map(mapCustomerPerson),
     canViewSensitive: detail.canViewSensitive,
+    mergedIntoCustomerId: detail.mergedIntoCustomerId,
+    duplicateCandidates: detail.duplicateCandidates.map((candidate) => ({
+      customerId: candidate.customerId,
+      displayName: candidate.displayName,
+    })),
     leads: detail.leads.map(mapLeadSummary),
     trips: detail.trips.map(mapTripSummary),
   });
@@ -337,6 +343,71 @@ export const registerAdminCrmRoutes = (
             customerId,
             personId,
             { roles: parsed.data.roles, isPrimary: parsed.data.isPrimary },
+          );
+          send(response, 200, mapDetail(detail));
+        },
+        response,
+        next,
+      );
+    },
+  );
+
+  application.post("/api/admin/customers/:keepId/merge", (request, response, next) => {
+    runHandler(
+      async () => {
+        const keepId = idFrom(request.params?.keepId);
+        const parsed = AdminCustomerMergeV1RequestSchema.safeParse(request.body);
+        if (keepId === null || !parsed.success) {
+          badRequest(response);
+          return;
+        }
+        const rejection = surfaceRejectionStatus(request, options.policy, true);
+        if (rejection !== null) {
+          response.status(rejection).end();
+          return;
+        }
+        const detail = await crmOperations.mergeCustomers(
+          headersFor(request).get("cookie"),
+          keepId,
+          {
+            mergeCustomerId: asOpaqueId(parsed.data.mergeCustomerId),
+            expectedKeepLockVersion:
+              parsed.data.expectedKeepLockVersion === undefined
+                ? null
+                : BigInt(parsed.data.expectedKeepLockVersion),
+            expectedMergeLockVersion:
+              parsed.data.expectedMergeLockVersion === undefined
+                ? null
+                : BigInt(parsed.data.expectedMergeLockVersion),
+          },
+        );
+        send(response, 200, mapDetail(detail));
+      },
+      response,
+      next,
+    );
+  });
+
+  application.post(
+    "/api/admin/customers/:customerId/duplicates/:candidateId/dismiss",
+    (request, response, next) => {
+      runHandler(
+        async () => {
+          const customerId = idFrom(request.params?.customerId);
+          const candidateId = idFrom(request.params?.candidateId);
+          if (customerId === null || candidateId === null) {
+            badRequest(response);
+            return;
+          }
+          const rejection = surfaceRejectionStatus(request, options.policy, true);
+          if (rejection !== null) {
+            response.status(rejection).end();
+            return;
+          }
+          const detail = await crmOperations.dismissDuplicate(
+            headersFor(request).get("cookie"),
+            customerId,
+            candidateId,
           );
           send(response, 200, mapDetail(detail));
         },

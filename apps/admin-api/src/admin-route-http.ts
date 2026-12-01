@@ -14,6 +14,7 @@ import {
   LeadNotFoundError,
   LeadNotOpenError,
   CrmIdempotencyConflictError,
+  CrmMergeRejectedError,
   CrmNotFoundError,
   type StaffCrmOperations,
   type StaffLeadOperations,
@@ -153,6 +154,11 @@ export const runHandler = (
     }
     if (error instanceof CrmIdempotencyConflictError) {
       send(response, 409, { error: error.code });
+      return;
+    }
+    if (error instanceof CrmMergeRejectedError) {
+      // Merging a Customer into itself is a bad request; the other refusals are state conflicts.
+      send(response, error.code === "SAME_CUSTOMER" ? 422 : 409, { error: error.code });
       return;
     }
     if (error instanceof CrmNotFoundError) {

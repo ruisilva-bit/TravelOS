@@ -7,6 +7,8 @@ import {
   AdminCustomerDetailV1ResponseSchema,
   AdminCustomerListV1QuerySchema,
   AdminCustomerListV1ResponseSchema,
+  AdminCustomerDuplicateDismissV1RequestSchema,
+  AdminCustomerMergeV1RequestSchema,
   AdminCustomerRolesV1RequestSchema,
   AdminCustomerUpdateV1RequestSchema,
   AdminPersonCreateV1RequestSchema,
@@ -40,6 +42,7 @@ import {
   type AdminCustomerCreateV1Request,
   type AdminCustomerDetailV1Response,
   type AdminCustomerListV1Response,
+  type AdminCustomerMergeV1Request,
   type AdminCustomerRolesV1Request,
   type AdminAgencyProfileV1Response,
   type AdminAgencyProfileV1UpdateRequest,
@@ -612,6 +615,44 @@ export const updateAdminCustomer = (
       "PATCH",
       input,
       AdminCustomerUpdateV1RequestSchema,
+      AdminCustomerDetailV1ResponseSchema,
+    );
+  } catch (error) {
+    return Promise.reject(error);
+  }
+};
+
+/** Merges mergeCustomerId into keepCustomerId (kept). Resolves with the kept Customer. */
+export const mergeAdminCustomers = (
+  keepCustomerId: string,
+  input: AdminCustomerMergeV1Request,
+): Promise<AdminCustomerDetailV1Response> => {
+  try {
+    return sendJson(
+      customerResourcePath(keepCustomerId, "/merge"),
+      "POST",
+      input,
+      AdminCustomerMergeV1RequestSchema,
+      AdminCustomerDetailV1ResponseSchema,
+    );
+  } catch (error) {
+    return Promise.reject(error);
+  }
+};
+
+/** Keeps customerId and candidateCustomerId separate ("Manter separado"). Resolves with the Customer. */
+export const dismissAdminDuplicate = (
+  customerId: string,
+  candidateCustomerId: string,
+): Promise<AdminCustomerDetailV1Response> => {
+  try {
+    const candidate = AdminOpaqueIdSchema.safeParse(candidateCustomerId);
+    if (!candidate.success) throw new AdminApiError("INVALID_REQUEST");
+    return sendJson(
+      customerResourcePath(customerId, `/duplicates/${encodeURIComponent(candidate.data)}/dismiss`),
+      "POST",
+      {},
+      AdminCustomerDuplicateDismissV1RequestSchema,
       AdminCustomerDetailV1ResponseSchema,
     );
   } catch (error) {

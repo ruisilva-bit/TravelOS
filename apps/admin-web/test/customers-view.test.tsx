@@ -70,6 +70,8 @@ const person = (
 
 const detail = (people = [person()], canViewSensitive = true): AdminCustomerDetailV1Response => ({
   canViewSensitive,
+  mergedIntoCustomerId: null,
+  duplicateCandidates: [],
   id: customerId,
   agencyId,
   displayName: "Marta Quintela",
