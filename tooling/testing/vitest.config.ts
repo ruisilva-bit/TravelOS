@@ -42,7 +42,11 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["apps/**/test/**/*.test.{ts,tsx}", "packages/**/test/**/*.test.{ts,tsx}"],
+    include: [
+      "apps/**/test/**/*.test.{ts,tsx}",
+      "packages/**/test/**/*.test.{ts,tsx}",
+      "tests/supabase/functions/**/*.test.ts",
+    ],
     exclude: ["**/dist/**", "**/node_modules/**"],
     restoreMocks: true,
     testTimeout: 10_000,

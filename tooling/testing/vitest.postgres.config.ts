@@ -31,7 +31,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["tests/integration/*.test.ts"],
+    include: ["tests/integration/*.test.ts", "tests/supabase/*.test.ts"],
     exclude: ["**/dist/**", "**/node_modules/**"],
     fileParallelism: false,
     bail: 1,

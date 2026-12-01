@@ -1,0 +1,39 @@
+# Supabase: porta para a internet (Tarefa 13)
+
+Esta pasta contém o que o Supabase precisa para receber pedidos do site e das páginas públicas
+de propostas. Nada aqui está ligado a um projeto Supabase real ainda: a criação é o passo 13.
+O servidor CT200 nunca fica exposto; fala com o Supabase só pelo utilizador de base de dados
+`travelos_sync`.
+
+## Passos (a fazer na Tarefa 13)
+
+1. **Criar o projeto** no Supabase (conta do Rui), região na Europa.
+2. **Correr o SQL**: abrir o SQL Editor e colar o conteúdo de `migrations/0001_exchange.sql`.
+   Só se corre uma vez. Se for preciso mudar algo, cria-se `0002_...`; nunca se edita este.
+3. **Criar o utilizador do CT200** (role `travelos_sync` já existe, sem senha). Escolher uma senha
+   longa e gerada no momento, e correr `ALTER ROLE travelos_sync LOGIN PASSWORD '<senha>';`.
+   A senha não vai para o repositório. O CT200 liga-se pelo *session pooler* (IPv4).
+4. **Definir os segredos** das Edge Functions (Settings, Edge Functions, Secrets):
+   - `TURNSTILE_SECRET`: chave secreta do Cloudflare Turnstile (criada pelo Rui).
+   - `IP_HASH_SALT`: texto aleatório longo, gerado no momento. Serve para o `ip_hash`.
+   - `PUBLIC_SITE_ORIGIN`: origem exata das páginas públicas, por exemplo `https://propostas.<dominio-da-agencia>`.
+   O `SUPABASE_DB_URL` já existe automaticamente.
+5. **Publicar as cinco funções** com a CLI, sem verificação de JWT (o site não tem login):
+   `submit-form`, `public-action`, `upload`, `download`, `page-data`. Por exemplo:
+   `supabase functions deploy submit-form --no-verify-jwt`.
+6. **Testar à mão**: um formulário de teste deve devolver 201; um token inválido deve devolver 404.
+
+## Regras que o CT200 tem de cumprir (Tarefa 9)
+
+- Gerar o token de partilha com 32 bytes aleatórios em base64url (43 caracteres).
+- Guardar e enviar só o SHA-256 do texto do token (UTF-8). O token em bruto só existe no link.
+- Recolher `form_submissions` e `public_events` e apagar depois de importar com sucesso.
+- Chamar `purge_stale_exchange(now())` periodicamente; apaga o que não foi recolhido há 30 dias.
+
+## Ficheiros
+
+- `migrations/0001_exchange.sql`: tabelas, permissões, políticas RLS e a função de limpeza.
+- `functions/_shared/`: lógica pura em TypeScript (testada em Node com Vitest).
+- `functions/<nome>/index.ts`: entradas Deno finas. Não são verificadas pelo `pnpm check`.
+- `functions/_shared/form-answers.ts`: cópia byte a byte de `validateAnswers`; o teste
+  `tests/supabase/functions/form-answers-sync.test.ts` falha se divergir da origem.

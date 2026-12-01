@@ -16,6 +16,7 @@ const SCOPED_DIRECTORIES = [
   "deploy",
   "tests",
   "tooling",
+  "supabase",
   ".github",
 ];
 const BINARY_EXTENSION = /\.(?:png|jpe?g|gif|ico|webp|woff2?|ttf|gz|tgz|tar|zip|pdf)$/iu;

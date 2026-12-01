@@ -17,6 +17,7 @@ const mutableDirectories = [
   "deploy",
   "migrations",
   "tests",
+  "supabase",
   ".github",
 ];
 const mutableRootFiles = [

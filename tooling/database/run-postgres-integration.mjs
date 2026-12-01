@@ -185,14 +185,7 @@ const runFile = async (file, extraEnvironment) => {
     Object.assign(environment, extraEnvironment);
     const integration = run(
       vitestBin,
-      [
-        "run",
-        "--config",
-        vitestConfig,
-        `tests/integration/${file}`,
-        "--reporter=json",
-        `--outputFile.json=${jsonReport}`,
-      ],
+      ["run", "--config", vitestConfig, file, "--reporter=json", `--outputFile.json=${jsonReport}`],
       environment,
     );
     try {
@@ -269,10 +262,22 @@ const summary = {
   files,
 };
 try {
-  const all = (await readdir(path.join(repositoryRoot, "tests/integration")))
-    .filter((name) => name.endsWith(".test.ts"))
+  // Both suites share this runner: tests/integration (the area suites) and tests/supabase (the exchange).
+  const all = (
+    await Promise.all(
+      ["tests/integration", "tests/supabase"].map(async (directory) =>
+        (await readdir(path.join(repositoryRoot, directory)))
+          .filter((name) => name.endsWith(".test.ts"))
+          .map((name) => `${directory}/${name}`),
+      ),
+    )
+  )
+    .flat()
     .sort();
-  const selected = only.length === 0 ? all : all.filter((name) => only.includes(name));
+  const selected =
+    only.length === 0
+      ? all
+      : all.filter((file) => only.includes(file) || only.includes(path.posix.basename(file)));
   if (selected.length === 0) throw new Error("No integration test files selected");
 
   const provisioned = await provisionPostgresql({ lockPath, root: packageRoot });
