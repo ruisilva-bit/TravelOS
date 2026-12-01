@@ -7,6 +7,9 @@ import {
   createStaffPipelineOperations,
   PipelineConflictError,
   PipelineLeadNotFoundError,
+  PIPELINE_BOARD_LEAD_LIMIT,
+  PIPELINE_EVENTS,
+  type PipelineAutomationView,
   type PipelineBoard,
   type PipelineBoardLead,
   type PipelineLostReasonView,
@@ -81,6 +84,50 @@ const readLostReasons = async (
   }));
 };
 
+interface StageRow {
+  readonly id: string;
+  readonly name: string;
+  readonly color: string;
+  readonly position: number;
+  readonly type: PipelineStageView["type"];
+  readonly archived: boolean;
+  readonly lockVersion: string;
+}
+
+interface BoardLeadRow {
+  readonly id: string;
+  readonly displayName: string;
+  readonly customerName: string;
+  readonly stageId: string;
+  readonly tags: string[];
+  readonly lockVersion: string;
+  readonly stageChangedAt: Date;
+  readonly depositReceivedAt: Date | null;
+  readonly lostReasonId: string | null;
+  readonly intakeChannel: string;
+  readonly destination: string | null;
+  readonly startDate: string | null;
+  readonly endDate: string | null;
+  readonly valueMinor: string | null;
+  readonly valueCurrencyCode: string | null;
+  readonly daysInStage: number;
+}
+
+const toStageView = (stage: StageRow): PipelineStageView => ({
+  id: asOpaqueId(stage.id),
+  name: stage.name,
+  color: stage.color,
+  position: stage.position,
+  type: stage.type,
+  archived: stage.archived,
+  lockVersion: BigInt(stage.lockVersion),
+});
+
+/** Event names in engine order, so the automation list is stable and complete. */
+const PIPELINE_EVENT_ROWS = PIPELINE_EVENTS.map(
+  (event, index) => sql`(${event}::text, ${index}::integer)`,
+);
+
 export const createPostgresPipelineRepository = (
   persistence: PostgresPersistence<DatabaseShape>,
 ): PipelineRepository => {
@@ -110,61 +157,74 @@ export const createPostgresPipelineRepository = (
   return {
     async listBoard(agencyId, filter, authorization): Promise<PipelineBoard> {
       return inTransaction(agencyId, authorization, PERMISSIONS.VIEW, async (database) => {
+        // Archived stages stay visible only while they still hold Leads; the board never hides a card.
         const stages = (
-          await sql<{
-            id: string;
-            name: string;
-            color: string;
-            position: number;
-            type: PipelineStageView["type"];
-            archived: boolean;
-            lockVersion: string;
-          }>`
+          await sql<StageRow>`
             SELECT stage.id::text AS id, stage.name, stage.color, stage.position, stage.type, stage.archived,
                    stage."lockVersion"::text AS "lockVersion"
               FROM sales.pipeline_stage AS stage
-             WHERE stage."agencyId" = ${agencyId}::uuid AND NOT stage.archived
+             WHERE stage."agencyId" = ${agencyId}::uuid
+               AND (NOT stage.archived OR EXISTS (
+                     SELECT 1 FROM sales.lead AS held
+                      WHERE held."agencyId" = stage."agencyId" AND held."stageId" = stage.id))
              ORDER BY stage.position
           `.execute(database)
         ).rows;
+        // One statement for every card: the Customer name, the latest live quote and its value, and the
+        // Lisbon calendar days in stage. The value is the quote override, else the sum of its base lines.
         const leads = (
-          await sql<{
-            id: string;
-            displayName: string;
-            stageId: string;
-            tags: string[];
-            lockVersion: string;
-            stageChangedAt: Date;
-            depositReceivedAt: Date | null;
-            lostReasonId: string | null;
-            intakeChannel: string;
-          }>`
-            SELECT lead.id::text AS id,
-                   btrim(concat_ws(' ', lead."contactGivenName", lead."contactFamilyName")) AS "displayName",
-                   lead."stageId"::text AS "stageId", lead.tags, lead."lockVersion"::text AS "lockVersion",
-                   lead."stageChangedAt", lead."depositReceivedAt", lead."lostReasonId"::text AS "lostReasonId",
-                   lead."intakeChannel"
-              FROM sales.lead AS lead
-             WHERE lead."agencyId" = ${agencyId}::uuid
-               AND (${filter.stageId}::uuid IS NULL OR lead."stageId" = ${filter.stageId}::uuid)
-             ORDER BY lead."stageChangedAt" DESC, lead.id
-             LIMIT 500
+          await sql<BoardLeadRow>`
+            SELECT card.*
+              FROM (
+                SELECT lead.id::text AS id,
+                       btrim(concat_ws(' ', lead."contactGivenName", lead."contactFamilyName")) AS "displayName",
+                       COALESCE(customer."displayName",
+                                btrim(concat_ws(' ', lead."contactGivenName", lead."contactFamilyName"))) AS "customerName",
+                       lead."stageId"::text AS "stageId", lead.tags, lead."lockVersion"::text AS "lockVersion",
+                       lead."stageChangedAt", lead."depositReceivedAt", lead."lostReasonId"::text AS "lostReasonId",
+                       lead."intakeChannel",
+                       latest.destination, latest."startDate", latest."endDate",
+                       latest."valueMinor"::text AS "valueMinor", latest."currencyCode" AS "valueCurrencyCode",
+                       ((now() AT TIME ZONE 'Europe/Lisbon')::date
+                         - (lead."stageChangedAt" AT TIME ZONE 'Europe/Lisbon')::date)::integer AS "daysInStage"
+                  FROM sales.lead AS lead
+                  LEFT JOIN crm.customer AS customer
+                    ON customer.id = lead."customerId" AND customer."agencyId" = lead."agencyId"
+                  LEFT JOIN LATERAL (
+                    SELECT quote.destination,
+                           to_char(quote."startDate", 'YYYY-MM-DD') AS "startDate",
+                           to_char(quote."endDate", 'YYYY-MM-DD') AS "endDate",
+                           quote."currencyCode",
+                           COALESCE(quote."pvpOverrideMinor", (
+                             SELECT COALESCE(sum(line."pvpMinor" * line.quantity), 0)
+                               FROM sales.quote_line AS line
+                              WHERE line."quoteId" = quote.id AND line."agencyId" = quote."agencyId"
+                                AND line.section = 'BASE'
+                           )) AS "valueMinor"
+                      FROM sales.quote AS quote
+                     WHERE quote."leadId" = lead.id AND quote."agencyId" = lead."agencyId"
+                       AND quote.state NOT IN ('ARCHIVED', 'DECLINED')
+                     ORDER BY quote."createdAt" DESC, quote.id DESC
+                     LIMIT 1
+                  ) AS latest ON true
+                 WHERE lead."agencyId" = ${agencyId}::uuid
+                   AND (${filter.stageId}::uuid IS NULL OR lead."stageId" = ${filter.stageId}::uuid)
+                   AND (${filter.tag}::text IS NULL OR ${filter.tag}::text = ANY (lead.tags))
+              ) AS card
+             WHERE (${filter.search}::text IS NULL
+                    OR strpos(lower(card."customerName"), lower(${filter.search}::text)) > 0
+                    OR strpos(lower(COALESCE(card.destination, '')), lower(${filter.search}::text)) > 0)
+             ORDER BY card."stageChangedAt" DESC, card.id
+             LIMIT ${PIPELINE_BOARD_LEAD_LIMIT}
           `.execute(database)
         ).rows;
         const lostReasons = await readLostReasons(database, agencyId, true);
         return {
-          stages: stages.map((stage): PipelineStageView => ({
-            id: asOpaqueId(stage.id),
-            name: stage.name,
-            color: stage.color,
-            position: stage.position,
-            type: stage.type,
-            archived: stage.archived,
-            lockVersion: BigInt(stage.lockVersion),
-          })),
+          stages: stages.map(toStageView),
           leads: leads.map((lead): PipelineBoardLead => ({
             id: asOpaqueId(lead.id),
             displayName: lead.displayName,
+            customerName: lead.customerName,
             stageId: asOpaqueId(lead.stageId),
             tags: lead.tags,
             lockVersion: BigInt(lead.lockVersion),
@@ -172,9 +232,47 @@ export const createPostgresPipelineRepository = (
             depositReceivedAt: iso(lead.depositReceivedAt),
             lostReasonId: lead.lostReasonId === null ? null : asOpaqueId(lead.lostReasonId),
             intakeChannel: lead.intakeChannel,
+            destination: lead.destination,
+            startDate: lead.startDate,
+            endDate: lead.endDate,
+            valueMinor: lead.valueMinor === null ? null : BigInt(lead.valueMinor),
+            valueCurrencyCode: lead.valueCurrencyCode,
+            daysInStage: lead.daysInStage,
           })),
           lostReasons,
         };
+      });
+    },
+
+    async listStages(agencyId, authorization) {
+      return inTransaction(agencyId, authorization, PERMISSIONS.VIEW, async (database) =>
+        (
+          await sql<StageRow>`
+            SELECT stage.id::text AS id, stage.name, stage.color, stage.position, stage.type, stage.archived,
+                   stage."lockVersion"::text AS "lockVersion"
+              FROM sales.pipeline_stage AS stage
+             WHERE stage."agencyId" = ${agencyId}::uuid
+             ORDER BY stage.position
+          `.execute(database)
+        ).rows.map(toStageView),
+      );
+    },
+
+    async listAutomations(agencyId, authorization) {
+      return inTransaction(agencyId, authorization, PERMISSIONS.VIEW, async (database) => {
+        const rows = (
+          await sql<{ event: PipelineEvent; stageId: string | null }>`
+            SELECT event.name AS event, automation."stageId"::text AS "stageId"
+              FROM (VALUES ${sql.join(PIPELINE_EVENT_ROWS)}) AS event(name, ord)
+              LEFT JOIN sales.pipeline_automation AS automation
+                ON automation.event = event.name AND automation."agencyId" = ${agencyId}::uuid
+             ORDER BY event.ord
+          `.execute(database)
+        ).rows;
+        return rows.map((row): PipelineAutomationView => ({
+          event: row.event,
+          stageId: row.stageId === null ? null : asOpaqueId(row.stageId),
+        }));
       });
     },
 

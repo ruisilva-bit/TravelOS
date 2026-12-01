@@ -27,6 +27,7 @@ import {
   createShareTokenCrypto,
   createPostgresStaffCrmOperations,
   createPostgresStaffLeadOperations,
+  createPostgresStaffPipelineOperations,
   createPostgresStaffTripOperations,
   createPostgresStaffTripWorkspaceOperations,
   createPostgresStaffTripWorkspaceWriteOperations,
@@ -131,6 +132,10 @@ const createAdminAuthOptions = async (
       windowMs: 60_000,
     });
     const leadOperations = createPostgresStaffLeadOperations(persistence, sessionResolver);
+    const pipelineOperations = createPostgresStaffPipelineOperations(persistence, {
+      sessionResolver,
+      nowEpochMs: Date.now,
+    });
     const crmOperations = createPostgresStaffCrmOperations(persistence, sessionResolver);
     const agencyProfileOperations = createStaffAgencyProfileOperations({
       repository: createPostgresAgencyProfileRepository(persistence),
@@ -185,6 +190,7 @@ const createAdminAuthOptions = async (
           crmOperations,
           agencyProfileOperations,
           quoteOperations,
+          pipelineOperations,
           staffInvitationOperations,
           staffInvitationRateLimiter,
         },

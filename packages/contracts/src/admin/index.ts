@@ -16,6 +16,7 @@ export * from "./agency/index.js";
 export * from "./crm/index.js";
 export * from "./customers/index.js";
 export * from "./itinerary/index.js";
+export * from "./pipeline/index.js";
 export * from "./quotes/index.js";
 export * from "./reservations/index.js";
 export * from "./sales/index.js";

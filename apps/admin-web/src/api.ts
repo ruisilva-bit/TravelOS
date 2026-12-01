@@ -96,6 +96,29 @@ import {
   type AdminQuoteUpdateLineV1Request,
   type AdminQuoteV1Response,
   type AdminQuoteDetailV1Response,
+  AdminPipelineAutomationSetV1RequestSchema,
+  AdminPipelineAutomationsV1ResponseSchema,
+  AdminPipelineBoardV1QuerySchema,
+  AdminPipelineBoardV1ResponseSchema,
+  AdminPipelineEventSchema,
+  AdminPipelineIdV1ResponseSchema,
+  AdminPipelineLostReasonUpsertV1RequestSchema,
+  AdminPipelineLostReasonsV1ResponseSchema,
+  AdminPipelineLostV1RequestSchema,
+  AdminPipelineMoveV1RequestSchema,
+  AdminPipelineOkV1ResponseSchema,
+  AdminPipelineStageUpsertV1RequestSchema,
+  AdminPipelineStagesV1ResponseSchema,
+  type AdminPipelineAutomationsV1Response,
+  type AdminPipelineBoardV1Query,
+  type AdminPipelineBoardV1Response,
+  type AdminPipelineEvent,
+  type AdminPipelineLostReasonUpsertV1Request,
+  type AdminPipelineLostReasonsV1Response,
+  type AdminPipelineLostV1Request,
+  type AdminPipelineMoveV1Request,
+  type AdminPipelineStageUpsertV1Request,
+  type AdminPipelineStagesV1Response,
 } from "@travelos/contracts/admin";
 
 export type AdminApiErrorCode =
@@ -125,12 +148,15 @@ const messages: Record<AdminApiErrorCode, string> = {
 export class AdminApiError extends Error {
   readonly code: AdminApiErrorCode;
   readonly status: number | null;
+  /** The server's own refusal code (for example STALE, IN_USE, LAST_OF_TYPE), when it sent one. */
+  readonly reason: string | null;
 
-  constructor(code: AdminApiErrorCode, status: number | null = null) {
+  constructor(code: AdminApiErrorCode, status: number | null = null, reason: string | null = null) {
     super(messages[code]);
     this.name = "AdminApiError";
     this.code = code;
     this.status = status;
+    this.reason = reason;
   }
 }
 
@@ -139,26 +165,29 @@ const errorCodeForStatus = (status: number): AdminApiErrorCode => {
   if (status === 403) return "ACCESS_DENIED";
   if (status === 404) return "NOT_FOUND";
   if (status === 409) return "CONFLICT";
+  if (status === 422) return "INVALID_REQUEST";
   return status >= 500 ? "UNAVAILABLE" : "INVALID_RESPONSE";
+};
+
+/** The `error` code a refusal body carries, or null when there is no JSON body with one. */
+const errorReasonOf = async (response: Response): Promise<string | null> => {
+  try {
+    const body: unknown = await response.json();
+    const error =
+      typeof body === "object" && body !== null ? (body as { error?: unknown }).error : undefined;
+    return typeof error === "string" ? error : null;
+  } catch {
+    return null;
+  }
 };
 
 /** A 403 whose body is exactly the stale-session marker; anything else stays a plain denial. */
 const errorForResponse = async (response: Response): Promise<AdminApiError> => {
-  if (response.status === 403) {
-    try {
-      const body: unknown = await response.json();
-      if (
-        typeof body === "object" &&
-        body !== null &&
-        (body as { readonly error?: unknown }).error === "AUTHORIZATION_STALE"
-      ) {
-        return new AdminApiError("AUTHORIZATION_STALE", 403);
-      }
-    } catch {
-      // Not JSON: fall through to the generic denial.
-    }
+  const reason = await errorReasonOf(response);
+  if (response.status === 403 && reason === "AUTHORIZATION_STALE") {
+    return new AdminApiError("AUTHORIZATION_STALE", 403);
   }
-  return new AdminApiError(errorCodeForStatus(response.status), response.status);
+  return new AdminApiError(errorCodeForStatus(response.status), response.status, reason);
 };
 
 const getJson = async <T>(
@@ -866,3 +895,177 @@ export const listAdminLeadQuotes = (
   leadId: string,
 ): Promise<{ readonly items: AdminQuoteV1Response[] }> =>
   getJson(leadResourcePath(leadId, "/quotes"), AdminLeadQuotesV1ResponseSchema);
+
+const PIPELINE_BASE = "/api/admin/pipeline";
+
+const pipelineStageIdPath = (stageId: string, resource = ""): string => {
+  const parsedId = AdminOpaqueIdSchema.safeParse(stageId);
+  if (!parsedId.success) throw new AdminApiError("INVALID_REQUEST");
+  return `${PIPELINE_BASE}/stages/${encodeURIComponent(parsedId.data)}${resource}`;
+};
+
+const pipelineLostReasonIdPath = (reasonId: string): string => {
+  const parsedId = AdminOpaqueIdSchema.safeParse(reasonId);
+  if (!parsedId.success) throw new AdminApiError("INVALID_REQUEST");
+  return `${PIPELINE_BASE}/lost-reasons/${encodeURIComponent(parsedId.data)}/archive`;
+};
+
+/** Kanban board: stages in order, each with its cards. Filters are exact text, never patterns. */
+export const getAdminPipelineBoard = (
+  input: AdminPipelineBoardV1Query = {},
+): Promise<AdminPipelineBoardV1Response> => {
+  try {
+    const parsed = AdminPipelineBoardV1QuerySchema.safeParse(input);
+    if (!parsed.success) return Promise.reject(new AdminApiError("INVALID_REQUEST"));
+    const query = new URLSearchParams();
+    if (parsed.data.q !== undefined) query.set("q", parsed.data.q);
+    if (parsed.data.tag !== undefined) query.set("tag", parsed.data.tag);
+    const suffix = query.toString() === "" ? "" : `?${query.toString()}`;
+    return getJson(`${PIPELINE_BASE}/board${suffix}`, AdminPipelineBoardV1ResponseSchema);
+  } catch (error) {
+    return Promise.reject(error);
+  }
+};
+
+/** Moves a card. Send the card's lockVersion from the board; a STALE reply means reload and retry. */
+export const moveAdminLead = (
+  leadId: string,
+  input: AdminPipelineMoveV1Request,
+): Promise<{ readonly ok: true }> => {
+  try {
+    return sendJson(
+      leadResourcePath(leadId, "/move"),
+      "POST",
+      input,
+      AdminPipelineMoveV1RequestSchema,
+      AdminPipelineOkV1ResponseSchema,
+    );
+  } catch (error) {
+    return Promise.reject(error);
+  }
+};
+
+export const markAdminLeadLost = (
+  leadId: string,
+  input: AdminPipelineLostV1Request,
+): Promise<{ readonly ok: true }> => {
+  try {
+    return sendJson(
+      leadResourcePath(leadId, "/lost"),
+      "POST",
+      input,
+      AdminPipelineLostV1RequestSchema,
+      AdminPipelineOkV1ResponseSchema,
+    );
+  } catch (error) {
+    return Promise.reject(error);
+  }
+};
+
+export const markAdminLeadDepositReceived = (leadId: string): Promise<{ readonly ok: true }> => {
+  try {
+    return sendJson(
+      leadResourcePath(leadId, "/deposit-received"),
+      "POST",
+      {},
+      noBody,
+      AdminPipelineOkV1ResponseSchema,
+    );
+  } catch (error) {
+    return Promise.reject(error);
+  }
+};
+
+export const listAdminPipelineStages = (): Promise<AdminPipelineStagesV1Response> =>
+  getJson(`${PIPELINE_BASE}/stages`, AdminPipelineStagesV1ResponseSchema);
+
+/**
+ * Creates a stage (no stageId and no expectedLockVersion) or updates one (both from the list).
+ * Resolves with the stage id.
+ */
+export const saveAdminPipelineStage = (
+  input: AdminPipelineStageUpsertV1Request,
+): Promise<{ readonly id: string }> => {
+  try {
+    return sendJson(
+      `${PIPELINE_BASE}/stages`,
+      "PUT",
+      input,
+      AdminPipelineStageUpsertV1RequestSchema,
+      AdminPipelineIdV1ResponseSchema,
+    );
+  } catch (error) {
+    return Promise.reject(error);
+  }
+};
+
+export const archiveAdminPipelineStage = (stageId: string): Promise<{ readonly ok: true }> => {
+  try {
+    return sendJson(
+      pipelineStageIdPath(stageId, "/archive"),
+      "POST",
+      {},
+      noBody,
+      AdminPipelineOkV1ResponseSchema,
+    );
+  } catch (error) {
+    return Promise.reject(error);
+  }
+};
+
+export const listAdminPipelineAutomations = (): Promise<AdminPipelineAutomationsV1Response> =>
+  getJson(`${PIPELINE_BASE}/automations`, AdminPipelineAutomationsV1ResponseSchema);
+
+/** Points an event at a stage; null clears the target. */
+export const setAdminPipelineAutomation = (
+  event: AdminPipelineEvent,
+  stageId: string | null,
+): Promise<{ readonly ok: true }> => {
+  try {
+    const parsedEvent = AdminPipelineEventSchema.safeParse(event);
+    if (!parsedEvent.success) return Promise.reject(new AdminApiError("INVALID_REQUEST"));
+    return sendJson(
+      `${PIPELINE_BASE}/automations/${encodeURIComponent(parsedEvent.data)}`,
+      "PUT",
+      { stageId },
+      AdminPipelineAutomationSetV1RequestSchema,
+      AdminPipelineOkV1ResponseSchema,
+    );
+  } catch (error) {
+    return Promise.reject(error);
+  }
+};
+
+export const listAdminLostReasons = (): Promise<AdminPipelineLostReasonsV1Response> =>
+  getJson(`${PIPELINE_BASE}/lost-reasons`, AdminPipelineLostReasonsV1ResponseSchema);
+
+/** Creates a lost reason (no reasonId, no expectedLockVersion) or updates one. Resolves with its id. */
+export const saveAdminLostReason = (
+  input: AdminPipelineLostReasonUpsertV1Request,
+): Promise<{ readonly id: string }> => {
+  try {
+    return sendJson(
+      `${PIPELINE_BASE}/lost-reasons`,
+      "PUT",
+      input,
+      AdminPipelineLostReasonUpsertV1RequestSchema,
+      AdminPipelineIdV1ResponseSchema,
+    );
+  } catch (error) {
+    return Promise.reject(error);
+  }
+};
+
+export const archiveAdminLostReason = (reasonId: string): Promise<{ readonly ok: true }> => {
+  try {
+    return sendJson(
+      pipelineLostReasonIdPath(reasonId),
+      "POST",
+      {},
+      noBody,
+      AdminPipelineOkV1ResponseSchema,
+    );
+  } catch (error) {
+    return Promise.reject(error);
+  }
+};

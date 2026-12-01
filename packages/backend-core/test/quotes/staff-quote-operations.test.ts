@@ -513,6 +513,22 @@ describe("sendQuote", () => {
     expect(repository.publish).not.toHaveBeenCalled();
   });
 
+  it("refuses to send a quote without trip start and end dates and publishes nothing", async () => {
+    for (const dates of [
+      { startDate: null },
+      { endDate: null },
+      { startDate: null, endDate: null },
+    ]) {
+      const { operations, repository } = makeSendOperations({
+        readAggregate: vi.fn(async () => storedAggregate({ quote: quoteRecord(dates) })),
+      });
+      await expect(
+        operations.sendQuote(cookie, quoteId, { expectedLockVersion: 3n, expiresAt: null }),
+      ).rejects.toMatchObject({ code: "DATES_REQUIRED" });
+      expect(repository.publish).not.toHaveBeenCalled();
+    }
+  });
+
   it("refuses an expired validity date", async () => {
     const { operations } = makeSendOperations({
       readAggregate: vi.fn(async () =>

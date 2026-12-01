@@ -266,9 +266,10 @@ describe.sequential("pipeline hooks over PostgreSQL", () => {
     // A quote whose validity ended in the past: the owner seeds it and the CAS function sends it.
     const quoteId = createUuidV7();
     await queryAsOwner(
-      `INSERT INTO "sales"."quote" ("id", "agencyId", "customerId", "leadId", "number", "title", "validUntil",
-                                    "createdByStaffPrincipalId")
+      `INSERT INTO "sales"."quote" ("id", "agencyId", "customerId", "leadId", "number", "title", "startDate",
+                                    "endDate", "validUntil", "createdByStaffPrincipalId")
        SELECT '${quoteId}'::uuid, ${agency}::uuid, lead."customerId", lead.id, 'ORC-2026-9301', 'Expirado',
+              '2026-11-20'::date, '2026-11-22'::date,
               '2026-10-01'::date, ${sqlLiteral(primaryStaffFixture.staffPrincipalId)}
          FROM sales.lead AS lead WHERE lead.id = '${lead}'::uuid`,
     );
@@ -341,7 +342,11 @@ describe.sequential("pipeline hooks over PostgreSQL", () => {
 
   it("lets a viewer read the board but not move a card, and refuses a stale move", async () => {
     const lead = await seedLead(await seedCustomer("Quadro Visivel"));
-    const board = await pipeline.listBoard(viewerCookie, { stageId: null });
+    const board = await pipeline.listBoard(viewerCookie, {
+      stageId: null,
+      search: null,
+      tag: null,
+    });
     expect(board.stages).toHaveLength(12);
     expect(board.leads.map((item) => item.id)).toContain(lead);
 
@@ -458,10 +463,12 @@ const lockOfStage = async (name: string): Promise<bigint> => {
 };
 
 describe.sequential("pipeline administration and the trip hooks", () => {
-  it("accepts a quote without dates: the acceptance commits, no trip is made, the card stays in Aceite", async () => {
-    const lead = await seedLead(await seedCustomer("Sem Datas"));
+  it("accepts a sent quote: the acceptance commits and creates the trip from the quote dates", async () => {
+    const lead = await seedLead(await seedCustomer("Com Datas"));
     const quote = await quotes.createQuote(editorCookie, asOpaqueId(lead), {
-      destination: "Sem datas",
+      destination: "Porto",
+      startDate: "2029-09-01",
+      endDate: "2029-09-03",
     });
     const view = await quotes.addLine(editorCookie, quote.id as OpaqueId, {
       section: "BASE",
@@ -476,18 +483,10 @@ describe.sequential("pipeline administration and the trip hooks", () => {
       expectedLockVersion: view.quote.lockVersion,
       expiresAt: null,
     });
-    expect(await publicQuotes.acceptPublicQuote(sent.token, "Sem Datas")).toBe("ACCEPTED");
-    expect(await tripOfQuote(quote.id)).toBeNull();
-    expect(await stageNameOf(lead)).toBe("Aceite");
-
-    // Staff then supplies the dates and converts. Accepted quotes take no header edits, so the dates are
-    // repaired here as the data fix they would be; the conversion itself is the staff command.
-    await queryAsOwner(
-      `UPDATE sales.quote SET "startDate" = '2029-09-01', "endDate" = '2029-09-03' WHERE id = '${quote.id}'::uuid`,
-    );
-    const converted = await quotes.convertToTrip(editorCookie, quote.id as OpaqueId);
-    expect(converted.created).toBe(true);
-    expect(await tripOfQuote(quote.id)).toBe(converted.tripId);
+    expect(await publicQuotes.acceptPublicQuote(sent.token, "Com Datas")).toBe("ACCEPTED");
+    // The dates were required at send, so acceptance has what it needs to create the trip.
+    const trip = await tripOfQuote(quote.id);
+    expect(trip).not.toBeNull();
     expect(await stageNameOf(lead)).toBe("Aguarda pagamento e documentos");
   });
 
@@ -677,5 +676,146 @@ describe.sequential("re-send, catch-up, exclusions and worker boundaries", () =>
     );
     expect(row?.reason).toBeNull();
     expect(await stageNameOf(lead)).toBe("Novo pedido");
+  });
+});
+
+describe.sequential("pipeline board read model and quote dates", () => {
+  const noFilter = { stageId: null, search: null, tag: null } as const;
+
+  /** A Lead with no Customer and no quote: the contact name stands in for the customer. */
+  const seedBareLead = async (given: string, family: string): Promise<string> => {
+    const id = createUuidV7();
+    await queryAsOwner(
+      `INSERT INTO "sales"."lead" ("id", "agencyId", "source", "contactGivenName", "contactFamilyName",
+                                   "state", "lockVersion")
+       VALUES ('${id}'::uuid, ${agency}::uuid, 'PHONE', ${sqlLiteral(given)}, ${sqlLiteral(family)}, 'OPEN', 1)`,
+    );
+    return id;
+  };
+
+  it("refuses to send a quote without trip dates, and the card stays where it was", async () => {
+    const lead = await seedLead(await seedCustomer("Sem Datas Envio"));
+    const quote = await quotes.createQuote(editorCookie, asOpaqueId(lead), { destination: "Faro" });
+    const view = await quotes.addLine(editorCookie, quote.id as OpaqueId, {
+      section: "BASE",
+      line: {
+        category: "ACCOMMODATION",
+        service: "Hotel Faro",
+        pvpMinor: 90000n,
+        netSupplierMinor: 60000n,
+      },
+    });
+    await expect(
+      quotes.sendQuote(editorCookie, quote.id as OpaqueId, {
+        expectedLockVersion: view.quote.lockVersion,
+        expiresAt: null,
+      }),
+    ).rejects.toMatchObject({ code: "DATES_REQUIRED" });
+    expect(await stageNameOf(lead)).toBe("Em orçamentação");
+  });
+
+  it("shows each card with its customer, latest quote, value and days in stage", async () => {
+    const customer = await seedCustomer("Board Cliente Lda");
+    const lead = await seedLead(customer);
+    const quote = await quotes.createQuote(editorCookie, asOpaqueId(lead), {
+      destination: "Açores",
+      startDate: "2029-09-01",
+      endDate: "2029-09-08",
+    });
+    await quotes.addLine(editorCookie, quote.id as OpaqueId, {
+      section: "BASE",
+      line: {
+        category: "ACCOMMODATION",
+        service: "Hotel",
+        pvpMinor: 90000n,
+        netSupplierMinor: 60000n,
+      },
+    });
+    // Three Lisbon calendar days in stage: the card has been waiting since then.
+    await queryAsOwner(
+      `UPDATE sales.lead SET "stageChangedAt" = now() - interval '3 days', "lockVersion" = "lockVersion" + 1 WHERE id = '${lead}'::uuid`,
+    );
+
+    const board = await pipeline.listBoard(viewerCookie, noFilter);
+    const card = board.leads.find((item) => item.id === lead);
+    expect(card).toMatchObject({
+      customerName: "Board Cliente Lda",
+      destination: "Açores",
+      startDate: "2029-09-01",
+      endDate: "2029-09-08",
+      valueMinor: 90000n,
+      valueCurrencyCode: "EUR",
+      daysInStage: 3,
+      lockVersion: await lockOfLead(lead),
+    });
+    const column = board.stages.find((stage) => stage.id === card?.stageId);
+    expect(column?.name).toBe("Em orçamentação");
+  });
+
+  it("falls back to the contact name and leaves the quote fields empty for a Lead without either", async () => {
+    const lead = await seedBareLead("Ana", "Sem Cliente");
+    const board = await pipeline.listBoard(viewerCookie, noFilter);
+    expect(board.leads.find((item) => item.id === lead)).toMatchObject({
+      customerName: "Ana Sem Cliente",
+      destination: null,
+      startDate: null,
+      endDate: null,
+      valueMinor: null,
+      valueCurrencyCode: null,
+      daysInStage: 0,
+    });
+  });
+
+  it("filters the board by customer or destination without regard to case, and by tag", async () => {
+    const lead = await seedLead(await seedCustomer("Filtro Porto Viagens"));
+    const quote = await quotes.createQuote(editorCookie, asOpaqueId(lead), {
+      destination: "Porto",
+      startDate: "2029-10-01",
+      endDate: "2029-10-03",
+    });
+    expect(quote.id).toBeTruthy();
+    await queryAsOwner(
+      `UPDATE sales.lead SET tags = ARRAY['REVIEW'], "lockVersion" = "lockVersion" + 1 WHERE id = '${lead}'::uuid`,
+    );
+
+    const byName = await pipeline.listBoard(viewerCookie, { ...noFilter, search: "filtro porto" });
+    expect(byName.leads.map((item) => item.id)).toEqual([lead]);
+    const byDestination = await pipeline.listBoard(viewerCookie, { ...noFilter, search: "PORTO" });
+    expect(byDestination.leads.map((item) => item.id)).toContain(lead);
+    const none = await pipeline.listBoard(viewerCookie, {
+      ...noFilter,
+      search: "zzz-sem-resultados",
+    });
+    expect(none.leads).toEqual([]);
+    const tagged = await pipeline.listBoard(viewerCookie, { ...noFilter, tag: "REVIEW" });
+    expect(tagged.leads.map((item) => item.id)).toEqual([lead]);
+  });
+
+  it("lists archived stages only when asked, hides an archived empty column, and lists every automation", async () => {
+    const before = await pipeline.listStages(viewerCookie);
+    const created = await pipeline.upsertStage(editorCookie, {
+      stageId: createUuidV7() as OpaqueId,
+      expectedLockVersion: null,
+      name: "Arquivo de teste",
+      color: "#64748b",
+      position: Math.max(...before.map((stage) => stage.position)) + 1,
+      type: "CONCLUIDO",
+    });
+    expect(created).toBeUndefined();
+    const stages = await pipeline.listStages(viewerCookie);
+    const archivable = stages.find((stage) => stage.name === "Arquivo de teste");
+    expect(archivable).toBeDefined();
+    await pipeline.archiveStage(editorCookie, archivable!.id);
+
+    const after = await pipeline.listStages(viewerCookie);
+    expect(after.find((stage) => stage.id === archivable!.id)).toMatchObject({ archived: true });
+    const board = await pipeline.listBoard(viewerCookie, noFilter);
+    expect(board.stages.some((stage) => stage.id === archivable!.id)).toBe(false);
+
+    const automations = await pipeline.listAutomations(viewerCookie);
+    expect(automations).toHaveLength(12);
+    const sent = automations.find((item) => item.event === "QUOTE_SENT");
+    expect(sent?.stageId).toBe(await stageIdNamed("Proposta enviada"));
+    expect(automations.find((item) => item.event === "TRIP_DOCS_PUBLISHED")?.stageId).toBeNull();
   });
 });

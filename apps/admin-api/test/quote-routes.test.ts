@@ -528,6 +528,18 @@ describe("Admin Quote routes", () => {
       });
     });
 
+    it("refuses to send a quote without trip dates as 422 DATES_REQUIRED", async () => {
+      const { operations, harness } = withOperations();
+      operations.sendQuote.mockRejectedValue(
+        new QuoteRuleError("DATES_REQUIRED", "Indique as datas"),
+      );
+      const response = await harness.invoke("POST /api/admin/quotes/:quoteId/send", {
+        body: { expectedLockVersion: "3" },
+      });
+      expect(response.statusCode).toBe(422);
+      expect(response.body).toEqual({ error: "DATES_REQUIRED" });
+    });
+
     it("denies send without recent MFA as forbidden", async () => {
       const { operations, harness } = withOperations();
       operations.sendQuote.mockRejectedValue(new StaffAuthorizationError("FORBIDDEN"));

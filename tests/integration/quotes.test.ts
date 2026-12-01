@@ -82,9 +82,10 @@ const seedQuote = async ({ customerId, leadId, validUntil }: QuoteOptions): Prom
   const number = `ORC-2027-${String(numberCounter).padStart(4, "0")}`;
   await queryAsOwner(
     `INSERT INTO "sales"."quote" ("id", "agencyId", "customerId", "leadId", "number", "title",
-                                  "validUntil", "createdByStaffPrincipalId")
+                                  "startDate", "endDate", "validUntil", "createdByStaffPrincipalId")
      VALUES ('${id}'::uuid, ${agency}::uuid, '${customerId}'::uuid, '${leadId}'::uuid,
-             ${sqlLiteral(number)}, 'Lisboa para Funchal', ${validUntil ? sqlLiteral(validUntil) : `${today} + 14`},
+             ${sqlLiteral(number)}, 'Lisboa para Funchal', ${today} + 30, ${today} + 33,
+             ${validUntil ? sqlLiteral(validUntil) : `${today} + 14`},
              ${staff})`,
   );
   return id;
@@ -234,6 +235,20 @@ describe.sequential("quotes schema, functions and privileges (0004)", () => {
         ),
       ),
     ).toBe("22023");
+  });
+
+  it("refuses to send a quote without trip dates in the database and leaves it a draft", async () => {
+    const quoteId = await seedQuote({ customerId: customerA, leadId: leadA });
+    await queryAsOwner(`UPDATE sales.quote SET "endDate" = NULL WHERE id = '${quoteId}'::uuid`);
+    expect(
+      await callText(
+        `sales.set_quote_state(${agency}::uuid, '${quoteId}'::uuid, 0, ARRAY['DRAFT']::text[], 'SENT')`,
+      ),
+    ).toBe("DATES_REQUIRED");
+    const [row] = await queryAsOwner<{ state: string }>(
+      `SELECT state FROM sales.quote WHERE id = '${quoteId}'::uuid`,
+    );
+    expect(row?.state).toBe("DRAFT");
   });
 
   it("applies header CAS: STALE on a stale token, UPDATED on the current one, NOT_DRAFT after send", async () => {
@@ -883,6 +898,8 @@ describe.sequential("quote application flow over PostgreSQL", () => {
   it("supersedes an older link after revision, and refuses acceptance of the old version", async () => {
     const quote = await operations.createQuote(editorCookie, asOpaqueId(flowLead), {
       destination: "Évora",
+      startDate: "2029-04-10",
+      endDate: "2029-04-12",
     });
     const quoteId = quoteIdOf(quote);
     await operations.addLine(editorCookie, quoteId, {
@@ -912,6 +929,8 @@ describe.sequential("quote application flow over PostgreSQL", () => {
   it("refuses an expired link, a revoked link and an unknown token with the same not-found answer", async () => {
     const quote = await operations.createQuote(editorCookie, asOpaqueId(flowLead), {
       destination: "Braga",
+      startDate: "2029-04-10",
+      endDate: "2029-04-12",
     });
     const quoteId = quoteIdOf(quote);
     await operations.addLine(editorCookie, quoteId, {
@@ -929,6 +948,8 @@ describe.sequential("quote application flow over PostgreSQL", () => {
 
     const second = await operations.createQuote(editorCookie, asOpaqueId(flowLead), {
       destination: "Coimbra",
+      startDate: "2029-04-10",
+      endDate: "2029-04-12",
     });
     const secondId = quoteIdOf(second);
     await operations.addLine(editorCookie, secondId, {

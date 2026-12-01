@@ -63,6 +63,22 @@ export interface PipelineBoardLead {
   readonly depositReceivedAt: string | null;
   readonly lostReasonId: OpaqueId | null;
   readonly intakeChannel: string;
+  /** The Lead's Customer display name, or the contact name when the Lead has no Customer yet. */
+  readonly customerName: string;
+  /** From the Lead's latest quote that is not archived or declined; null when there is none. */
+  readonly destination: string | null;
+  readonly startDate: string | null;
+  readonly endDate: string | null;
+  /** Quote total in minor units of valueCurrencyCode; null when the Lead has no such quote. */
+  readonly valueMinor: bigint | null;
+  readonly valueCurrencyCode: string | null;
+  /** Whole calendar days in the current stage, counted in Europe/Lisbon. */
+  readonly daysInStage: number;
+}
+
+export interface PipelineAutomationView {
+  readonly event: PipelineEvent;
+  readonly stageId: OpaqueId | null;
 }
 
 export interface PipelineBoard {
@@ -74,6 +90,10 @@ export interface PipelineBoard {
 export interface PipelineBoardFilter {
   /** null shows every stage; otherwise only Leads in that stage. */
   readonly stageId: OpaqueId | null;
+  /** Case-insensitive text matched against the customer name and the destination. */
+  readonly search: string | null;
+  /** Exact tag a Lead must carry. */
+  readonly tag: string | null;
 }
 
 export interface PipelineStageInput {
@@ -93,6 +113,14 @@ export interface PipelineRepository {
     filter: PipelineBoardFilter,
     authorization: StaffAuthorizationOperationProof,
   ): Promise<PipelineBoard>;
+  listStages(
+    agencyId: OpaqueId,
+    authorization: StaffAuthorizationOperationProof,
+  ): Promise<readonly PipelineStageView[]>;
+  listAutomations(
+    agencyId: OpaqueId,
+    authorization: StaffAuthorizationOperationProof,
+  ): Promise<readonly PipelineAutomationView[]>;
   moveCard(
     agencyId: OpaqueId,
     leadId: OpaqueId,
@@ -147,6 +175,8 @@ export interface PipelineRepository {
 
 export interface StaffPipelineOperations {
   listBoard(cookieHeader: unknown, filter: PipelineBoardFilter): Promise<PipelineBoard>;
+  listStages(cookieHeader: unknown): Promise<readonly PipelineStageView[]>;
+  listAutomations(cookieHeader: unknown): Promise<readonly PipelineAutomationView[]>;
   moveCard(
     cookieHeader: unknown,
     leadId: OpaqueId,
@@ -194,6 +224,36 @@ export class PipelineStageNotFoundError extends Error {
   constructor() {
     super("Pipeline stage not found");
     this.name = "PipelineStageNotFoundError";
+  }
+}
+
+/** The target stage is archived, belongs to another Agency, or is not a stage the move may use. */
+export class PipelineInvalidStageError extends Error {
+  readonly code = "INVALID_STAGE" as const;
+
+  constructor() {
+    super("Pipeline target stage is not valid for this change");
+    this.name = "PipelineInvalidStageError";
+  }
+}
+
+/** The lost reason is archived or unknown to this Agency. */
+export class PipelineInvalidLostReasonError extends Error {
+  readonly code = "INVALID_LOST_REASON" as const;
+
+  constructor() {
+    super("Lost reason is not valid");
+    this.name = "PipelineInvalidLostReasonError";
+  }
+}
+
+/** Marking a Lead lost needs an active MARKED_LOST automation target; the Agency has none. */
+export class PipelineNoTargetError extends Error {
+  readonly code = "NO_TARGET" as const;
+
+  constructor() {
+    super("No active stage is set for the lost automation");
+    this.name = "PipelineNoTargetError";
   }
 }
 
@@ -247,6 +307,18 @@ const requireLockVersion = (value: unknown): bigint => {
 
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/u;
 
+const normalizeBoardFilter = (
+  filter: Pick<PipelineBoardFilter, "search" | "tag">,
+): Pick<PipelineBoardFilter, "search" | "tag"> => {
+  const search = filter.search === null ? null : filter.search.trim();
+  if (search !== null && (search.length < 1 || search.length > 100)) {
+    invalid("Pipeline search text is invalid");
+  }
+  const tag = filter.tag === null ? null : filter.tag.trim();
+  if (tag !== null && (tag.length < 1 || tag.length > 60)) invalid("Pipeline tag is invalid");
+  return { search, tag };
+};
+
 const validateLostReasonInput = (input: PipelineLostReasonInput): PipelineLostReasonInput => {
   const label = typeof input.label === "string" ? input.label.trim() : "";
   if (label.length < 1 || label.length > 80) invalid("Lost reason label is invalid");
@@ -296,7 +368,7 @@ const assertMoveOutcome = (outcome: string): void => {
     case "NOT_FOUND":
       throw new LeadNotFoundError();
     case "INVALID_STAGE":
-      throw new PipelineStageNotFoundError();
+      throw new PipelineInvalidStageError();
     default:
       throw new Error(`Unexpected pipeline move outcome: ${outcome}`);
   }
@@ -311,13 +383,38 @@ export const createStaffPipelineOperations = (
   const operations: StaffPipelineOperations = {
     async listBoard(cookieHeader, filter) {
       const stageId = filter.stageId === null ? null : requireId(filter.stageId, "Pipeline stage");
+      const { search, tag } = normalizeBoardFilter(filter);
       const authorization = await authorizeOperation(
         dependencies,
         cookieHeader,
         null,
         PIPELINE_PERMISSION_REQUIREMENTS.VIEW,
       );
-      return dependencies.repository.listBoard(agencyOf(authorization), { stageId }, authorization);
+      return dependencies.repository.listBoard(
+        agencyOf(authorization),
+        { stageId, search, tag },
+        authorization,
+      );
+    },
+
+    async listStages(cookieHeader) {
+      const authorization = await authorizeOperation(
+        dependencies,
+        cookieHeader,
+        null,
+        PIPELINE_PERMISSION_REQUIREMENTS.VIEW,
+      );
+      return dependencies.repository.listStages(agencyOf(authorization), authorization);
+    },
+
+    async listAutomations(cookieHeader) {
+      const authorization = await authorizeOperation(
+        dependencies,
+        cookieHeader,
+        null,
+        PIPELINE_PERMISSION_REQUIREMENTS.VIEW,
+      );
+      return dependencies.repository.listAutomations(agencyOf(authorization), authorization);
     },
 
     async moveCard(cookieHeader, leadId, input) {
@@ -361,8 +458,8 @@ export const createStaffPipelineOperations = (
         note,
         authorization,
       );
-      if (outcome === "INVALID_LOST_REASON") throw new PipelineLostReasonNotFoundError();
-      if (outcome === "NO_TARGET") throw new PipelineStageNotFoundError();
+      if (outcome === "INVALID_LOST_REASON") throw new PipelineInvalidLostReasonError();
+      if (outcome === "NO_TARGET") throw new PipelineNoTargetError();
       assertMoveOutcome(outcome);
     },
 
@@ -437,7 +534,7 @@ export const createStaffPipelineOperations = (
         normalizedStageId,
         authorization,
       );
-      if (outcome === "INVALID_STAGE") throw new PipelineStageNotFoundError();
+      if (outcome === "INVALID_STAGE") throw new PipelineInvalidStageError();
       if (outcome === "INVALID_EVENT") invalid("Pipeline automation event is invalid");
     },
 

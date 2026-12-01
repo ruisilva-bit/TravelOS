@@ -461,6 +461,11 @@ export const assertQuoteWriteOutcome = (outcome: string): void => {
       throw new QuoteStaleError();
     case "NOT_DRAFT":
       throw new QuoteRuleError("NOT_DRAFT", "Só é possível alterar um orçamento em rascunho");
+    case "DATES_REQUIRED":
+      throw new QuoteRuleError(
+        "DATES_REQUIRED",
+        "Indique as datas de início e de fim da viagem antes de enviar o orçamento",
+      );
     case "INVALID_STATE":
       throw new QuoteRuleError("INVALID_STATE", "Estado do orçamento não permite esta ação");
     case "ALREADY_REVOKED":
@@ -553,6 +558,13 @@ const withLineDefaults = (
 const assertSendable = (aggregate: QuoteAggregate): void => {
   if (aggregate.quote.state !== "DRAFT") {
     throw new QuoteRuleError("NOT_DRAFT", "Só é possível enviar um orçamento em rascunho");
+  }
+  // The customer must see when the trip starts and ends; a sent quote without dates is not a proposal.
+  if (aggregate.quote.startDate === null || aggregate.quote.endDate === null) {
+    throw new QuoteRuleError(
+      "DATES_REQUIRED",
+      "Indique as datas de início e de fim da viagem antes de enviar o orçamento",
+    );
   }
   const visible = aggregate.lines.some((line) => line.section === "BASE" && line.customerVisible);
   if (!visible) {

@@ -266,6 +266,61 @@ exports.up = (pgm) => {
     COMMENT ON FUNCTION job_runtime.expire_quotes(timestamp with time zone) IS 'Worker-scoped SENT to EXPIRED sweep; returns the Agency and Lead of each quote it expired, so the pipeline hook runs in the same transaction.';
     COMMENT ON FUNCTION job_runtime.move_lead_stage_for_job(uuid, uuid, bigint, uuid, text) IS 'Worker-scoped AUTOMATIC stage move through sales.move_lead_stage; the decision is made by the pipeline engine.';
   `);
+  addQuoteDatesGuard(pgm);
+};
+
+// Quote send needs the trip's dates. The application refuses a send without them (DATES_REQUIRED);
+// this guard keeps the database honest for any other path into SENT. set_quote_state is redefined with
+// the same signature and grants: the only change is the SENT check, returned as an outcome so the
+// caller's transaction rolls back cleanly.
+const addQuoteDatesGuard = (pgm) => {
+  pgm.sql(String.raw`
+    CREATE OR REPLACE FUNCTION sales.set_quote_state(
+      p_agency_id uuid, p_quote_id uuid, p_expected_lock_version bigint,
+      p_from_states text[], p_to_state text
+    ) RETURNS text
+      LANGUAGE plpgsql SECURITY DEFINER
+      SET search_path TO 'pg_catalog'
+      AS $$
+      DECLARE
+        quote_state text;
+        quote_version bigint;
+        quote_start date;
+        quote_end date;
+      BEGIN
+        IF p_agency_id IS NULL OR p_quote_id IS NULL OR p_expected_lock_version IS NULL OR p_expected_lock_version < 0 OR
+           p_from_states IS NULL OR cardinality(p_from_states) = 0 OR p_to_state IS NULL OR
+           NOT (p_from_states <@ ARRAY['DRAFT', 'SENT', 'ACCEPTED', 'DECLINED', 'EXPIRED', 'ARCHIVED']::text[]) OR
+           NOT (p_to_state = ANY (ARRAY['DRAFT', 'SENT', 'ACCEPTED', 'DECLINED', 'EXPIRED', 'ARCHIVED']::text[])) THEN
+          RAISE EXCEPTION 'Quote state inputs are invalid'
+            USING ERRCODE = '22023', CONSTRAINT = 'sales_quote_state_input';
+        END IF;
+        SELECT quote."state", quote."lockVersion", quote."startDate", quote."endDate"
+          INTO quote_state, quote_version, quote_start, quote_end
+          FROM "sales"."quote" AS quote
+         WHERE quote."agencyId" = p_agency_id AND quote."id" = p_quote_id
+         FOR UPDATE;
+        IF NOT FOUND THEN
+          RETURN 'NOT_FOUND';
+        END IF;
+        IF quote_version <> p_expected_lock_version THEN
+          RETURN 'STALE';
+        END IF;
+        IF NOT (quote_state = ANY (p_from_states)) THEN
+          RETURN 'INVALID_STATE';
+        END IF;
+        IF p_to_state = 'SENT' AND (quote_start IS NULL OR quote_end IS NULL) THEN
+          RETURN 'DATES_REQUIRED';
+        END IF;
+        UPDATE "sales"."quote" AS quote
+           SET "state" = p_to_state,
+               "lockVersion" = quote."lockVersion" + 1,
+               "updatedAt" = date_trunc('milliseconds', clock_timestamp())
+         WHERE quote."agencyId" = p_agency_id AND quote."id" = p_quote_id;
+        RETURN 'UPDATED';
+      END
+      $$;
+  `);
 };
 
 exports.down = () => {

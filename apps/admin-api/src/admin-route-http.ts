@@ -23,6 +23,7 @@ import {
   type StaffTripPreviewOperations,
   type StaffShareLinkOperations,
   type StaffQuoteOperations,
+  type StaffPipelineOperations,
   type StaffAgencyProfileOperations,
   QuoteNotFoundError,
   QuoteStaleError,
@@ -77,6 +78,7 @@ export interface AdminRouteOptions {
   readonly leadOperations?: StaffLeadOperations;
   readonly crmOperations?: StaffCrmOperations;
   readonly quoteOperations?: StaffQuoteOperations;
+  readonly pipelineOperations?: StaffPipelineOperations;
   readonly agencyProfileOperations?: StaffAgencyProfileOperations;
 }
 
@@ -164,7 +166,8 @@ export const runHandler = (
       return;
     }
     if (error instanceof QuoteRuleError) {
-      send(response, 409, { error: error.code });
+      // A quote that cannot be sent yet is an unprocessable request, not a state conflict.
+      send(response, error.code === "DATES_REQUIRED" ? 422 : 409, { error: error.code });
       return;
     }
     if (error instanceof ShareLinkNotFoundError) {

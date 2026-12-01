@@ -19,6 +19,7 @@ import type {
   StaffAgencyProfileOperations,
   StaffCrmOperations,
   StaffQuoteOperations,
+  StaffPipelineOperations,
 } from "@travelos/backend-core";
 import type { StaffLeadOperations } from "@travelos/backend-core";
 import { AdminStaffSessionContextSchema } from "@travelos/contracts/admin";
@@ -81,6 +82,7 @@ export interface AdminAuthBridgeOptions {
   readonly leadOperations?: StaffLeadOperations;
   readonly crmOperations?: StaffCrmOperations;
   readonly quoteOperations?: StaffQuoteOperations;
+  readonly pipelineOperations?: StaffPipelineOperations;
   readonly agencyProfileOperations?: StaffAgencyProfileOperations;
   readonly staffInvitationOperations?: StaffInvitationOperations;
   readonly staffInvitationRateLimiter?: StaffInvitationRateLimiter;
@@ -290,6 +292,9 @@ export const registerAdminAuthBridge = (
       ...(options.quoteOperations === undefined
         ? {}
         : { quoteOperations: options.quoteOperations }),
+      ...(options.pipelineOperations === undefined
+        ? {}
+        : { pipelineOperations: options.pipelineOperations }),
       ...(options.agencyProfileOperations === undefined
         ? {}
         : { agencyProfileOperations: options.agencyProfileOperations }),
