@@ -2,6 +2,7 @@ import type { AgencyProfile, StaffAgencyProfileOperations } from "@travelos/back
 import {
   AdminAgencyProfileV1ResponseSchema,
   AdminAgencyProfileV1UpdateRequestSchema,
+  AdminGatewayRetryV1ResponseSchema,
   AdminGatewayStatusV1ResponseSchema,
 } from "@travelos/contracts/admin";
 
@@ -41,6 +42,26 @@ export const registerAdminAgencyRoutes = (
           }
           const status = await gatewayStatusOperations.getStatus(headersFor(request).get("cookie"));
           send(response, 200, AdminGatewayStatusV1ResponseSchema.parse(status));
+        },
+        response,
+        next,
+      );
+    });
+  }
+  if (gatewayStatusOperations !== undefined) {
+    // Puts every dead letter back to work. A state change, so it needs the canonical Origin like the other writes.
+    application.post("/api/admin/gateway/dead-letters/retry", (request, response, next) => {
+      runHandler(
+        async () => {
+          const rejection = surfaceRejectionStatus(request, options.policy, true);
+          if (rejection !== null) {
+            response.status(rejection).end();
+            return;
+          }
+          const result = await gatewayStatusOperations.retryDeadLetters(
+            headersFor(request).get("cookie"),
+          );
+          send(response, 200, AdminGatewayRetryV1ResponseSchema.parse(result));
         },
         response,
         next,

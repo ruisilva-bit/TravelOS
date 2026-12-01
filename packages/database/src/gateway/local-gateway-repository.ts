@@ -9,6 +9,7 @@ import {
   createPipelinePort,
   type GatewayEventOutcome,
   type GatewayLocalPort,
+  type GatewayRetryResult,
   type GatewayPushJob,
   type GatewayStateRow,
   type FormPushRow,
@@ -222,8 +223,10 @@ export const readGatewayStateRow = (
           lastErrorKind: GatewayStateRow["lastErrorKind"];
           pendingPush: number;
           deadLetterCount: number;
+          oldestDeadLetterAgeSeconds: string | number | null;
         }>`
-          SELECT "lastSuccessAt", "lastErrorKind", "pendingPush", "deadLetterCount"
+          SELECT "lastSuccessAt", "lastErrorKind", "pendingPush", "deadLetterCount",
+                 "oldestDeadLetterAgeSeconds"
             FROM integration.read_gateway_sync_state()
         `.execute(database)
       ).rows[0];
@@ -233,6 +236,27 @@ export const readGatewayStateRow = (
         lastErrorKind: row.lastErrorKind,
         pendingPush: Number(row.pendingPush),
         deadLetterCount: Number(row.deadLetterCount),
+        oldestDeadLetterAgeSeconds:
+          row.oldestDeadLetterAgeSeconds === null ? null : Number(row.oldestDeadLetterAgeSeconds),
+      };
+    }),
+  );
+
+/** Admin side: the owner's "retry the dead letters". Returns how many of each kind were put back. */
+export const retryGatewayDeadLetters = (
+  persistence: PostgresPersistence<DatabaseShape>,
+): Promise<GatewayRetryResult> =>
+  persistence.transaction.runInTransaction(async (context) =>
+    persistence.withTransactionContext(context, async (database) => {
+      const row = (
+        await sql<{ pushes: number; pulls: number; conversions: number }>`
+          SELECT pushes, pulls, conversions FROM integration.retry_gateway_dead_letters()
+        `.execute(database)
+      ).rows[0];
+      return {
+        pushes: Number(row?.pushes ?? 0),
+        pulls: Number(row?.pulls ?? 0),
+        conversions: Number(row?.conversions ?? 0),
       };
     }),
   );

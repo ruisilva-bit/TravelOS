@@ -32,7 +32,7 @@ exports.up = (pgm) => {
       id smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1),
       "lastRunAt" timestamptz NULL,
       "lastSuccessAt" timestamptz NULL,
-      "lastErrorKind" text NULL CHECK ("lastErrorKind" IN ('REMOTE_UNAVAILABLE', 'LOCAL_UNAVAILABLE'))
+      "lastErrorKind" text NULL CHECK ("lastErrorKind" IN ('REMOTE_UNAVAILABLE', 'REMOTE_REJECTED', 'LOCAL_UNAVAILABLE'))
     );
     INSERT INTO job_runtime.gateway_sync_state (id) VALUES (1);
 
@@ -90,7 +90,10 @@ exports.up = (pgm) => {
     CREATE TABLE job_runtime.gateway_conversion (
       "quoteId" uuid PRIMARY KEY,
       "agencyId" uuid NOT NULL,
+      -- attempts: every try, with backoff. failures: only the non-transient ones; these decide the give-up.
+      attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
       failures integer NOT NULL DEFAULT 0 CHECK (failures >= 0),
+      "nextAttemptAt" timestamptz NOT NULL DEFAULT 'epoch',
       "gaveUp" boolean NOT NULL DEFAULT false,
       "createdAt" timestamptz NOT NULL DEFAULT now()
     );
@@ -184,8 +187,9 @@ exports.up = (pgm) => {
          WHERE form.slug = p_slug
       $$;
 
-    -- PARTIAL: the run hit its time cap but made progress; it counts as a success. After a failed run, the first
-    -- success puts back the pushes that gave up on a transient (network) error.
+    -- PARTIAL: the run hit its time cap but made progress; it counts as a success. After a run that failed because
+    -- the website was unreachable, the first success puts back the pushes that gave up on that (REMOTE_UNAVAILABLE).
+    -- Pushes the website rejected (REMOTE_REJECTED) are never put back here: they would only fail again.
     CREATE FUNCTION job_runtime.record_gateway_sync_run(p_at timestamptz, p_outcome text, p_error_kind text)
       RETURNS void
       LANGUAGE plpgsql SECURITY DEFINER
@@ -203,7 +207,7 @@ exports.up = (pgm) => {
                "lastSuccessAt" = CASE WHEN p_outcome <> 'FAILED' THEN p_at ELSE "lastSuccessAt" END,
                "lastErrorKind" = CASE WHEN p_outcome <> 'FAILED' THEN NULL ELSE p_error_kind END
          WHERE id = 1;
-        IF p_outcome <> 'FAILED' AND v_previous IS NOT NULL THEN
+        IF p_outcome <> 'FAILED' AND v_previous = 'REMOTE_UNAVAILABLE' THEN
           UPDATE job_runtime.gateway_push
              SET state = 'PENDING', attempts = 0, version = version + 1, "nextAttemptAt" = 'epoch',
                  "leaseUntil" = NULL, "lastErrorKind" = NULL, "updatedAt" = now()
@@ -243,7 +247,8 @@ exports.up = (pgm) => {
         SELECT conversion."agencyId", conversion."quoteId"
           FROM job_runtime.gateway_conversion AS conversion
           JOIN sales.quote AS quote ON quote.id = conversion."quoteId" AND quote."agencyId" = conversion."agencyId"
-         WHERE NOT conversion."gaveUp" AND quote.state = 'ACCEPTED' AND quote."convertedTripId" IS NULL
+         WHERE NOT conversion."gaveUp" AND conversion."nextAttemptAt" <= clock_timestamp()
+           AND quote.state = 'ACCEPTED' AND quote."convertedTripId" IS NULL
          ORDER BY conversion."createdAt"
          LIMIT p_limit
       $$;
@@ -256,29 +261,76 @@ exports.up = (pgm) => {
         DELETE FROM job_runtime.gateway_conversion AS conversion WHERE conversion."quoteId" = p_quote_id
       $$;
 
-    CREATE FUNCTION integration.fail_gateway_conversion(p_quote_id uuid, p_max_failures integer)
+    -- A failed try waits 1 minute, doubling up to 1 hour. Only a non-transient failure (p_transient false) counts
+    -- toward the give-up; a deadlock or a dropped connection does not.
+    CREATE FUNCTION integration.fail_gateway_conversion(p_quote_id uuid, p_max_failures integer, p_transient boolean)
       RETURNS boolean
       LANGUAGE sql SECURITY DEFINER
       SET search_path TO 'pg_catalog'
       AS $$
         UPDATE job_runtime.gateway_conversion AS conversion
-           SET failures = conversion.failures + 1, "gaveUp" = conversion.failures + 1 >= p_max_failures
+           SET attempts = conversion.attempts + 1,
+               failures = conversion.failures + CASE WHEN p_transient THEN 0 ELSE 1 END,
+               "gaveUp" = conversion.failures + CASE WHEN p_transient THEN 0 ELSE 1 END >= p_max_failures,
+               "nextAttemptAt" = clock_timestamp()
+                 + pg_catalog.make_interval(secs => least(3600, 60 * power(2, least(conversion.attempts, 6)))::integer)
          WHERE conversion."quoteId" = p_quote_id
         RETURNING conversion."gaveUp"
+      $$;
+
+    -- The owner's "try the dead letters again": puts every dead push back in the queue, forgets the pull dead
+    -- letters and their failure counters (the rows are still remote and are fetched again) and lets the quotes
+    -- that were given up on be converted again.
+    CREATE FUNCTION integration.retry_gateway_dead_letters()
+      RETURNS TABLE (pushes integer, pulls integer, conversions integer)
+      LANGUAGE plpgsql SECURITY DEFINER
+      SET search_path TO 'pg_catalog'
+      AS $$
+      DECLARE
+        v_pushes integer;
+        v_pulls integer;
+        v_conversions integer;
+      BEGIN
+        UPDATE job_runtime.gateway_push
+           SET state = 'PENDING', attempts = 0, version = version + 1, "nextAttemptAt" = 'epoch',
+               "leaseUntil" = NULL, "lastErrorKind" = NULL, "updatedAt" = now()
+         WHERE state = 'DEAD';
+        GET DIAGNOSTICS v_pushes = ROW_COUNT;
+        DELETE FROM job_runtime.gateway_dead_letter;
+        GET DIAGNOSTICS v_pulls = ROW_COUNT;
+        DELETE FROM job_runtime.gateway_pull_failure;
+        UPDATE job_runtime.gateway_conversion
+           SET "gaveUp" = false, attempts = 0, failures = 0, "nextAttemptAt" = 'epoch'
+         WHERE "gaveUp";
+        GET DIAGNOSTICS v_conversions = ROW_COUNT;
+        RETURN QUERY SELECT v_pushes, v_pulls, v_conversions;
+      END
       $$;
 
     -- Status for the admin API: the last run, the queue depth and the dead letters (pull and push).
     CREATE FUNCTION integration.read_gateway_sync_state()
       RETURNS TABLE ("lastRunAt" timestamptz, "lastSuccessAt" timestamptz, "lastErrorKind" text,
-                     "pendingPush" integer, "deadLetterCount" integer)
+                     "pendingPush" integer, "deadLetterCount" integer, "oldestDeadLetterAgeSeconds" bigint)
       LANGUAGE sql SECURITY DEFINER
       SET search_path TO 'pg_catalog'
       AS $$
+        WITH dead AS (
+          SELECT push."updatedAt" AS since FROM job_runtime.gateway_push AS push WHERE push.state = 'DEAD'
+          UNION ALL
+          SELECT letter."createdAt" FROM job_runtime.gateway_dead_letter AS letter
+          UNION ALL
+          -- A given-up conversion no longer counts once its trip exists (the staff button was used).
+          SELECT conversion."createdAt"
+            FROM job_runtime.gateway_conversion AS conversion
+           WHERE conversion."gaveUp" AND NOT EXISTS (
+                   SELECT 1 FROM sales.quote AS quote
+                    WHERE quote.id = conversion."quoteId" AND quote."agencyId" = conversion."agencyId"
+                      AND quote."convertedTripId" IS NOT NULL)
+        )
         SELECT state."lastRunAt", state."lastSuccessAt", state."lastErrorKind",
                (SELECT count(*)::integer FROM job_runtime.gateway_push AS push WHERE push.state = 'PENDING'),
-               (SELECT count(*)::integer FROM job_runtime.gateway_push AS push WHERE push.state = 'DEAD')
-                 + (SELECT count(*)::integer FROM job_runtime.gateway_dead_letter)
-                 + (SELECT count(*)::integer FROM job_runtime.gateway_conversion AS conversion WHERE conversion."gaveUp")
+               (SELECT count(*)::integer FROM dead),
+               (SELECT extract(epoch FROM (clock_timestamp() - min(dead.since)))::bigint FROM dead)
           FROM job_runtime.gateway_sync_state AS state
          WHERE state.id = 1
       $$;
@@ -524,7 +576,8 @@ exports.up = (pgm) => {
     REVOKE EXECUTE ON FUNCTION job_runtime.record_gateway_pull_failure(text, text, integer) FROM PUBLIC;
     REVOKE EXECUTE ON FUNCTION integration.list_gateway_conversions(integer) FROM PUBLIC;
     REVOKE EXECUTE ON FUNCTION integration.complete_gateway_conversion(uuid) FROM PUBLIC;
-    REVOKE EXECUTE ON FUNCTION integration.fail_gateway_conversion(uuid, integer) FROM PUBLIC;
+    REVOKE EXECUTE ON FUNCTION integration.fail_gateway_conversion(uuid, integer, boolean) FROM PUBLIC;
+    REVOKE EXECUTE ON FUNCTION integration.retry_gateway_dead_letters() FROM PUBLIC;
     REVOKE EXECUTE ON FUNCTION integration.read_gateway_sync_state() FROM PUBLIC;
     REVOKE EXECUTE ON FUNCTION job_runtime.record_gateway_dead_letter(text, text, text) FROM PUBLIC;
     REVOKE EXECUTE ON FUNCTION job_runtime.list_gateway_dead_letter_refs(text) FROM PUBLIC;
@@ -541,7 +594,8 @@ exports.up = (pgm) => {
     GRANT EXECUTE ON FUNCTION job_runtime.record_gateway_pull_failure(text, text, integer) TO travelos_worker_runtime;
     GRANT EXECUTE ON FUNCTION integration.list_gateway_conversions(integer) TO travelos_admin_runtime;
     GRANT EXECUTE ON FUNCTION integration.complete_gateway_conversion(uuid) TO travelos_admin_runtime;
-    GRANT EXECUTE ON FUNCTION integration.fail_gateway_conversion(uuid, integer) TO travelos_admin_runtime;
+    GRANT EXECUTE ON FUNCTION integration.fail_gateway_conversion(uuid, integer, boolean) TO travelos_admin_runtime;
+    GRANT EXECUTE ON FUNCTION integration.retry_gateway_dead_letters() TO travelos_admin_runtime;
     GRANT EXECUTE ON FUNCTION integration.read_gateway_sync_state() TO travelos_admin_runtime;
     GRANT EXECUTE ON FUNCTION job_runtime.record_gateway_dead_letter(text, text, text) TO travelos_worker_runtime;
     GRANT EXECUTE ON FUNCTION job_runtime.list_gateway_dead_letter_refs(text) TO travelos_worker_runtime;

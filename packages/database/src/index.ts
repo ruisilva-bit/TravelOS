@@ -49,12 +49,14 @@ export {
 export {
   createPostgresGatewayLocal,
   readGatewayStateRow,
+  retryGatewayDeadLetters,
 } from "./gateway/local-gateway-repository.js";
 export {
   createGatewayConversionSweep,
   type GatewayConversionSweep,
 } from "./quotes/gateway-conversion-sweep.js";
 export {
+  classifyRemoteError,
   createSupabaseSyncRepository,
   type SupabaseSyncRepository,
 } from "./gateway/supabase-sync-repository.js";

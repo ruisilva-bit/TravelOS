@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   asOpaqueId,
   createStaffRequestFormOperations,
+  GatewayRemoteRejectedError,
   hashPresentedShareToken,
   runGatewaySync,
   type GatewayRemotePort,
@@ -23,6 +24,7 @@ import {
   createSupabaseSyncRepository,
   createUuidV7,
   readGatewayStateRow,
+  retryGatewayDeadLetters,
   type PostgresPersistence,
 } from "../../packages/database/src/index.js";
 import {
@@ -677,7 +679,10 @@ describe.sequential("gateway events, push queue and status (0011)", () => {
     expect(await sweep.run()).toBe(0);
   });
 
-  it("a conversion that keeps failing is given up after 5 tries, logs only a kind, and is counted", async () => {
+  const resetConversionBackoff = (): Promise<unknown> =>
+    queryAsOwner(`UPDATE job_runtime.gateway_conversion SET "nextAttemptAt" = 'epoch'`);
+
+  it("a conversion that keeps failing waits between tries, is given up after 5, logs only a kind, and stops counting once the trip exists", async () => {
     const leadId = await seedLead("Cliente Sem Datas");
     const { token, quoteId } = await sendPoisonedQuote(leadId);
     const local = createPostgresGatewayLocal(localPersistence);
@@ -690,15 +695,152 @@ describe.sequential("gateway events, push queue and status (0011)", () => {
 
     const logs: unknown[] = [];
     const sweep = createGatewayConversionSweep(adminPersistence, (record) => logs.push(record));
-    for (let attempt = 0; attempt < 7; attempt += 1) await sweep.run();
-    const mine = logs.filter(
-      (record) => (record as { errorCode?: string }).errorCode === "DATES_REQUIRED",
-    );
-    expect(mine).toHaveLength(5);
-    expect(mine.at(-1)).toMatchObject({ outcome: "GAVE_UP" });
+    const dates = () =>
+      logs.filter((record) => (record as { errorCode?: string }).errorCode === "DATES_REQUIRED");
+    await resetConversionBackoff();
+    await sweep.run();
+    expect(dates()).toHaveLength(1);
+    // Backoff: an immediate second pass leaves the quote alone.
+    await sweep.run();
+    expect(dates()).toHaveLength(1);
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      await resetConversionBackoff();
+      await sweep.run();
+    }
+    expect(dates()).toHaveLength(5);
+    expect(dates().at(-1)).toMatchObject({ outcome: "GAVE_UP" });
     expect(JSON.stringify(logs)).not.toContain("Cliente Sem Datas");
-    expect((await readGatewayStateRow(adminPersistence))?.deadLetterCount).toBe(before + 1);
+    const given = await readGatewayStateRow(adminPersistence);
+    expect(given?.deadLetterCount).toBe(before + 1);
+    expect(given?.oldestDeadLetterAgeSeconds).not.toBeNull();
     expect(await stageNameOf(leadId)).toBe("Aceite");
+
+    // The staff button still works; once the trip exists the quote no longer counts as a dead letter.
+    await queryAsOwner(
+      `UPDATE sales.quote SET "startDate" = '2027-05-01', "endDate" = '2027-05-03' WHERE id = '${quoteId}'::uuid`,
+    );
+    await quotes.convertToTrip(editorCookie, quoteId as OpaqueId);
+    expect((await readGatewayStateRow(adminPersistence))?.deadLetterCount).toBe(before);
+  });
+
+  it("transient database errors in a conversion do not count toward the give-up", async () => {
+    const leadId = await seedLead("Cliente Transitorio");
+    const { token, quoteId } = await sendPoisonedQuote(leadId);
+    const local = createPostgresGatewayLocal(localPersistence);
+    await insertEvent(token, "ACCEPT", {}, new Date().toISOString());
+    await runGatewaySync({ remote, local }, nextNow());
+    await owner.query(`
+      CREATE FUNCTION trip_ops.gateway_test_deadlock() RETURNS trigger LANGUAGE plpgsql AS
+      $$ BEGIN RAISE EXCEPTION 'simulated' USING ERRCODE = '40001'; END $$;
+      CREATE TRIGGER gateway_test_deadlock BEFORE INSERT ON trip_ops.trip
+        FOR EACH ROW EXECUTE FUNCTION trip_ops.gateway_test_deadlock();
+    `);
+    const logs: unknown[] = [];
+    const sweep = createGatewayConversionSweep(adminPersistence, (record) => logs.push(record));
+    try {
+      for (let attempt = 0; attempt < 7; attempt += 1) {
+        await resetConversionBackoff();
+        await sweep.run();
+      }
+    } finally {
+      await owner.query(`
+        DROP TRIGGER gateway_test_deadlock ON trip_ops.trip;
+        DROP FUNCTION trip_ops.gateway_test_deadlock();
+      `);
+    }
+    const [row] = await queryAsOwner<{ attempts: number; failures: number; gaveUp: boolean }>(
+      `SELECT attempts, failures, "gaveUp" FROM job_runtime.gateway_conversion WHERE "quoteId" = '${quoteId}'::uuid`,
+    );
+    expect(row).toEqual({ attempts: 7, failures: 0, gaveUp: false });
+    expect(
+      logs.every((record) => (record as { errorCode?: string }).errorCode === "TRANSIENT"),
+    ).toBe(true);
+
+    await resetConversionBackoff();
+    await sweep.run();
+    expect(await stageNameOf(leadId)).toBe("Aguarda pagamento e documentos");
+  });
+
+  it("a push the website rejects stays dead across recovery runs, while an unreachable-dead one is put back", async () => {
+    const leadId = await seedLead("Cliente Veneno Remoto");
+    const { token, quoteId } = await sendPoisonedQuote(leadId);
+    const local = createPostgresGatewayLocal(localPersistence);
+    const before = (await readGatewayStateRow(adminPersistence))?.deadLetterCount ?? 0;
+    const rejecting: GatewayRemotePort = {
+      ...remote,
+      putDocument: async () => {
+        throw new GatewayRemoteRejectedError();
+      },
+    };
+    let now = nextNow();
+    await runGatewaySync({ remote: rejecting, local }, now);
+    for (let attempt = 0; attempt < 47; attempt += 1) {
+      now += 2 * 3_600_000;
+      await runGatewaySync({ remote: rejecting, local }, now);
+    }
+    const dead = async () =>
+      queryAsOwner<{ state: string; lastErrorKind: string; attempts: number }>(
+        `SELECT state, "lastErrorKind", attempts FROM job_runtime.gateway_push WHERE "subjectId" = '${quoteId}'::uuid`,
+      );
+    expect(await dead()).toEqual([
+      { state: "DEAD", lastErrorKind: "REMOTE_REJECTED", attempts: 48 },
+    ]);
+
+    // The website goes away for a run, then comes back: the recovery run must not revive the poison.
+    const unreachable: GatewayRemotePort = {
+      ...remote,
+      listSubmissions: async () => {
+        throw new Error("connection refused");
+      },
+    };
+    now += 2 * 3_600_000;
+    await runGatewaySync({ remote: unreachable, local }, now);
+    for (let round = 0; round < 3; round += 1) {
+      now += 2 * 3_600_000;
+      await runGatewaySync({ remote, local }, now);
+    }
+    expect(await dead()).toEqual([
+      { state: "DEAD", lastErrorKind: "REMOTE_REJECTED", attempts: 48 },
+    ]);
+    expect(await remoteDocumentCount(token)).toBe(0);
+    expect((await readGatewayStateRow(adminPersistence))?.deadLetterCount).toBe(before + 1);
+  });
+
+  it("retrying the dead letters re-queues pushes, resets pull counters and gives up-conversions another go", async () => {
+    const local = createPostgresGatewayLocal(localPersistence);
+    const ref = createUuidV7();
+    for (let attempt = 0; attempt < 10; attempt += 1) await local.recordPullFailure("EVENT", ref);
+    expect(await local.deadLetterRefs("EVENT")).toContain(ref);
+    const leadId = await seedLead("Cliente Retry");
+    const { quoteId } = await sendPoisonedQuote(leadId);
+    await runGatewaySync({ remote, local }, nextNow());
+    await queryAsOwner(
+      `SELECT job_runtime.enqueue_gateway_push('QUOTE', ${sqlLiteral(agencyId as string)}::uuid, '${quoteId}'::uuid)`,
+    );
+    await queryAsOwner(`UPDATE job_runtime.gateway_push SET state = 'DEAD', attempts = 48,
+      "lastErrorKind" = 'REMOTE_REJECTED' WHERE "subjectId" = '${quoteId}'::uuid`);
+    await queryAsOwner(
+      `INSERT INTO job_runtime.gateway_conversion ("quoteId", "agencyId", failures, "gaveUp")
+       SELECT id, "agencyId", 5, true FROM sales.quote WHERE id = '${quoteId}'::uuid
+       ON CONFLICT ON CONSTRAINT gateway_conversion_pkey DO UPDATE SET failures = 5, "gaveUp" = true`,
+    );
+
+    const result = await retryGatewayDeadLetters(adminPersistence);
+    expect(result.pushes).toBeGreaterThanOrEqual(1);
+    expect(result.pulls).toBeGreaterThanOrEqual(1);
+    expect(result.conversions).toBeGreaterThanOrEqual(1);
+    expect(await local.deadLetterRefs("EVENT")).not.toContain(ref);
+    // The counter restarted: the next failure is the first again.
+    expect(await local.recordPullFailure("EVENT", ref)).toBe(false);
+    const [push] = await queryAsOwner<{ state: string; attempts: number }>(
+      `SELECT state, attempts FROM job_runtime.gateway_push WHERE "subjectId" = '${quoteId}'::uuid`,
+    );
+    expect(push).toEqual({ state: "PENDING", attempts: 0 });
+    const [conversion] = await queryAsOwner<{ gaveUp: boolean; failures: number }>(
+      `SELECT "gaveUp", failures FROM job_runtime.gateway_conversion WHERE "quoteId" = '${quoteId}'::uuid`,
+    );
+    expect(conversion).toEqual({ gaveUp: false, failures: 0 });
+    expect((await readGatewayStateRow(adminPersistence))?.pendingPush).toBeGreaterThanOrEqual(1);
   });
 
   it("dead-letters a pulled row after 10 local failures and then skips it", async () => {

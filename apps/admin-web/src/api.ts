@@ -2,6 +2,7 @@ import {
   ADMIN_IDEMPOTENCY_KEY_HEADER,
   AdminAgencyProfileV1ResponseSchema,
   AdminAgencyProfileV1UpdateRequestSchema,
+  AdminGatewayRetryV1ResponseSchema,
   AdminGatewayStatusV1ResponseSchema,
   AdminIdempotencyKeySchema,
   AdminCustomerCreateV1RequestSchema,
@@ -47,6 +48,7 @@ import {
   type AdminCustomerRolesV1Request,
   type AdminAgencyProfileV1Response,
   type AdminAgencyProfileV1UpdateRequest,
+  type AdminGatewayRetryV1Response,
   type AdminGatewayStatusV1Response,
   type AdminCustomerUpdateV1Request,
   type AdminPersonCreateV1Request,
@@ -667,6 +669,15 @@ export const getAdminAgencyProfile = (): Promise<AdminAgencyProfileV1Response> =
 
 export const getAdminGatewayStatus = (): Promise<AdminGatewayStatusV1Response> =>
   getJson("/api/admin/gateway/status", AdminGatewayStatusV1ResponseSchema);
+
+export const retryAdminGatewayDeadLetters = (): Promise<AdminGatewayRetryV1Response> =>
+  sendJson(
+    "/api/admin/gateway/dead-letters/retry",
+    "POST",
+    {},
+    noBody,
+    AdminGatewayRetryV1ResponseSchema,
+  );
 
 export const updateAdminAgencyProfile = (
   input: AdminAgencyProfileV1UpdateRequest,

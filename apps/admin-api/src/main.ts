@@ -40,6 +40,7 @@ import {
   createStaffAccessRepository,
   createPostgresStaffInvitationRepository,
   readGatewayStateRow,
+  retryGatewayDeadLetters,
 } from "@travelos/database";
 import { FormDraftV1Schema, TripSnapshotV1Schema } from "@travelos/contracts/admin";
 
@@ -166,6 +167,7 @@ const createAdminAuthOptions = async (
     const gatewayStatusOperations = createStaffGatewayStatusOperations({
       enabled: manifest.gateway?.enabled === true,
       readState: () => readGatewayStateRow(persistence),
+      retryDeadLetters: () => retryGatewayDeadLetters(persistence),
       authorizationRepository: staffAccessRepository,
       sessionResolver,
     });

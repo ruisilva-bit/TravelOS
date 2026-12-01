@@ -18,7 +18,7 @@ const harness = (operations: StaffGatewayStatusOperations | undefined) => {
   const handlers = new Map<string, Handler>();
   const application: AdminExpressApplication = {
     get: (path, handler) => handlers.set(`GET ${path}`, handler),
-    post: () => undefined,
+    post: (path, handler) => handlers.set(`POST ${path}`, handler),
     patch: () => undefined,
     put: () => undefined,
   };
@@ -27,8 +27,11 @@ const harness = (operations: StaffGatewayStatusOperations | undefined) => {
     tripOperations: {} as StaffTripOperations,
     ...(operations === undefined ? {} : { gatewayStatusOperations: operations }),
   });
-  const invoke = async () => {
-    const handler = handlers.get("GET /api/admin/gateway/status");
+  const invoke = async (
+    key = "GET /api/admin/gateway/status",
+    extraHeaders: Record<string, string> = {},
+  ) => {
+    const handler = handlers.get(key);
     if (handler === undefined) return null;
     const response = {
       statusCode: 200,
@@ -46,10 +49,10 @@ const harness = (operations: StaffGatewayStatusOperations | undefined) => {
     let nextError: unknown;
     handler(
       {
-        method: "GET",
-        url: "/api/admin/gateway/status",
-        originalUrl: "/api/admin/gateway/status",
-        headers: { host: "admin.example.test", cookie: "session=opaque" },
+        method: key.split(" ")[0] ?? "GET",
+        url: key.split(" ")[1] ?? "",
+        originalUrl: key.split(" ")[1] ?? "",
+        headers: { host: "admin.example.test", cookie: "session=opaque", ...extraHeaders },
         params: {},
         query: {},
       },
@@ -73,8 +76,9 @@ describe("GET /api/admin/gateway/status", () => {
       lastError: "REMOTE_UNAVAILABLE" as const,
       pendingPush: 2,
       deadLetters: 1,
+      oldestDeadLetterAgeSeconds: 3600,
     }));
-    const response = await harness({ getStatus }).invoke();
+    const response = await harness({ getStatus, retryDeadLetters: vi.fn() }).invoke();
     expect(response?.statusCode).toBe(200);
     expect(response?.body).toEqual({
       enabled: true,
@@ -82,6 +86,7 @@ describe("GET /api/admin/gateway/status", () => {
       lastError: "REMOTE_UNAVAILABLE",
       pendingPush: 2,
       deadLetters: 1,
+      oldestDeadLetterAgeSeconds: 3600,
     });
     expect(getStatus).toHaveBeenCalledWith("session=opaque");
   });
@@ -94,7 +99,41 @@ describe("GET /api/admin/gateway/status", () => {
     const getStatus = vi.fn(async () => {
       throw new StaffAuthorizationError("FORBIDDEN");
     });
-    const response = await harness({ getStatus }).invoke();
+    const response = await harness({ getStatus, retryDeadLetters: vi.fn() }).invoke();
+    expect(response?.statusCode).toBe(403);
+  });
+});
+
+describe("POST /api/admin/gateway/dead-letters/retry", () => {
+  const key = "POST /api/admin/gateway/dead-letters/retry";
+  const withOrigin = { origin: "https://admin.example.test" };
+
+  it("puts the dead letters back to work and reports how many of each", async () => {
+    const retryDeadLetters = vi.fn(async () => ({ pushes: 2, pulls: 1, conversions: 3 }));
+    const response = await harness({ getStatus: vi.fn(), retryDeadLetters }).invoke(
+      key,
+      withOrigin,
+    );
+    expect(response?.statusCode).toBe(200);
+    expect(response?.body).toEqual({ pushes: 2, pulls: 1, conversions: 3 });
+    expect(retryDeadLetters).toHaveBeenCalledWith("session=opaque");
+  });
+
+  it("refuses a request without the canonical origin and does nothing", async () => {
+    const retryDeadLetters = vi.fn(async () => ({ pushes: 0, pulls: 0, conversions: 0 }));
+    const response = await harness({ getStatus: vi.fn(), retryDeadLetters }).invoke(key);
+    expect(response?.statusCode).toBe(403);
+    expect(retryDeadLetters).not.toHaveBeenCalled();
+  });
+
+  it("answers 403 without agency.manage_settings", async () => {
+    const retryDeadLetters = vi.fn(async () => {
+      throw new StaffAuthorizationError("FORBIDDEN");
+    });
+    const response = await harness({ getStatus: vi.fn(), retryDeadLetters }).invoke(
+      key,
+      withOrigin,
+    );
     expect(response?.statusCode).toBe(403);
   });
 });

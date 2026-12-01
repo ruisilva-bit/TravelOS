@@ -39,6 +39,7 @@ describe("gateway push allowlist against the strict QuoteProposalV1 contract", (
       (p) => (p["days"][0]["internalNote"] = "x"),
       (p) => (p["included"][0]["agencyNet"] = "x"),
     ];
+    let exercised = 0;
     for (const poison of poisons) {
       const copy = JSON.parse(JSON.stringify(proposal)) as Json;
       try {
@@ -48,6 +49,9 @@ describe("gateway push allowlist against the strict QuoteProposalV1 contract", (
       }
       expect(isCustomerProposalShape(copy)).toBe(false);
       expect(() => planQuotePush([row(copy)], 0)).toThrow();
+      exercised += 1;
     }
+    // Every poison case must have found its element in the fixture, or the test would pass vacuously.
+    expect(exercised).toBe(poisons.length);
   });
 });

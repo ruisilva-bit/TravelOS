@@ -15,6 +15,31 @@ type DatabaseShape = Record<string, never>;
 export const GATEWAY_CONVERSION_MAX_FAILURES = 5;
 const SWEEP_BATCH = 20;
 
+const TRANSIENT_SQLSTATES: readonly string[] = [
+  "40001",
+  "40P01",
+  "55P03",
+  "57P01",
+  "57P02",
+  "57P03",
+  "53300",
+];
+
+/**
+ * A failure that says nothing about the quote: a deadlock, a serialization failure, a lock timeout, a restart
+ * or a dropped connection. These retry later without counting toward the give-up.
+ */
+export const isTransientConversionError = (error: unknown): boolean => {
+  const code =
+    typeof error === "object" && error !== null ? (error as { code?: unknown }).code : null;
+  if (typeof code !== "string") return false;
+  return (
+    TRANSIENT_SQLSTATES.includes(code) ||
+    code.startsWith("08") ||
+    /^E(CONN|PIPE|TIMEDOUT|HOSTUNREACH|NOTFOUND)/u.test(code)
+  );
+};
+
 export interface GatewayConversionSweep {
   /** One pass. Returns how many trips were created. Never throws. */
   readonly run: () => Promise<number>;
@@ -65,14 +90,16 @@ export const createGatewayConversionSweep = (
         if (result.created) created += 1;
         log({ action: "gateway_conversion", outcome: "CONVERTED" });
       } catch (error) {
-        const errorCode = conversionErrorCode(error);
+        const transient = isTransientConversionError(error);
+        const errorCode = transient ? "TRANSIENT" : conversionErrorCode(error);
         try {
           const gaveUp = await persistence.transaction.runInTransaction(async (context) =>
             persistence.withTransactionContext(context, async (database) => {
               const row = (
                 await sql<{ gaveUp: boolean }>`
                   SELECT integration.fail_gateway_conversion(${item.quoteId}::uuid,
-                    ${GATEWAY_CONVERSION_MAX_FAILURES}::integer) AS "gaveUp"
+                    ${GATEWAY_CONVERSION_MAX_FAILURES}::integer,
+                    ${isTransientConversionError(error)}::boolean) AS "gaveUp"
                 `.execute(database)
               ).rows[0];
               return row?.gaveUp === true;

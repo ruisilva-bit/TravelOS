@@ -10,6 +10,8 @@ import {
   createAdminTripWorkspace,
   dismissAdminDuplicate,
   getAdminCustomer,
+  getAdminGatewayStatus,
+  retryAdminGatewayDeadLetters,
   mergeAdminCustomers,
   getAdminPublicationPreview,
   getAdminSessionContext,
@@ -622,6 +624,28 @@ describe("Admin same-origin API client", () => {
         code: "INVALID_REQUEST",
       });
       expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("reads the gateway status and posts the dead-letter retry", async () => {
+      const status = {
+        enabled: true,
+        lastSuccessAt: null,
+        pendingPush: 0,
+        deadLetters: 2,
+        oldestDeadLetterAgeSeconds: 86_400,
+      };
+      fetchMock.mockResolvedValueOnce(response(status));
+      await expect(getAdminGatewayStatus()).resolves.toEqual(status);
+      fetchMock.mockResolvedValueOnce(response({ pushes: 1, pulls: 1, conversions: 0 }));
+      await expect(retryAdminGatewayDeadLetters()).resolves.toEqual({
+        pushes: 1,
+        pulls: 1,
+        conversions: 0,
+      });
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/admin/gateway/dead-letters/retry",
+        expect.objectContaining({ method: "POST" }),
+      );
     });
   });
 });

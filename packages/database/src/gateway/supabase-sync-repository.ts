@@ -2,8 +2,29 @@
 // login (never service_role). The connection string comes from the systemd credential, is never logged, and
 // the driver's error text is never surfaced: the sync records error kinds only.
 
-import type { GatewayRemotePort } from "@travelos/backend-core";
-import { Pool } from "pg";
+import { GatewayRemoteRejectedError, type GatewayRemotePort } from "@travelos/backend-core";
+import { Pool, type QueryResultRow } from "pg";
+
+/** SQLSTATE classes in which the server read the statement and refused it: data, constraint, syntax. */
+const REJECTED_CLASSES: readonly string[] = ["21", "22", "23", "42", "44"];
+
+/**
+ * Turns a driver error into a kind: a statement the website's database refused (retrying the same payload will
+ * not help; statement timeout included) versus anything else (connection, DNS, TLS, pool), which is retried.
+ * The driver's text is dropped: it can name hosts or values.
+ */
+export const classifyRemoteError = (error: unknown): Error => {
+  const code =
+    typeof error === "object" && error !== null ? (error as { code?: unknown }).code : null;
+  if (
+    typeof code === "string" &&
+    /^[0-9A-Z]{5}$/u.test(code) &&
+    (REJECTED_CLASSES.includes(code.slice(0, 2)) || code === "57014")
+  ) {
+    return new GatewayRemoteRejectedError();
+  }
+  return new Error("REMOTE_UNAVAILABLE");
+};
 
 export interface SupabaseSyncRepository extends GatewayRemotePort {
   readonly close: () => Promise<void>;
@@ -25,9 +46,14 @@ export const createSupabaseSyncRepository = (connectionString: string): Supabase
   // An idle client error must not crash the worker; the next query reports the failure as a kind.
   pool.on("error", () => undefined);
 
+  const query = <Row extends QueryResultRow>(text: string, values?: unknown[]) =>
+    pool.query<Row>(text, values).catch((error: unknown) => {
+      throw classifyRemoteError(error);
+    });
+
   return {
     listSubmissions: async (limit, skipIds) => {
-      const result = await pool.query<{
+      const result = await query<{
         id: string;
         slug: string;
         version: number;
@@ -50,12 +76,12 @@ export const createSupabaseSyncRepository = (connectionString: string): Supabase
       }));
     },
     deleteSubmission: async (id) => {
-      await pool.query(`DELETE FROM form_submissions WHERE id = $1::uuid`, [id]);
+      await query(`DELETE FROM form_submissions WHERE id = $1::uuid`, [id]);
     },
 
     // TRAVELLER_DATA events stay remote (Task 10), so they are never listed here.
     listEvents: async (limit, skipIds) => {
-      const result = await pool.query<{
+      const result = await query<{
         id: string;
         token_hash: string;
         kind: "ACCEPT" | "REQUEST_CHANGES";
@@ -78,14 +104,14 @@ export const createSupabaseSyncRepository = (connectionString: string): Supabase
       }));
     },
     deleteEvent: async (id) => {
-      await pool.query(`DELETE FROM public_events WHERE id = $1::uuid`, [id]);
+      await query(`DELETE FROM public_events WHERE id = $1::uuid`, [id]);
     },
 
     // accepted_at follows the local truth: a click the CT200 refused must not leave the page showing
     // "accepted". Events are collected before pushing in each run, so an accepted click is applied locally
     // first and the push then carries it.
     putDocument: async (document) => {
-      await pool.query(
+      await query(
         `INSERT INTO public_documents (token_hash, kind, payload, latest, expires_at, revoked_at, accepted_at)
          VALUES (decode($1, 'hex'), 'QUOTE', $2::jsonb, $3::boolean, $4::timestamptz, NULL, $5::timestamptz)
          ON CONFLICT (token_hash) DO UPDATE
@@ -102,12 +128,10 @@ export const createSupabaseSyncRepository = (connectionString: string): Supabase
       );
     },
     deleteDocument: async (tokenHash) => {
-      await pool.query(`DELETE FROM public_documents WHERE token_hash = decode($1, 'hex')`, [
-        tokenHash,
-      ]);
+      await query(`DELETE FROM public_documents WHERE token_hash = decode($1, 'hex')`, [tokenHash]);
     },
     putFormDefinition: async (form) => {
-      await pool.query(
+      await query(
         `INSERT INTO form_definitions (slug, version, definition, published_at)
          VALUES ($1, $2::integer, $3::jsonb, now())
          ON CONFLICT (slug) DO UPDATE
@@ -116,12 +140,10 @@ export const createSupabaseSyncRepository = (connectionString: string): Supabase
       );
     },
     deleteFormDefinition: async (slug) => {
-      await pool.query(`DELETE FROM form_definitions WHERE slug = $1`, [slug]);
+      await query(`DELETE FROM form_definitions WHERE slug = $1`, [slug]);
     },
     purgeStale: async (now) => {
-      await pool.query(`SELECT purge_stale_exchange($1::timestamptz)`, [
-        new Date(now).toISOString(),
-      ]);
+      await query(`SELECT purge_stale_exchange($1::timestamptz)`, [new Date(now).toISOString()]);
     },
     close: () => pool.end(),
   };

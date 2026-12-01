@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   GATEWAY_PULL_MAX_FAILURES,
+  GatewayRemoteRejectedError,
   GATEWAY_PUSH_MAX_ATTEMPTS,
   GatewayPermanentError,
   gatewayPushDelaySeconds,
@@ -537,6 +538,41 @@ describe("gateway sync resilience", () => {
   });
 });
 
+describe("gateway sync rejected pushes", () => {
+  it("classifies a remote rejection apart from an unreachable website and records the kind", async () => {
+    const quoteId = "66666666-6666-4666-8666-666666666666";
+    const rejecting = fakeRemote();
+    const remote: GatewayRemotePort = {
+      ...rejecting.remote,
+      putDocument: async () => {
+        throw new GatewayRemoteRejectedError();
+      },
+    };
+    const store = fakeLocal({ queue: [job()], quoteRows: { [quoteId]: [quoteRow()] } });
+    const result = await runGatewaySync({ remote, local: store.local }, 1_000);
+    expect(result.errors).toBe(1);
+    expect(store.failures[0]).toMatchObject({ errorKind: "REMOTE_REJECTED", permanent: false });
+    expect(store.runs.at(-1)).toMatchObject({ outcome: "FAILED", errorKind: "REMOTE_REJECTED" });
+
+    // Unreachable plus rejected in one run: the run is reported as unreachable (it decides the re-queue).
+    const second = fakeLocal({
+      queue: [job(), job({ id: "77777777-7777-4777-8777-777777777777" })],
+      quoteRows: { [quoteId]: [quoteRow()] },
+    });
+    let calls = 0;
+    const mixed: GatewayRemotePort = {
+      ...rejecting.remote,
+      putDocument: async () => {
+        calls += 1;
+        if (calls === 1) throw new Error("connection reset");
+        throw new GatewayRemoteRejectedError();
+      },
+    };
+    await runGatewaySync({ remote: mixed, local: second.local }, 1_000);
+    expect(second.runs.at(-1)).toMatchObject({ errorKind: "REMOTE_UNAVAILABLE" });
+  });
+});
+
 describe("gateway sync purge", () => {
   it("purges the website only when asked, and a failed purge marks the run failed", async () => {
     const quiet = fakeRemote();
@@ -564,12 +600,14 @@ describe("gateway status", () => {
       lastErrorKind: null,
       pendingPush: 3,
       deadLetterCount: 0,
+      oldestDeadLetterAgeSeconds: null,
     });
     expect(status).toEqual({
       enabled: true,
       lastSuccessAt: "2026-11-30T10:01:00.000Z",
       pendingPush: 3,
       deadLetters: 0,
+      oldestDeadLetterAgeSeconds: null,
     });
   });
 
@@ -580,6 +618,7 @@ describe("gateway status", () => {
         lastErrorKind: "REMOTE_UNAVAILABLE",
         pendingPush: 0,
         deadLetterCount: 2,
+        oldestDeadLetterAgeSeconds: 172_800,
       }),
     ).toEqual({
       enabled: true,
@@ -587,12 +626,14 @@ describe("gateway status", () => {
       lastError: "REMOTE_UNAVAILABLE",
       pendingPush: 0,
       deadLetters: 2,
+      oldestDeadLetterAgeSeconds: 172_800,
     });
     expect(toGatewayStatus(false, null)).toEqual({
       enabled: false,
       lastSuccessAt: null,
       pendingPush: 0,
       deadLetters: 0,
+      oldestDeadLetterAgeSeconds: null,
     });
   });
 });

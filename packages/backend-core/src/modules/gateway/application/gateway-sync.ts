@@ -37,7 +37,18 @@ export const GATEWAY_PUSH_LEASE_SECONDS = 120;
 export const GATEWAY_PURGE_INTERVAL_MS = 60 * 60 * 1000;
 
 /** Error kinds of a run: no driver messages, no payloads, no personal data. */
-export type GatewayErrorKind = "REMOTE_UNAVAILABLE" | "LOCAL_UNAVAILABLE";
+export type GatewayErrorKind = "REMOTE_UNAVAILABLE" | "REMOTE_REJECTED" | "LOCAL_UNAVAILABLE";
+
+/**
+ * Thrown by the remote adapter when the website's database answered and refused the statement (constraint or
+ * data error, statement timeout). Retrying the same payload will not help, unlike a dropped connection.
+ */
+export class GatewayRemoteRejectedError extends Error {
+  constructor() {
+    super("REMOTE_REJECTED");
+    this.name = "GatewayRemoteRejectedError";
+  }
+}
 
 /** Why a row can never succeed. Stored with the dead letter. */
 export type GatewayDeadLetterKind =
@@ -590,13 +601,16 @@ const pushQueue = async (
 
     try {
       for (const action of actions) await applyAction(remote, action);
-    } catch {
+    } catch (error) {
+      const kind: GatewayErrorKind =
+        error instanceof GatewayRemoteRejectedError ? "REMOTE_REJECTED" : "REMOTE_UNAVAILABLE";
       summary.errors += 1;
-      summary.errorKind = "REMOTE_UNAVAILABLE";
+      // An unreachable website is the more telling kind: it decides whether dead pushes are put back later.
+      if (summary.errorKind !== "REMOTE_UNAVAILABLE") summary.errorKind = kind;
       try {
         await local.failPush(job, {
           now,
-          errorKind: "REMOTE_UNAVAILABLE",
+          errorKind: kind,
           delaySeconds: gatewayPushDelaySeconds(job.attempts),
           permanent: false,
         });
@@ -713,7 +727,9 @@ export const runGatewaySync = async (
   if (overTime()) partial = true;
   tally.errors += push.errors;
   tally.deadLetters += push.deadLetters;
-  if (push.errorKind !== null) tally.errorKind = push.errorKind;
+  if (push.errorKind !== null && tally.errorKind !== "REMOTE_UNAVAILABLE") {
+    tally.errorKind = push.errorKind;
+  }
 
   let purged = false;
   if (options.purge === true && !partial) {
@@ -756,8 +772,10 @@ export interface GatewayStatus {
   readonly lastError?: GatewayErrorKind;
   /** Push queue rows waiting to be sent. */
   readonly pendingPush: number;
-  /** Pull dead letters plus push jobs that gave up. */
+  /** Pull dead letters, push jobs that gave up and quotes whose trip could not be created. */
   readonly deadLetters: number;
+  /** Age in seconds of the oldest dead letter, or null: warn before the website purges at 30 days. */
+  readonly oldestDeadLetterAgeSeconds: number | null;
 }
 
 export interface GatewayStateRow {
@@ -765,6 +783,7 @@ export interface GatewayStateRow {
   readonly lastErrorKind: GatewayErrorKind | null;
   readonly pendingPush: number;
   readonly deadLetterCount: number;
+  readonly oldestDeadLetterAgeSeconds: number | null;
 }
 
 export const toGatewayStatus = (enabled: boolean, state: GatewayStateRow | null): GatewayStatus => {
@@ -773,6 +792,7 @@ export const toGatewayStatus = (enabled: boolean, state: GatewayStateRow | null)
     lastSuccessAt: state?.lastSuccessAt ? state.lastSuccessAt.toISOString() : null,
     pendingPush: state?.pendingPush ?? 0,
     deadLetters: state?.deadLetterCount ?? 0,
+    oldestDeadLetterAgeSeconds: state?.oldestDeadLetterAgeSeconds ?? null,
   };
   return state?.lastErrorKind ? { ...status, lastError: state.lastErrorKind } : status;
 };
@@ -780,14 +800,24 @@ export const toGatewayStatus = (enabled: boolean, state: GatewayStateRow | null)
 export interface StaffGatewayStatusOperationsDependencies extends StaffAuthorizationDependencies {
   readonly enabled: boolean;
   readonly readState: () => Promise<GatewayStateRow | null>;
+  /** Puts every dead letter back to work. */
+  readonly retryDeadLetters: () => Promise<GatewayRetryResult>;
+}
+
+export interface GatewayRetryResult {
+  readonly pushes: number;
+  readonly pulls: number;
+  readonly conversions: number;
 }
 
 export interface StaffGatewayStatusOperations {
   getStatus(cookieHeader: unknown): Promise<GatewayStatus>;
+  retryDeadLetters(cookieHeader: unknown): Promise<GatewayRetryResult>;
 }
 
 export const GATEWAY_STATUS_PERMISSION_REQUIREMENTS = Object.freeze({
   VIEW: Object.freeze(["agency.view"] as const satisfies readonly StaffPermissionId[]),
+  RETRY: Object.freeze(["agency.manage_settings"] as const satisfies readonly StaffPermissionId[]),
 });
 
 export const createStaffGatewayStatusOperations = (
@@ -801,5 +831,14 @@ export const createStaffGatewayStatusOperations = (
       GATEWAY_STATUS_PERMISSION_REQUIREMENTS.VIEW,
     );
     return toGatewayStatus(dependencies.enabled, await dependencies.readState());
+  },
+  async retryDeadLetters(cookieHeader) {
+    await authorizeOperation(
+      dependencies,
+      cookieHeader,
+      null,
+      GATEWAY_STATUS_PERMISSION_REQUIREMENTS.RETRY,
+    );
+    return dependencies.retryDeadLetters();
   },
 });
