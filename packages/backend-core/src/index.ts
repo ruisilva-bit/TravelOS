@@ -446,6 +446,7 @@ export * from "./modules/forms/domain/request-form.js";
 export * from "./modules/forms/domain/form-answers.js";
 export * from "./modules/intake/matching.js";
 export * from "./modules/intake/import-request.js";
+export * from "./modules/gateway/application/gateway-sync.js";
 export {
   createStaffRequestFormOperations,
   REQUEST_FORM_PERMISSION_REQUIREMENTS,

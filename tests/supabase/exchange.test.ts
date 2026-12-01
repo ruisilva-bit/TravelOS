@@ -198,6 +198,10 @@ beforeAll(async () => {
   await admin.query(
     `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role`,
   );
+  // Supabase default function privileges also give anon, authenticated and service_role EXECUTE.
+  await admin.query(
+    `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role`,
+  );
   const migration = await readFile(
     path.join(repositoryRoot, "supabase/migrations/0001_exchange.sql"),
     "utf8",
@@ -294,6 +298,18 @@ describe("Supabase exchange schema", () => {
       `SELECT has_schema_privilege('travelos_sync', 'public', 'CREATE') AS allowed`,
     );
     expect(create.rows[0]?.["allowed"]).toBe(false);
+  });
+
+  it("purge_stale_exchange is executable by travelos_sync only, not by service_role", async () => {
+    const privileges = await admin.query(
+      `SELECT has_function_privilege('service_role', 'purge_stale_exchange(timestamptz)', 'EXECUTE') AS service,
+              has_function_privilege('anon', 'purge_stale_exchange(timestamptz)', 'EXECUTE') AS anon_role,
+              has_function_privilege('travelos_sync', 'purge_stale_exchange(timestamptz)', 'EXECUTE') AS sync`,
+    );
+    expect(privileges.rows[0]).toEqual({ service: false, anon_role: false, sync: true });
+    await expect(service.query(`SELECT purge_stale_exchange(now())`)).rejects.toMatchObject({
+      code: "42501",
+    });
   });
 
   it("purge_stale_exchange removes rows older than 30 days and only for travelos_sync", async () => {

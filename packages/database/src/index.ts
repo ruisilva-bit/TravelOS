@@ -47,6 +47,14 @@ export {
   type IntakeImport,
 } from "./intake/intake-import.js";
 export {
+  createPostgresGatewayLocal,
+  readGatewayStateRow,
+} from "./gateway/local-gateway-repository.js";
+export {
+  createSupabaseSyncRepository,
+  type SupabaseSyncRepository,
+} from "./gateway/supabase-sync-repository.js";
+export {
   createPostgresPipelineRepository,
   createPostgresStaffPipelineOperations,
 } from "./pipeline/staff-pipeline-repository.js";

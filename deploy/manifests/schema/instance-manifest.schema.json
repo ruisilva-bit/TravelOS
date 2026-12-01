@@ -299,6 +299,29 @@
         "maxRequestBodyBytes"
       ],
       "additionalProperties": false
+    },
+    "gateway": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "syncCredentialReference": {
+          "type": "string",
+          "const": "systemd-credential:supabase-sync-url"
+        },
+        "publicBaseUrl": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^https:\\/\\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)*[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+        }
+      },
+      "required": [
+        "enabled",
+        "syncCredentialReference",
+        "publicBaseUrl"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

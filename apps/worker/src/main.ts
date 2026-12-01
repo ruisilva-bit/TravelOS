@@ -3,13 +3,17 @@ import { readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { loadDevelopmentInstanceManifest, readSystemdCredentialText } from "@travelos/config";
 import {
+  createPostgresGatewayLocal,
   createPostgresPersistence,
   createPostgresPipelineJobPort,
   createPostgresQuoteExpiryPort,
+  createSupabaseSyncRepository,
   createWorkerRepository,
 } from "@travelos/database";
+import { runGatewaySync } from "@travelos/backend-core";
 import { createStructuredLogger, serializeWorkerMetrics } from "@travelos/observability";
 
+import { createGatewaySyncTask } from "./gateway-sync-task.js";
 import { createQuoteExpiryTask } from "./quote-expiry-task.js";
 import { createTripDatesTask } from "./trip-dates-task.js";
 import { bootstrapWorkerProcess } from "./worker-process.js";
@@ -100,6 +104,32 @@ const main = async (): Promise<void> => {
     clock: Date.now,
     log,
   });
+  // The gateway runs only when the manifest enables it. A failed credential read disables the task for this
+  // process and logs the kind, so a broken secret never stops the other tasks.
+  const gatewayReference = manifest.gateway?.syncCredentialReference;
+  const gatewayEnabled = manifest.gateway?.enabled === true;
+  let supabaseSync: ReturnType<typeof createSupabaseSyncRepository> | null = null;
+  if (gatewayEnabled && gatewayReference !== undefined) {
+    try {
+      supabaseSync = createSupabaseSyncRepository(
+        await readSystemdCredentialText(gatewayReference),
+      );
+    } catch {
+      log({ action: "gateway_sync", outcome: "FAILED", errorCode: "CREDENTIAL_UNAVAILABLE" });
+    }
+  }
+  const gatewaySync = createGatewaySyncTask({
+    enabled: supabaseSync !== null,
+    run: (now) => {
+      if (supabaseSync === null) throw new Error("Gateway sync is not configured");
+      return runGatewaySync(
+        { remote: supabaseSync, local: createPostgresGatewayLocal(persistence) },
+        now,
+      );
+    },
+    clock: Date.now,
+    log,
+  });
   let stopped = false;
   let wake: (() => void) | null = null;
   const stop = (): void => {
@@ -141,6 +171,7 @@ const main = async (): Promise<void> => {
     log({ action: "process_bootstrap", outcome: "NOT_READY" });
     while (!stopped) {
       await quoteExpiry.tick().catch(() => undefined);
+      await gatewaySync.tick().catch(() => undefined);
       await tripDates.tick().catch(() => undefined);
       await worker.tick().catch(() => undefined);
       await publishHealth();
@@ -159,6 +190,7 @@ const main = async (): Promise<void> => {
     await worker.shutdown();
     await publishHealth();
     await publishMetrics();
+    await supabaseSync?.close().catch(() => undefined);
     await persistence.destroy();
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);

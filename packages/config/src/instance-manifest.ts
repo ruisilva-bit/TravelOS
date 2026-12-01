@@ -70,6 +70,24 @@ const databaseRuntimeRoleSchema = <RoleName extends string>(roleName: RoleName) 
     })
     .strict();
 
+// The public origin of the agency's customer pages (https, no path), e.g. https://propostas.example.com.
+const PublicOriginSchema = z
+  .string()
+  .max(253)
+  .regex(
+    /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/,
+    "publicBaseUrl must be an https origin without path, port, query or trailing slash",
+  );
+
+/** Optional Supabase gateway. Absent or disabled: the worker sync does nothing and links stay on the LAN. */
+const GatewaySchema = z
+  .object({
+    enabled: z.boolean(),
+    syncCredentialReference: z.literal("systemd-credential:supabase-sync-url"),
+    publicBaseUrl: PublicOriginSchema,
+  })
+  .strict();
+
 export const DevelopmentInstanceManifestSchema = z
   .object({
     manifestSchemaVersion: z.literal(3),
@@ -140,6 +158,7 @@ export const DevelopmentInstanceManifestSchema = z
         maxRequestBodyBytes: z.number().int().min(1_024).max(10_485_760),
       })
       .strict(),
+    gateway: GatewaySchema.optional(),
   })
   .strict()
   .superRefine((manifest, context) => {

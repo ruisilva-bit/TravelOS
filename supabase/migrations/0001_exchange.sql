@@ -222,5 +222,6 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION purge_stale_exchange(timestamptz) FROM PUBLIC, anon, authenticated;
+-- service_role gets EXECUTE from Supabase default function privileges, so it is revoked explicitly too.
+REVOKE ALL ON FUNCTION purge_stale_exchange(timestamptz) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION purge_stale_exchange(timestamptz) TO travelos_sync;

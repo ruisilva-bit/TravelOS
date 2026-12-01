@@ -18,7 +18,7 @@ O servidor CT200 nunca fica exposto; fala com o Supabase só pelo utilizador de 
    - `IP_HASH_SALT`: texto aleatório longo, gerado no momento. Serve para o `ip_hash`.
    - `PUBLIC_SITE_ORIGIN`: origem exata das páginas públicas, por exemplo `https://propostas.<dominio-da-agencia>`.
    O `SUPABASE_DB_URL` já existe automaticamente.
-5. **Publicar as cinco funções** com a CLI, sem verificação de JWT (o site não tem login):
+5. **Publicar as seis funções** com a CLI, sem verificação de JWT (o site não tem login):
    `submit-form`, `public-action`, `upload`, `download`, `page-data`, `form-definition`. Por exemplo:
    `supabase functions deploy submit-form --no-verify-jwt`.
 6. **Verificar o IP do cliente**: `clientIp` usa o cabeçalho `cf-connecting-ip` (Cloudflare). Se o
@@ -44,3 +44,9 @@ O servidor CT200 nunca fica exposto; fala com o Supabase só pelo utilizador de 
 - `functions/<nome>/index.ts`: entradas Deno finas. Não são verificadas pelo `pnpm check`.
 - `functions/_shared/form-answers.ts`: cópia byte a byte de `validateAnswers`; o teste
   `tests/supabase/functions/form-answers-sync.test.ts` falha se divergir da origem.
+
+## Congelamento
+
+`migrations/0001_exchange.sql` ainda não foi aplicado em nenhum projeto. Até à Tarefa 13 pode ser editado.
+Depois de aplicado num projeto real fica congelado: alterações vão para `0002_...`.
+`purge_stale_exchange` é executável só por `travelos_sync` (nem `service_role`, nem `anon`).
