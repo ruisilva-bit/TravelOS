@@ -173,6 +173,7 @@ export {
   type StaffTripWorkspaceOperationsDependencies,
   type StaffTripWorkspaceReadRepository,
   type TripWorkspace,
+  type TripWorkspaceReservation,
   type TripWorkspacePage,
 } from "./modules/trip-operations/application/staff-workspace-operations.js";
 export {
@@ -486,3 +487,5 @@ export {
   type PlannedTripItem,
   type QuoteTripPlan,
 } from "./modules/quotes/domain/quote-trip-plan.js";
+export * from "./modules/documents/domain/document-file.js";
+export * from "./modules/documents/application/staff-documents.js";

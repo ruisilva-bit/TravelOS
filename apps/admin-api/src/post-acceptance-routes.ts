@@ -1,8 +1,5 @@
 import { asOpaqueId, type StaffReadyMessageOperations } from "@travelos/backend-core";
-import {
-  AdminAcceptanceMessageV1QuerySchema,
-  AdminReadyMessageV1ResponseSchema,
-} from "@travelos/contracts/admin";
+import { AdminReadyMessageV1ResponseSchema } from "@travelos/contracts/admin";
 
 import {
   badRequest,
@@ -32,15 +29,13 @@ export const registerAdminPostAcceptanceRoutes = (
           return;
         }
         const leadId = idFrom(request.params?.leadId);
-        const query = AdminAcceptanceMessageV1QuerySchema.safeParse(request.query);
-        if (leadId === null || !query.success) {
+        if (leadId === null) {
           badRequest(response);
           return;
         }
         const message = await operations.acceptanceMessage(
           headersFor(request).get("cookie"),
           asOpaqueId(leadId),
-          query.data.travellerDataUrl ?? null,
         );
         send(response, 200, AdminReadyMessageV1ResponseSchema.parse(message));
       },

@@ -31,7 +31,12 @@ export const acceptedAmountsFromSnapshot = (payload: unknown): AcceptedQuoteAmou
   const totals = payload["totals"];
   const pvp = moneyOf(totals["pvpFinal"]);
   if (pvp === null) return null;
-  const deposit = moneyOf(totals["deposit"]);
+  // A deposit in another currency or scale cannot be compared with the total: treat it as unknown.
+  const rawDeposit = moneyOf(totals["deposit"]);
+  const deposit =
+    rawDeposit !== null && rawDeposit.currency === pvp.currency && rawDeposit.scale === pvp.scale
+      ? rawDeposit
+      : null;
   const balanceDueDate =
     typeof totals["balanceDueDate"] === "string" ? totals["balanceDueDate"] : null;
   return {

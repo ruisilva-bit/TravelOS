@@ -2,8 +2,12 @@
 // login (never service_role). The connection string comes from the systemd credential, is never logged, and
 // the driver's error text is never surfaced: the sync records error kinds only.
 
-import { GatewayRemoteRejectedError, type GatewayRemotePort } from "@travelos/backend-core";
-import { Pool, type QueryResultRow } from "pg";
+import {
+  GatewayRemoteRejectedError,
+  type GatewayRemotePort,
+  type RemoteUploadPort,
+} from "@travelos/backend-core";
+import { Pool, type PoolClient, type QueryResultRow } from "pg";
 
 /** SQLSTATE classes in which the server read the statement and refused it: data, constraint, syntax. */
 const REJECTED_CLASSES: readonly string[] = ["21", "22", "23", "42", "44"];
@@ -51,6 +55,78 @@ export const createSupabaseSyncRepository = (connectionString: string): Supabase
       throw classifyRemoteError(error);
     });
 
+  /** Several statements as one unit (the connection is the pool's only one, so nothing interleaves). */
+  const transaction = async (work: (client: PoolClient) => Promise<void>): Promise<void> => {
+    let client: PoolClient;
+    try {
+      client = await pool.connect();
+    } catch (error) {
+      throw classifyRemoteError(error);
+    }
+    try {
+      await client.query("BEGIN");
+      await work(client);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw classifyRemoteError(error);
+    } finally {
+      client.release();
+    }
+  };
+
+  const uploads: RemoteUploadPort = {
+    list: async (limit, skipIds) => {
+      const result = await query<{
+        id: string;
+        token_hash: string;
+        traveller_index: number;
+        filename: string;
+        mime: string;
+        size_bytes: number;
+        created_at: Date;
+      }>(
+        `SELECT id::text AS id, encode(token_hash, 'hex') AS token_hash, traveller_index, filename, mime,
+                octet_length(bytes) AS size_bytes, created_at
+           FROM upload_blobs
+          WHERE id <> ALL($2::uuid[])
+          ORDER BY created_at, id
+          LIMIT $1`,
+        [limit, validIds(skipIds)],
+      );
+      return result.rows.map((row) => ({
+        id: row.id,
+        tokenHash: row.token_hash,
+        travellerIndex: row.traveller_index,
+        filename: row.filename,
+        mime: row.mime,
+        sizeBytes: Number(row.size_bytes),
+        createdAt: new Date(row.created_at).toISOString(),
+      }));
+    },
+    readBytes: async (id) => {
+      const result = await query<{ bytes: Buffer }>(
+        `SELECT bytes FROM upload_blobs WHERE id = $1::uuid`,
+        [id],
+      );
+      const row = result.rows[0];
+      return row === undefined ? null : new Uint8Array(row.bytes);
+    },
+    delete: async (id) => {
+      await query(`DELETE FROM upload_blobs WHERE id = $1::uuid`, [id]);
+    },
+    backlog: async () => {
+      const result = await query<{ count: string; oldest: Date | null }>(
+        `SELECT count(*)::text AS count, min(created_at) AS oldest FROM upload_blobs`,
+      );
+      const row = result.rows[0];
+      return {
+        count: Number(row?.count ?? 0),
+        oldestCreatedAt: row?.oldest == null ? null : new Date(row.oldest).toISOString(),
+      };
+    },
+  };
+
   return {
     listSubmissions: async (limit, skipIds) => {
       const result = await query<{
@@ -79,18 +155,17 @@ export const createSupabaseSyncRepository = (connectionString: string): Supabase
       await query(`DELETE FROM form_submissions WHERE id = $1::uuid`, [id]);
     },
 
-    // TRAVELLER_DATA events stay remote (Task 10), so they are never listed here.
     listEvents: async (limit, skipIds) => {
       const result = await query<{
         id: string;
         token_hash: string;
-        kind: "ACCEPT" | "REQUEST_CHANGES";
+        kind: "ACCEPT" | "REQUEST_CHANGES" | "TRAVELLER_DATA";
         payload: Record<string, unknown>;
         clicked_at: Date;
       }>(
         `SELECT id::text AS id, encode(token_hash, 'hex') AS token_hash, kind, payload, clicked_at
            FROM public_events
-          WHERE kind IN ('ACCEPT', 'REQUEST_CHANGES') AND id <> ALL($2::uuid[])
+          WHERE kind IN ('ACCEPT', 'REQUEST_CHANGES', 'TRAVELLER_DATA') AND id <> ALL($2::uuid[])
           ORDER BY created_at, id
           LIMIT $1`,
         [limit, validIds(skipIds)],
@@ -111,24 +186,59 @@ export const createSupabaseSyncRepository = (connectionString: string): Supabase
     // "accepted". Events are collected before pushing in each run, so an accepted click is applied locally
     // first and the push then carries it.
     putDocument: async (document) => {
-      await query(
-        `INSERT INTO public_documents (token_hash, kind, payload, latest, expires_at, revoked_at, accepted_at)
-         VALUES (decode($1, 'hex'), 'QUOTE', $2::jsonb, $3::boolean, $4::timestamptz, NULL, $5::timestamptz)
-         ON CONFLICT (token_hash) DO UPDATE
-           SET payload = EXCLUDED.payload, latest = EXCLUDED.latest, expires_at = EXCLUDED.expires_at,
-               revoked_at = NULL,
-               accepted_at = EXCLUDED.accepted_at`,
-        [
-          document.tokenHash,
-          JSON.stringify(document.payload),
-          document.latest,
-          document.expiresAt,
-          document.acceptedAt,
-        ],
-      );
+      const kind = document.kind ?? "QUOTE";
+      const write = async (run: (text: string, values: unknown[]) => Promise<unknown>) => {
+        await run(
+          `INSERT INTO public_documents (token_hash, kind, payload, latest, expires_at, revoked_at, accepted_at)
+           VALUES (decode($1, 'hex'), $6, $2::jsonb, $3::boolean, $4::timestamptz, NULL, $5::timestamptz)
+           ON CONFLICT (token_hash) DO UPDATE
+             SET payload = EXCLUDED.payload, latest = EXCLUDED.latest, expires_at = EXCLUDED.expires_at,
+                 revoked_at = NULL,
+                 accepted_at = EXCLUDED.accepted_at`,
+          [
+            document.tokenHash,
+            JSON.stringify(document.payload),
+            document.latest,
+            document.expiresAt,
+            document.acceptedAt,
+            kind,
+          ],
+        );
+      };
+      if (kind === "QUOTE") {
+        await write((text, values) => query(text, values));
+        return;
+      }
+      // A trip-documents page and its files change together: the files listed here are exactly the files kept.
+      await transaction(async (client) => {
+        await write((text, values) => client.query(text, values));
+        const keep = (document.files ?? []).map((file) => file.id);
+        await client.query(
+          `DELETE FROM published_files WHERE token_hash = decode($1, 'hex') AND id <> ALL($2::uuid[])`,
+          [document.tokenHash, keep],
+        );
+        for (const file of document.files ?? []) {
+          await client.query(
+            `INSERT INTO published_files (id, token_hash, filename, mime, bytes)
+             VALUES ($1::uuid, decode($2, 'hex'), $3, $4, $5)
+             ON CONFLICT (token_hash, id) DO UPDATE
+               SET filename = EXCLUDED.filename, mime = EXCLUDED.mime,
+                   bytes = EXCLUDED.bytes`,
+            [file.id, document.tokenHash, file.filename, file.mime, Buffer.from(file.bytes)],
+          );
+        }
+      });
     },
     deleteDocument: async (tokenHash) => {
-      await query(`DELETE FROM public_documents WHERE token_hash = decode($1, 'hex')`, [tokenHash]);
+      // Files first: nothing may stay behind a removed link.
+      await transaction(async (client) => {
+        await client.query(`DELETE FROM published_files WHERE token_hash = decode($1, 'hex')`, [
+          tokenHash,
+        ]);
+        await client.query(`DELETE FROM public_documents WHERE token_hash = decode($1, 'hex')`, [
+          tokenHash,
+        ]);
+      });
     },
     putFormDefinition: async (form) => {
       await query(
@@ -145,6 +255,7 @@ export const createSupabaseSyncRepository = (connectionString: string): Supabase
     purgeStale: async (now) => {
       await query(`SELECT purge_stale_exchange($1::timestamptz)`, [new Date(now).toISOString()]);
     },
+    uploads,
     close: () => pool.end(),
   };
 };

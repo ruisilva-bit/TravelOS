@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { loadDevelopmentInstanceManifest, readSystemdCredentialText } from "@travelos/config";
+import {
+  loadDevelopmentInstanceManifest,
+  readSystemdCredentialBytes,
+  readSystemdCredentialText,
+} from "@travelos/config";
 import {
   createPostgresGatewayLocal,
   createPostgresPersistence,
@@ -9,6 +13,7 @@ import {
   createPostgresQuoteExpiryPort,
   createSupabaseSyncRepository,
   createWorkerRepository,
+  openEncryptedFileStore,
 } from "@travelos/database";
 import { runGatewaySync } from "@travelos/backend-core";
 import { createStructuredLogger, serializeWorkerMetrics } from "@travelos/observability";
@@ -119,12 +124,24 @@ const main = async (): Promise<void> => {
       log({ action: "gateway_sync", outcome: "FAILED", errorCode: "CREDENTIAL_UNAVAILABLE" });
     }
   }
+  // Customer uploads and trip documents need the document key (systemd credential `document-key`). Without it
+  // the store is null: uploads stay on the website and the status says DOCUMENT_KEY_MISSING.
+  const documentStore =
+    supabaseSync === null
+      ? null
+      : await openEncryptedFileStore({
+          readKey: () => readSystemdCredentialBytes("systemd-credential:document-key"),
+          directory: process.env["TRAVELOS_DOCUMENTS_DIR"],
+        });
+  if (supabaseSync !== null && documentStore === null) {
+    log({ action: "gateway_sync", outcome: "DOCUMENTS_PAUSED", errorCode: "DOCUMENT_KEY_MISSING" });
+  }
   const gatewaySync = createGatewaySyncTask({
     enabled: supabaseSync !== null,
     run: (now, runOptions) => {
       if (supabaseSync === null) throw new Error("Gateway sync is not configured");
       return runGatewaySync(
-        { remote: supabaseSync, local: createPostgresGatewayLocal(persistence) },
+        { remote: supabaseSync, local: createPostgresGatewayLocal(persistence, { documentStore }) },
         now,
         runOptions,
       );

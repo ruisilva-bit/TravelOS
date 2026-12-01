@@ -5,7 +5,6 @@ import {
   authorizeOperation,
   type StaffAuthorizationDependencies,
 } from "../../trip-operations/application/staff-trip-operations.js";
-import { InputValidationError } from "../../trip-operations/application/trip-slice.js";
 import { LeadNotFoundError } from "../../sales/application/staff-lead-operations.js";
 import { acceptedAmountsFromSnapshot } from "../domain/accepted-quote-amounts.js";
 import {
@@ -16,11 +15,23 @@ import {
   type ReadyMessageContact,
 } from "../domain/ready-messages.js";
 
-/** Fixed policy: reading the messages shows the quote, the customer and the agency's payment details. */
-export const READY_MESSAGE_PERMISSIONS = Object.freeze([
+/**
+ * Fixed policy per message. Both show the quote, the customer and the agency's payment details. Preparing the
+ * acceptance message also mints a fresh customer link for the accepted quote, so it needs quote.send; the
+ * trip documents message mints a link to the published documents, so it needs trip.publish.
+ */
+export const ACCEPTANCE_MESSAGE_PERMISSIONS = Object.freeze([
   "agency.view",
   "customer.view",
   "quote.view",
+  "quote.send",
+] as const satisfies readonly StaffPermissionId[]);
+export const TRIP_DOCS_MESSAGE_PERMISSIONS = Object.freeze([
+  "agency.view",
+  "customer.view",
+  "quote.view",
+  "trip.view",
+  "trip.publish",
 ] as const satisfies readonly StaffPermissionId[]);
 
 /** The Lead's data the messages need, as read inside the caller's permissions. */
@@ -33,15 +44,26 @@ export interface ReadyMessageSource {
 }
 
 export interface ReadyMessageRepository {
-  /** Null when the Lead does not exist in the Agency. */
+  /** Null when the Lead does not exist in the Agency. `permissions` is the exact set the caller was checked for. */
   readSource(
     agencyId: OpaqueId,
     leadId: OpaqueId,
     authorization: StaffAuthorizationOperationProof,
+    permissions: readonly StaffPermissionId[],
   ): Promise<ReadyMessageSource | null>;
   /**
-   * The published trip documents link for the Lead, or null while none is published. Publication
-   * (TRIP_DOCS_PUBLISHED) arrives with Task 10b.
+   * Mints a fresh customer link for the Lead's accepted quote and returns its URL (the website page when the
+   * gateway is on, else the LAN page). Raw tokens are never stored, so a new link is minted on every call; the
+   * earlier links stay valid (a quote may have several active links). Null when no quote of the Lead is accepted.
+   */
+  mintAcceptanceLink(
+    agencyId: OpaqueId,
+    leadId: OpaqueId,
+    authorization: StaffAuthorizationOperationProof,
+  ): Promise<string | null>;
+  /**
+   * Mints a fresh link to the trip documents already published for the Lead's trip and returns its URL; null
+   * while nothing is published (no active link) or the Lead has no trip.
    */
   readTripDocsUrl(
     agencyId: OpaqueId,
@@ -52,11 +74,6 @@ export interface ReadyMessageRepository {
 
 export interface StaffReadyMessageOperationsDependencies extends StaffAuthorizationDependencies {
   readonly repository: ReadyMessageRepository;
-  /**
-   * Origin prefixes a customer link may start with (`<origin>/v/` or `<origin>/p/#`). The link is echoed into
-   * the text only when it starts with one of these and carries a well-formed token.
-   */
-  readonly customerLinkPrefixes: readonly string[];
 }
 
 /** A message cannot be prepared yet; the code is what the API returns with 409. */
@@ -68,54 +85,39 @@ export class ReadyMessageConflictError extends Error {
 }
 
 export interface StaffReadyMessageOperations {
-  acceptanceMessage(
-    cookieHeader: unknown,
-    leadId: OpaqueId,
-    travellerDataUrl: string | null,
-  ): Promise<ReadyMessage>;
+  acceptanceMessage(cookieHeader: unknown, leadId: OpaqueId): Promise<ReadyMessage>;
   tripDocsMessage(cookieHeader: unknown, leadId: OpaqueId): Promise<ReadyMessage>;
 }
-
-const TOKEN_SHAPE = /^[A-Za-z0-9_-]{20,200}$/u;
-
-const validatedTravellerLink = (
-  value: string | null,
-  prefixes: readonly string[],
-): string | null => {
-  if (value === null) return null;
-  const prefix = prefixes.find((candidate) => value.startsWith(candidate));
-  if (prefix === undefined || !TOKEN_SHAPE.test(value.slice(prefix.length))) {
-    throw new InputValidationError("Traveller data link is invalid");
-  }
-  return value;
-};
 
 export const createStaffReadyMessageOperations = (
   dependencies: StaffReadyMessageOperationsDependencies,
 ): StaffReadyMessageOperations => {
   const { repository } = dependencies;
 
-  const sourceOf = async (cookieHeader: unknown, leadId: OpaqueId) => {
-    const authorization = await authorizeOperation(
-      dependencies,
-      cookieHeader,
-      null,
-      READY_MESSAGE_PERMISSIONS,
-    );
+  const sourceOf = async (
+    cookieHeader: unknown,
+    leadId: OpaqueId,
+    permissions: readonly StaffPermissionId[],
+  ) => {
+    const authorization = await authorizeOperation(dependencies, cookieHeader, null, permissions);
     const agencyId = asOpaqueId(authorization.session.agencyId);
-    const source = await repository.readSource(agencyId, leadId, authorization);
+    const source = await repository.readSource(agencyId, leadId, authorization, permissions);
     if (source === null) throw new LeadNotFoundError();
     return { agencyId, authorization, source };
   };
 
   return {
-    async acceptanceMessage(cookieHeader, leadId, travellerDataUrl) {
-      const { source } = await sourceOf(cookieHeader, leadId);
-      const link = validatedTravellerLink(travellerDataUrl, dependencies.customerLinkPrefixes);
+    async acceptanceMessage(cookieHeader, leadId) {
+      const { agencyId, authorization, source } = await sourceOf(
+        cookieHeader,
+        leadId,
+        ACCEPTANCE_MESSAGE_PERMISSIONS,
+      );
       if (source.acceptedSnapshot === null)
         throw new ReadyMessageConflictError("NO_ACCEPTED_QUOTE");
       const amounts = acceptedAmountsFromSnapshot(source.acceptedSnapshot);
       if (amounts === null) throw new Error("Accepted quote snapshot is not readable");
+      const link = await repository.mintAcceptanceLink(agencyId, leadId, authorization);
       return messageForAcceptance({
         agency: source.agency,
         customerFirstName: source.customerFirstName,
@@ -126,7 +128,11 @@ export const createStaffReadyMessageOperations = (
     },
 
     async tripDocsMessage(cookieHeader, leadId) {
-      const { agencyId, authorization, source } = await sourceOf(cookieHeader, leadId);
+      const { agencyId, authorization, source } = await sourceOf(
+        cookieHeader,
+        leadId,
+        TRIP_DOCS_MESSAGE_PERMISSIONS,
+      );
       const docsUrl = await repository.readTripDocsUrl(agencyId, leadId, authorization);
       if (docsUrl === null) throw new ReadyMessageConflictError("TRIP_DOCS_NOT_PUBLISHED");
       return messageForTripDocs({

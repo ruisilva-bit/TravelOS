@@ -34,7 +34,22 @@ export { createPostgresCrmRepository } from "./crm/crm-repository.js";
 export { createPostgresStaffCrmOperations } from "./crm/staff-crm-operations.js";
 export { createPostgresQuoteRepository } from "./quotes/quote-repository.js";
 export { createPostgresAgencyProfileRepository } from "./agency-profile/agency-profile-repository.js";
-export { createPostgresReadyMessageRepository } from "./post-acceptance/ready-message-repository.js";
+export {
+  createPostgresReadyMessageRepository,
+  type ReadyMessageRepositoryOptions,
+} from "./post-acceptance/ready-message-repository.js";
+export {
+  DEFAULT_DOCUMENTS_DIRECTORY,
+  createEncryptedFileStore,
+  openEncryptedFileStore,
+  parseDocumentKey,
+  sha256Hex,
+} from "./documents/encrypted-file-store.js";
+export {
+  createPostgresStaffDocumentOperations,
+  type PostgresStaffDocumentOperationsOptions,
+} from "./documents/staff-document-operations.js";
+export { createPostgresStaffDocumentRepository } from "./documents/staff-document-repository.js";
 export { createPostgresRequestFormRepository } from "./forms/request-form-repository.js";
 export { createPostgresQuoteExpiryPort } from "./job-runtime/quote-expiry-port.js";
 export {
@@ -49,6 +64,7 @@ export {
 } from "./intake/intake-import.js";
 export {
   createPostgresGatewayLocal,
+  type GatewayLocalOptions,
   readGatewayStateRow,
   retryGatewayDeadLetters,
 } from "./gateway/local-gateway-repository.js";

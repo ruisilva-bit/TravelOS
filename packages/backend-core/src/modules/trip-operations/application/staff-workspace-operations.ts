@@ -17,8 +17,18 @@ export interface TripWorkspacePage {
   readonly nextCursor: OpaqueId | null;
 }
 
+/** A supplier reservation of the trip, as the workspace shows it (staff only, never customer-facing). */
+export interface TripWorkspaceReservation {
+  readonly id: OpaqueId;
+  readonly state: "PROVISIONAL" | "HELD" | "CONFIRMED" | "USED" | "CANCELLED" | "FAILED";
+  readonly supplierName: string;
+  readonly supplierReference: string;
+  readonly lockVersion: bigint;
+}
+
 export interface TripWorkspace {
   readonly trip: Trip;
+  readonly reservations: readonly TripWorkspaceReservation[];
   readonly flights: readonly FlightItem[];
   readonly accommodations: readonly AccommodationItem[];
 }

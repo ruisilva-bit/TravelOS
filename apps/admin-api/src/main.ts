@@ -18,6 +18,7 @@ import {
 import { createStructuredLogger } from "@travelos/observability";
 import {
   loadDevelopmentInstanceManifest,
+  readSystemdCredentialBytes,
   readSystemdCredentialText,
   type DevelopmentInstanceManifest,
 } from "@travelos/config";
@@ -33,6 +34,8 @@ import {
   createPostgresStaffTripPreviewOperations,
   createShareTokenCrypto,
   createPostgresStaffCrmOperations,
+  createPostgresStaffDocumentOperations,
+  openEncryptedFileStore,
   createPostgresStaffLeadOperations,
   createPostgresStaffPipelineOperations,
   createPostgresStaffTripOperations,
@@ -196,16 +199,38 @@ const createAdminAuthOptions = async (
       persistence,
       shareTokenCrypto,
     );
-    // Customer links the ready messages may echo: the LAN proposal page, and the website page when the gateway is on.
-    const customerLinkPrefixes = [
-      `http://${manifest.hosts.admin}/v/`,
-      ...(gatewayLinksAvailable ? [`${manifest.gateway?.publicBaseUrl as string}/p/#`] : []),
-    ];
+    // Messages mint their customer links when asked (raw tokens are never stored): the website page when the
+    // gateway is on, the LAN page otherwise.
+    const readyMessageRepository = createPostgresReadyMessageRepository(persistence, {
+      shareTokens: shareTokenCrypto,
+      lanBaseUrl: `http://${manifest.hosts.admin}`,
+      ...(gatewayLinksAvailable
+        ? { gatewayPublicBaseUrl: manifest.gateway?.publicBaseUrl as string }
+        : {}),
+    });
     const readyMessageOperations = createStaffReadyMessageOperations({
-      repository: createPostgresReadyMessageRepository(persistence),
+      repository: readyMessageRepository,
       authorizationRepository: staffAccessRepository,
       sessionResolver,
-      customerLinkPrefixes,
+    });
+    // The document key (systemd credential `document-key`). Without it, document reads and uploads answer 503
+    // and nothing is written; the rest of the API keeps working.
+    const documentStore = await openEncryptedFileStore({
+      readKey: () => readSystemdCredentialBytes("systemd-credential:document-key"),
+      directory: process.env["TRAVELOS_DOCUMENTS_DIR"],
+    });
+    if (documentStore === null) {
+      console.error(
+        JSON.stringify({ event: "documents_disabled", reason: "DOCUMENT_KEY_MISSING" }),
+      );
+    }
+    const documentOperations = createPostgresStaffDocumentOperations(persistence, {
+      sessionResolver,
+      fileStore: documentStore,
+      gatewayPublicBaseUrl: gatewayLinksAvailable
+        ? (manifest.gateway?.publicBaseUrl as string)
+        : null,
+      readyMessages: readyMessageRepository,
     });
     const staffInvitationOperations = createStaffInvitationOperations({
       repository: createPostgresStaffInvitationRepository(persistence),
@@ -261,6 +286,7 @@ const createAdminAuthOptions = async (
           crmOperations,
           agencyProfileOperations,
           readyMessageOperations,
+          documentOperations,
           gatewayStatusOperations,
           formOperations,
           quoteOperations,

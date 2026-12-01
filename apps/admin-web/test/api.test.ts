@@ -46,6 +46,7 @@ const workspaceResponse = {
     workspaceRevision: "3",
     lockVersion: "2",
   },
+  reservations: [],
   flights: [],
   accommodations: [],
 };
@@ -633,6 +634,8 @@ describe("Admin same-origin API client", () => {
         pendingPush: 0,
         deadLetters: 2,
         oldestDeadLetterAgeSeconds: 86_400,
+        pendingUploads: 0,
+        oldestUploadAgeSeconds: null,
       };
       fetchMock.mockResolvedValueOnce(response(status));
       await expect(getAdminGatewayStatus()).resolves.toEqual(status);

@@ -3,12 +3,20 @@
 
 import {
   GATEWAY_PULL_MAX_FAILURES,
+  GatewayDocumentKeyError,
+  TRAVELLER_DOCUMENT_MIMES,
+  checkDocumentBytes,
   GATEWAY_PUSH_LEASE_SECONDS,
   GATEWAY_PUSH_MAX_ATTEMPTS,
   asOpaqueId,
   createPipelinePort,
+  type DocumentFileStore,
+  type GatewayDocumentPort,
   type GatewayEventOutcome,
   type GatewayLocalPort,
+  type TripDocsPushContent,
+  type UploadStoreOutcome,
+  type UploadTarget,
   type GatewayRetryResult,
   type GatewayPushJob,
   type GatewayStateRow,
@@ -27,8 +35,19 @@ const iso = (value: Date | string | null): string | null =>
   value === null ? null : new Date(value).toISOString();
 
 /** Worker side: slug lookup, the submission import, event application, the push queue and the run record. */
+export interface GatewayLocalOptions {
+  /**
+   * The encrypted document store. Omitted: uploads and trip documents are not handled by this instance.
+   * Null: the document key is missing, so uploads pause with a status error and no file is read or written.
+   */
+  readonly documentStore?: DocumentFileStore | null;
+}
+
+const hex = (value: Buffer | Uint8Array): string => Buffer.from(value).toString("hex");
+
 export const createPostgresGatewayLocal = (
   persistence: PostgresPersistence<DatabaseShape>,
+  options: GatewayLocalOptions = {},
 ): GatewayLocalPort => {
   const intake = createPostgresIntakeImport(persistence);
   const inTransaction = <Result>(
@@ -37,6 +56,138 @@ export const createPostgresGatewayLocal = (
     persistence.transaction.runInTransaction(async (context) =>
       persistence.withTransactionContext(context, work),
     );
+
+  const store = options.documentStore ?? null;
+
+  const documentPort: GatewayDocumentPort | null =
+    store === null
+      ? null
+      : {
+          target: (upload) =>
+            inTransaction(async (database) => {
+              const row = (
+                await sql<{ target: UploadTarget }>`
+                  SELECT job_runtime.check_person_document_target(
+                    ${upload.id}::uuid, decode(${upload.tokenHash}::text, 'hex'), ${upload.travellerIndex}::integer
+                  ) AS target
+                `.execute(database)
+              ).rows[0];
+              if (row === undefined) throw new Error("Upload target check returned no row");
+              return row.target;
+            }),
+
+          // Order: validate, write the encrypted file, then the row. A crash in between leaves a file with no
+          // row; the retry writes it again under the same name. The remote row is deleted by the caller.
+          async store(upload, bytes): Promise<UploadStoreOutcome> {
+            const checked = checkDocumentBytes(bytes, upload.mime, TRAVELLER_DOCUMENT_MIMES);
+            if (!checked.ok) return "REJECTED";
+            const file = await store.put(upload.id, bytes);
+            const outcome = await inTransaction(async (database) => {
+              const row = (
+                await sql<{
+                  outcome: UploadStoreOutcome;
+                  agencyId: string | null;
+                  leadId: string | null;
+                }>`
+                  SELECT outcome, "agencyId"::text AS "agencyId", "leadId"::text AS "leadId"
+                    FROM job_runtime.record_person_document(
+                      ${upload.id}::uuid, decode(${upload.tokenHash}::text, 'hex'), ${upload.travellerIndex}::integer,
+                      ${upload.filename}::text, ${checked.mime}::text, ${file.sizeBytes}::integer,
+                      ${file.storagePath}::text, decode(${hex(file.encryptionIv)}::text, 'hex'),
+                      decode(${hex(file.authTag)}::text, 'hex'), ${file.sha256}::text,
+                      ${upload.createdAt}::timestamptz)
+                `.execute(database)
+              ).rows[0];
+              if (row === undefined) throw new Error("Upload record returned no row");
+              // Data first, deposit later: this document may be the last prerequisite.
+              if (row.outcome === "STORED" && row.agencyId !== null && row.leadId !== null) {
+                await createPipelinePort(
+                  createWorkerPipelineStore(database),
+                  asOpaqueId(row.agencyId),
+                ).applyEvent(asOpaqueId(row.leadId), "READY_FOR_BOOKING", "AUTOMATIC");
+              }
+              return row.outcome;
+            });
+            // A file nobody references is removed; a duplicate belongs to the row that already exists.
+            if (outcome !== "STORED" && outcome !== "DUPLICATE")
+              await store.remove(file.storagePath);
+            return outcome;
+          },
+        };
+
+  const readTripDocsPush = async (tripId: string): Promise<TripDocsPushContent> => {
+    if (store === null) throw new GatewayDocumentKeyError();
+    const metadata = await inTransaction(async (database) => {
+      const links = (
+        await sql<{ tokenHash: Buffer; expiresAt: Date; revokedAt: Date | null }>`
+          SELECT "tokenHash", "expiresAt", "revokedAt" FROM job_runtime.read_gateway_trip_docs_links(${tripId}::uuid)
+        `.execute(database)
+      ).rows;
+      const summary = (
+        await sql<{
+          title: string;
+          startDate: string;
+          endDate: string;
+          items: { title: string; description: string }[];
+        }>`
+          SELECT title, "startDate"::text AS "startDate", "endDate"::text AS "endDate", items
+            FROM job_runtime.read_gateway_trip_docs_summary(${tripId}::uuid)
+        `.execute(database)
+      ).rows[0];
+      const files = (
+        await sql<{
+          documentId: string;
+          filename: string;
+          mime: string;
+          sizeBytes: number;
+          storagePath: string;
+          encryptionIv: Buffer;
+          authTag: Buffer;
+          sha256: string;
+        }>`
+          SELECT "documentId"::text AS "documentId", filename, mime, "sizeBytes", "storagePath", "encryptionIv",
+                 "authTag", sha256
+            FROM job_runtime.read_gateway_trip_docs_files(${tripId}::uuid)
+        `.execute(database)
+      ).rows;
+      return { links, summary, files };
+    });
+    const files: TripDocsPushContent["files"][number][] = [];
+    for (const file of metadata.files) {
+      // An integrity failure here is a local failure: the push is retried, never sent with damaged bytes.
+      const bytes = await store.read({
+        storagePath: file.storagePath,
+        encryptionIv: file.encryptionIv,
+        authTag: file.authTag,
+        sha256: file.sha256,
+        sizeBytes: Number(file.sizeBytes),
+      });
+      files.push({
+        id: file.documentId,
+        filename: file.filename,
+        mime: file.mime,
+        sizeBytes: Number(file.sizeBytes),
+        bytes,
+      });
+    }
+    return {
+      links: metadata.links.map((link) => ({
+        tokenHash: hex(link.tokenHash),
+        expiresAt: new Date(link.expiresAt).toISOString(),
+        revokedAt: iso(link.revokedAt),
+      })),
+      summary:
+        metadata.summary === undefined
+          ? null
+          : {
+              title: metadata.summary.title,
+              startDate: metadata.summary.startDate,
+              endDate: metadata.summary.endDate,
+              items: metadata.summary.items,
+            },
+      files,
+    };
+  };
 
   return {
     findFormIdBySlug: (slug) =>
@@ -91,6 +242,33 @@ export const createPostgresGatewayLocal = (
     // of it back (including the event log), so the event is handled again on the next run.
     applyEvent: (event) =>
       inTransaction(async (database) => {
+        if (event.kind === "TRAVELLER_DATA") {
+          const traveller = (
+            await sql<{
+              outcome: GatewayEventOutcome;
+              agencyId: string | null;
+              leadId: string | null;
+            }>`
+              SELECT outcome, "agencyId"::text AS "agencyId", "leadId"::text AS "leadId"
+                FROM job_runtime.apply_traveller_data_event(
+                  ${event.id}::uuid, decode(${event.tokenHash}::text, 'hex'),
+                  ${JSON.stringify(event.payload)}::jsonb, ${event.clickedAt}::timestamptz)
+            `.execute(database)
+          ).rows[0];
+          if (traveller === undefined) throw new Error("Gateway event returned no outcome");
+          // Deposit first, data later: the data arriving may be the last prerequisite.
+          if (
+            traveller.outcome === "TRAVELLER_DATA_APPLIED" &&
+            traveller.agencyId !== null &&
+            traveller.leadId !== null
+          ) {
+            await createPipelinePort(
+              createWorkerPipelineStore(database),
+              asOpaqueId(traveller.agencyId),
+            ).applyEvent(asOpaqueId(traveller.leadId), "READY_FOR_BOOKING", "AUTOMATIC");
+          }
+          return traveller.outcome;
+        }
         const row = (
           await sql<{
             outcome: GatewayEventOutcome;
@@ -124,7 +302,7 @@ export const createPostgresGatewayLocal = (
         (
           await sql<{
             pushId: string;
-            pushKind: "QUOTE" | "FORM";
+            pushKind: "QUOTE" | "FORM" | "TRIP_DOCS";
             subjectId: string;
             attempts: number;
             version: string;
@@ -208,6 +386,20 @@ export const createPostgresGatewayLocal = (
             ${failure.permanent}::boolean)
         `.execute(database);
       }),
+
+    recordPendingUploads: (count, oldestCreatedAt) =>
+      inTransaction(async (database) => {
+        await sql`
+          SELECT job_runtime.record_gateway_pending_uploads(${count}::integer, ${oldestCreatedAt}::timestamptz)
+        `.execute(database);
+      }),
+
+    ...(options.documentStore === undefined
+      ? {}
+      : {
+          documents: documentPort,
+          readTripDocsPush: (tripId: string) => readTripDocsPush(tripId),
+        }),
   };
 };
 
@@ -224,9 +416,11 @@ export const readGatewayStateRow = (
           pendingPush: number;
           deadLetterCount: number;
           oldestDeadLetterAgeSeconds: string | number | null;
+          pendingUploads: number;
+          oldestUploadAgeSeconds: string | number | null;
         }>`
           SELECT "lastSuccessAt", "lastErrorKind", "pendingPush", "deadLetterCount",
-                 "oldestDeadLetterAgeSeconds"
+                 "oldestDeadLetterAgeSeconds", "pendingUploads", "oldestUploadAgeSeconds"
             FROM integration.read_gateway_sync_state()
         `.execute(database)
       ).rows[0];
@@ -238,6 +432,9 @@ export const readGatewayStateRow = (
         deadLetterCount: Number(row.deadLetterCount),
         oldestDeadLetterAgeSeconds:
           row.oldestDeadLetterAgeSeconds === null ? null : Number(row.oldestDeadLetterAgeSeconds),
+        pendingUploads: Number(row.pendingUploads),
+        oldestUploadAgeSeconds:
+          row.oldestUploadAgeSeconds === null ? null : Number(row.oldestUploadAgeSeconds),
       };
     }),
   );

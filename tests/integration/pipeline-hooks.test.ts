@@ -11,6 +11,7 @@ import {
   ReservationStateError,
   StaffAuthorizationError,
   asOpaqueId,
+  hashPresentedShareToken,
   createStaffReadyMessageOperations,
   createStaffTripOperations,
   type OpaqueId,
@@ -226,6 +227,8 @@ beforeAll(async () => {
       "agency.view",
       "sales.view",
       "sales.edit",
+      "quote.send",
+      "trip.publish",
     ],
     { agencyId: agencyId as string },
   );
@@ -237,10 +240,12 @@ beforeAll(async () => {
     sessionResolver,
   });
   messages = createStaffReadyMessageOperations({
-    repository: createPostgresReadyMessageRepository(persistence),
+    repository: createPostgresReadyMessageRepository(persistence, {
+      shareTokens: createShareTokenCrypto(),
+      lanBaseUrl: "https://propostas.test",
+    }),
     authorizationRepository: staffAccess,
     sessionResolver,
-    customerLinkPrefixes: ["https://propostas.test/v/"],
   });
 });
 
@@ -971,7 +976,7 @@ describe.sequential("post-acceptance: reservations, deposit and ready messages",
   it("prepares the acceptance message once the quote is accepted, and the trip documents message only after publication", async () => {
     const lead = await seedLead(await seedCustomer("Mensagens Pronto"));
     await expect(
-      messages.acceptanceMessage(operatorCookie, asOpaqueId(lead), null),
+      messages.acceptanceMessage(operatorCookie, asOpaqueId(lead)),
     ).rejects.toBeInstanceOf(ReadyMessageConflictError);
 
     const { token } = await sendQuoteFor(lead, { start: "2029-08-01", end: "2029-08-03" });
@@ -982,29 +987,38 @@ describe.sequential("post-acceptance: reservations, deposit and ready messages",
               "paymentInstructions" = 'Indicar o nome do titular na transferência.'
         WHERE id = ${agency}::uuid`,
     );
-    const link = `https://propostas.test/v/${token}`;
-    const message = await messages.acceptanceMessage(operatorCookie, asOpaqueId(lead), link);
+    const message = await messages.acceptanceMessage(operatorCookie, asOpaqueId(lead));
     expect(message.text).toContain("Olá Mensagens,");
     expect(message.text).toContain("IBAN: PT50 0002 0123 1234 5678 9015 4");
     expect(message.text).toContain("Indicar o nome do titular na transferência.");
-    expect(message.text).toContain(`${link}`);
     expect(message.text).toMatch(/sinal de \d[\d\u00a0]*,\d{2}\u00a0€/u);
     expect(message.whatsappUrl.startsWith("https://wa.me/?text=")).toBe(true);
 
-    // Only a link to this Agency's customer pages is echoed into the text.
-    await expect(
-      messages.acceptanceMessage(
-        operatorCookie,
-        asOpaqueId(lead),
-        "https://evil.example.test/v/abcdefghijklmnopqrstuvwxyz",
-      ),
-    ).rejects.toBeInstanceOf(InputValidationError);
+    // The link in the text is a fresh one: its hash is stored for the accepted quote, next to the sent link.
+    const minted = /https:\/\/propostas\.test\/v\/([A-Za-z0-9_-]{43})/u.exec(message.text)?.[1];
+    expect(minted).toBeDefined();
+    expect(minted).not.toBe(token);
+    const mintedHash = Buffer.from(
+      hashPresentedShareToken(createShareTokenCrypto(), minted) as Uint8Array,
+    ).toString("hex");
+    const [links] = await queryAsOwner<{ total: string; mintedLinks: string }>(
+      `SELECT count(*)::text AS total,
+              (count(*) FILTER (WHERE encode(link."tokenHash", 'hex') = '${mintedHash}'))::text AS "mintedLinks"
+         FROM sales.quote_share_link AS link
+         JOIN sales.quote AS quote ON quote.id = link."quoteId"
+        WHERE quote."leadId" = '${lead}'::uuid AND link."revokedAt" IS NULL`,
+    );
+    expect(links).toEqual({ total: "2", mintedLinks: "1" });
+    const again = await messages.acceptanceMessage(operatorCookie, asOpaqueId(lead));
+    expect(again.text).not.toContain(minted);
+
+    // A viewer who may read but not send cannot mint a link.
+    await expect(messages.acceptanceMessage(viewerCookie, asOpaqueId(lead))).rejects.toBeInstanceOf(
+      StaffAuthorizationError,
+    );
 
     await expect(messages.tripDocsMessage(operatorCookie, asOpaqueId(lead))).rejects.toMatchObject({
       code: "TRIP_DOCS_NOT_PUBLISHED",
     });
-    await expect(
-      messages.acceptanceMessage(viewerCookie, asOpaqueId(lead), null),
-    ).rejects.toBeInstanceOf(StaffAuthorizationError);
   });
 });

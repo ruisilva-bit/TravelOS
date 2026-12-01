@@ -2799,7 +2799,8 @@ describe.sequential("Trip workspace create and edit flows", () => {
              "trip_ops"."trip",
              "trip_ops"."itinerary_item",
              "trip_ops"."flight_item_detail",
-             "trip_ops"."accommodation_item_detail"
+             "trip_ops"."accommodation_item_detail",
+             "trip_ops"."reservation"
            TO ${quotedRole}`,
         );
         await client.query(
@@ -2963,7 +2964,8 @@ describe.sequential("Trip workspace create and edit flows", () => {
             person: false,
             customerPerson: false,
             traveller: false,
-            reservation: false,
+            // The workspace now lists the trip's reservations (id, state, supplier, reference) so the UI can confirm them.
+            reservation: true,
             cost: false,
           },
         ]);

@@ -92,11 +92,14 @@ CREATE INDEX upload_blobs_token_hash ON upload_blobs (token_hash);
 
 -- Files the agency publishes for a link (trip documents), removed when the link expires or is revoked.
 CREATE TABLE published_files (
-  id uuid PRIMARY KEY,
+  -- The file id is the CT200's document id: the same document is published under every active link of a trip,
+  -- so the pair (token_hash, id) is the key.
+  id uuid NOT NULL,
   token_hash bytea NOT NULL CHECK (octet_length(token_hash) = 32),
   filename text NOT NULL CHECK (char_length(filename) BETWEEN 1 AND 255),
   mime text NOT NULL CHECK (mime IN ('application/pdf', 'image/jpeg', 'image/png', 'image/heic')),
-  bytes bytea NOT NULL CHECK (octet_length(bytes) BETWEEN 1 AND 10485760)
+  bytes bytea NOT NULL CHECK (octet_length(bytes) BETWEEN 1 AND 10485760),
+  PRIMARY KEY (token_hash, id)
 );
 CREATE INDEX published_files_token_hash ON published_files (token_hash);
 

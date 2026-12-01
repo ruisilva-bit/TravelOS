@@ -550,16 +550,8 @@ const readSlice = async (
              ORDER BY "createdAt", "id"
           `.execute(database)
   ).rows;
-  if (
-    customer === null ||
-    customerPerson === null ||
-    traveller === null ||
-    flights.length === 0 ||
-    accommodations.length === 0 ||
-    reservations.length === 0 ||
-    supplierCosts.length === 0
-  ) {
-    throw new Error("M1 Trip slice is incomplete or violates its relational invariants");
+  if (customer === null || customerPerson === null || traveller === null) {
+    throw new Error("Trip slice is incomplete or violates its relational invariants");
   }
   const links = (
     await sql<LinkRow>`

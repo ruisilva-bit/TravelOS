@@ -314,7 +314,12 @@ const makeHarness = (
     sessionResolver,
   });
   const rawWorkspace = Object.assign(
-    { trip: slice.trip, flights: slice.flights, accommodations: slice.accommodations },
+    {
+      trip: slice.trip,
+      reservations: [],
+      flights: slice.flights,
+      accommodations: slice.accommodations,
+    },
     {
       person: slice.person,
       customer: slice.customer,
@@ -707,6 +712,7 @@ describe("Admin Trip workspace V1 routes", () => {
         workspaceRevision: "1",
         lockVersion: "9007199254740993",
       },
+      reservations: [],
       flights: [],
       accommodations: [],
     });
@@ -790,7 +796,12 @@ describe("Admin Trip workspace V1 routes", () => {
       readonly flights: readonly Record<string, unknown>[];
       readonly accommodations: readonly Record<string, unknown>[];
     };
-    expect(Object.keys(body).toSorted()).toEqual(["accommodations", "flights", "trip"]);
+    expect(Object.keys(body).toSorted()).toEqual([
+      "accommodations",
+      "flights",
+      "reservations",
+      "trip",
+    ]);
     expect(Object.keys(body.trip).toSorted()).toEqual([
       "agencyId",
       "endDate",

@@ -520,17 +520,18 @@ describe.sequential("gateway events, push queue and status (0011)", () => {
     expect(comments).toEqual([{ body: "Gostaria de um hotel mais perto do centro" }]);
   });
 
-  it("leaves TRAVELLER_DATA events remote, untouched", async () => {
+  it("handles a TRAVELLER_DATA event for a proposal that was not accepted as a refusal and removes it", async () => {
     const leadId = await seedLead("Cliente Viajantes");
     const { token } = await sendPoisonedQuote(leadId);
     const local = createPostgresGatewayLocal(localPersistence);
     await insertEvent(token, "TRAVELLER_DATA", { travellers: [] }, new Date().toISOString());
-    await runGatewaySync({ remote, local }, nextNow());
+    const result = await runGatewaySync({ remote, local }, nextNow());
+    expect(result).toMatchObject({ refusedEvents: 1, errors: 0 });
     const rows = await supabase.query(
       `SELECT 1 FROM public_events WHERE kind = 'TRAVELLER_DATA' AND token_hash = decode($1, 'hex')`,
       [hashHex(token)],
     );
-    expect(rows.rowCount).toBe(1);
+    expect(rows.rowCount).toBe(0);
   });
 
   it("remote never receives INTERNAL_ONLY fields, and a revoked link is removed", async () => {

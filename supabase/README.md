@@ -45,6 +45,20 @@ O servidor CT200 nunca fica exposto; fala com o Supabase só pelo utilizador de 
   voltam à fila na primeira corrida bem-sucedida depois de falhas. Linhas recolhidas que falham localmente 10 vezes
   ficam no Supabase, são ignoradas e contam no estado.
 
+## Dados dos viajantes, documentos e documentação da viagem (Tarefa 10b)
+
+- O worker recolhe os eventos `TRAVELLER_DATA` (atualiza ou cria as pessoas do pedido) e depois os `upload_blobs`:
+  valida o tipo pelos primeiros bytes, cifra o ficheiro (AES-256-GCM) no disco do CT200 e só então apaga a linha no
+  Supabase. Um ficheiro cujo viajante ainda não tem dados fica no Supabase até os dados chegarem (a limpeza dos 30 dias
+  aplica-se). O estado do gateway mostra quantos uploads esperam e a idade do mais antigo.
+- A chave vem da credencial systemd `document-key` (32 bytes em bruto ou base64). Sem chave, a recolha de uploads
+  pára com o erro `DOCUMENT_KEY_MISSING` no estado e nada é apagado. Pasta dos ficheiros: `TRAVELOS_DOCUMENTS_DIR`
+  (por omissão `/var/lib/travelos/documents`).
+- Documentação da viagem: o CT200 publica `public_documents` com `kind = 'TRIP_DOCS'` e o payload
+  `{schemaVersion: 1, trip: {title, startDate, endDate, items: [{title, description}]}, files: [{id, filename, mime, sizeBytes}]}`
+  e os ficheiros em `published_files` (a chave é `(token_hash, id)`: o mesmo documento pode estar em vários links).
+  Revogar o link apaga a página e os ficheiros.
+
 ## Ficheiros
 
 - `migrations/0001_exchange.sql`: tabelas, permissões, políticas RLS e a função de limpeza.

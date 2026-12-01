@@ -1,13 +1,17 @@
 import {
   ADMIN_IDEMPOTENCY_KEY_HEADER,
-  AdminAcceptanceMessageV1QuerySchema,
   AdminAgencyProfileV1ResponseSchema,
   AdminReadyMessageV1ResponseSchema,
   AdminReservationConfirmRequestSchema,
   AdminReservationResponseSchema,
   AdminReservationUnconfirmRequestSchema,
   AdminAgencyProfileV1UpdateRequestSchema,
+  AdminDocumentMetaV1Schema,
   AdminGatewayRetryV1ResponseSchema,
+  AdminLeadTravellersV1ResponseSchema,
+  AdminTripDocsPublishV1ResponseSchema,
+  AdminTripDocsUnpublishV1ResponseSchema,
+  AdminTripDocumentsV1ResponseSchema,
   AdminGatewayStatusV1ResponseSchema,
   AdminIdempotencyKeySchema,
   AdminCustomerCreateV1RequestSchema,
@@ -53,7 +57,12 @@ import {
   type AdminCustomerRolesV1Request,
   type AdminAgencyProfileV1Response,
   type AdminAgencyProfileV1UpdateRequest,
+  type AdminDocumentMetaV1,
   type AdminGatewayRetryV1Response,
+  type AdminLeadTravellersV1Response,
+  type AdminTripDocsPublishV1Response,
+  type AdminTripDocsUnpublishV1Response,
+  type AdminTripDocumentsV1Response,
   type AdminGatewayStatusV1Response,
   type AdminCustomerUpdateV1Request,
   type AdminPersonCreateV1Request,
@@ -732,24 +741,99 @@ export const markAdminLeadDepositNotReceived = (leadId: string): Promise<{ reado
     AdminPipelineOkV1ResponseSchema,
   );
 
-/** Ready message after acceptance; the traveller-data link is passed back only when the agent has it. */
-export const getAdminAcceptanceMessage = (leadId: string, travellerDataUrl?: string) => {
-  const query = AdminAcceptanceMessageV1QuerySchema.parse(
-    travellerDataUrl === undefined ? {} : { travellerDataUrl },
-  );
-  const search =
-    query.travellerDataUrl === undefined
-      ? ""
-      : `?travellerDataUrl=${encodeURIComponent(query.travellerDataUrl)}`;
+/**
+ * Ready message after acceptance. Each call mints a fresh customer link to the accepted proposal (raw links are
+ * never stored), so call it when the agent asks for the message, not on every render.
+ */
+export const getAdminAcceptanceMessage = (leadId: string) =>
+  getJson(leadResourcePath(leadId, "/messages/acceptance"), AdminReadyMessageV1ResponseSchema);
+
+/**
+ * Ready message with the trip documents link; answers 409 until the documents are published. Mints a fresh
+ * link on each call.
+ */
+export const getAdminTripDocsMessage = (leadId: string) =>
+  getJson(leadResourcePath(leadId, "/messages/trip-docs"), AdminReadyMessageV1ResponseSchema);
+
+/** Travellers of a Lead with their documents. Needs traveller.view_sensitive (403 otherwise). */
+export const getAdminLeadTravellers = (leadId: string): Promise<AdminLeadTravellersV1Response> =>
+  getJson(leadResourcePath(leadId, "/travellers"), AdminLeadTravellersV1ResponseSchema);
+
+/** Download URL of a traveller document (an attachment; open it in a new tab). */
+export const adminPersonDocumentUrl = (documentId: string): string => {
+  const parsed = AdminOpaqueIdSchema.safeParse(documentId);
+  if (!parsed.success) throw new AdminApiError("INVALID_REQUEST");
+  return `/api/admin/documents/${encodeURIComponent(parsed.data)}/download`;
+};
+
+export const getAdminTripDocuments = (tripId: string): Promise<AdminTripDocumentsV1Response> =>
+  getJson(tripResourcePath(tripId, "documents"), AdminTripDocumentsV1ResponseSchema);
+
+export const adminTripDocumentUrl = (tripId: string, documentId: string): string => {
+  const parsed = AdminOpaqueIdSchema.safeParse(documentId);
+  if (!parsed.success) throw new AdminApiError("INVALID_REQUEST");
+  return tripResourcePath(tripId, `documents/${encodeURIComponent(parsed.data)}/download`);
+};
+
+/** Uploads one PDF, JPEG or PNG (at most 10 MB) as the raw request body. */
+export const uploadAdminTripDocument = async (
+  tripId: string,
+  file: File,
+): Promise<AdminDocumentMetaV1> => {
+  const query = new URLSearchParams({ filename: file.name });
+  let response: Response;
+  try {
+    response = await fetch(`${tripResourcePath(tripId, "documents")}?${query.toString()}`, {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { accept: "application/json", "content-type": file.type },
+      body: file,
+    });
+  } catch {
+    throw new AdminApiError("NETWORK_FAILURE");
+  }
+  if (!response.ok) throw await errorForResponse(response);
+  const parsed = AdminDocumentMetaV1Schema.safeParse(await response.json().catch(() => null));
+  if (!parsed.success) throw new AdminApiError("INVALID_RESPONSE", response.status);
+  return parsed.data;
+};
+
+export const deleteAdminTripDocument = async (
+  tripId: string,
+  documentId: string,
+): Promise<{ readonly ok: true }> => {
+  const parsed = AdminOpaqueIdSchema.safeParse(documentId);
+  if (!parsed.success) throw new AdminApiError("INVALID_REQUEST");
   return getJson(
-    `${leadResourcePath(leadId, "/messages/acceptance")}${search}`,
-    AdminReadyMessageV1ResponseSchema,
+    tripResourcePath(tripId, `documents/${encodeURIComponent(parsed.data)}`),
+    AdminPipelineOkV1ResponseSchema,
+    "DELETE",
   );
 };
 
-/** Ready message with the trip documents link; answers 409 until the documents are published. */
-export const getAdminTripDocsMessage = (leadId: string) =>
-  getJson(leadResourcePath(leadId, "/messages/trip-docs"), AdminReadyMessageV1ResponseSchema);
+/** Publishes the trip documents: the answer carries the one-time link and the ready message. */
+export const publishAdminTripDocuments = (
+  tripId: string,
+): Promise<AdminTripDocsPublishV1Response> =>
+  sendJson(
+    tripResourcePath(tripId, "documents/publish"),
+    "POST",
+    {},
+    noBody,
+    AdminTripDocsPublishV1ResponseSchema,
+  );
+
+export const unpublishAdminTripDocuments = (
+  tripId: string,
+): Promise<AdminTripDocsUnpublishV1Response> =>
+  sendJson(
+    tripResourcePath(tripId, "documents/unpublish"),
+    "POST",
+    {},
+    noBody,
+    AdminTripDocsUnpublishV1ResponseSchema,
+  );
 
 export const addAdminPerson = (
   customerId: string,

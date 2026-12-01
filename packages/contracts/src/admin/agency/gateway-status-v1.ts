@@ -5,10 +5,22 @@ export const AdminGatewayStatusV1ResponseSchema = z
   .object({
     enabled: z.boolean(),
     lastSuccessAt: z.string().nullable(),
-    lastError: z.enum(["REMOTE_UNAVAILABLE", "REMOTE_REJECTED", "LOCAL_UNAVAILABLE"]).optional(),
+    lastError: z
+      .enum([
+        "REMOTE_UNAVAILABLE",
+        "REMOTE_REJECTED",
+        "LOCAL_UNAVAILABLE",
+        // The document key cannot be read: customer uploads wait on the website until it can.
+        "DOCUMENT_KEY_MISSING",
+      ])
+      .optional(),
     pendingPush: z.number().int().min(0),
     deadLetters: z.number().int().min(0),
     oldestDeadLetterAgeSeconds: z.number().int().min(0).nullable(),
+    /** Customer uploads still waiting on the website. The website purges them after 30 days. */
+    pendingUploads: z.number().int().min(0),
+    /** Age of the oldest waiting upload in seconds, or null. Warn well before 30 days (2592000 s). */
+    oldestUploadAgeSeconds: z.number().int().min(0).nullable(),
   })
   .strict();
 

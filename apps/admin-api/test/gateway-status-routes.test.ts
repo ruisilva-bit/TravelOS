@@ -77,6 +77,8 @@ describe("GET /api/admin/gateway/status", () => {
       pendingPush: 2,
       deadLetters: 1,
       oldestDeadLetterAgeSeconds: 3600,
+      pendingUploads: 4,
+      oldestUploadAgeSeconds: 2_400_000,
     }));
     const response = await harness({ getStatus, retryDeadLetters: vi.fn() }).invoke();
     expect(response?.statusCode).toBe(200);
@@ -87,6 +89,8 @@ describe("GET /api/admin/gateway/status", () => {
       pendingPush: 2,
       deadLetters: 1,
       oldestDeadLetterAgeSeconds: 3600,
+      pendingUploads: 4,
+      oldestUploadAgeSeconds: 2_400_000,
     });
     expect(getStatus).toHaveBeenCalledWith("session=opaque");
   });

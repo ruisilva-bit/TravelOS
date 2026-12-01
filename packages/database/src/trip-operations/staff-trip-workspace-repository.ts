@@ -264,6 +264,37 @@ const readAccommodations = async (
   return result.rows.map(mapAccommodationRow);
 };
 
+const readReservations = async (
+  database: Kysely<DatabaseShape>,
+  agencyId: OpaqueId,
+  tripId: OpaqueId,
+): Promise<TripWorkspace["reservations"]> => {
+  const result = await sql<{
+    readonly id: string;
+    readonly state: TripWorkspace["reservations"][number]["state"];
+    readonly supplierName: string;
+    readonly supplierReference: string;
+    readonly lockVersion: string;
+  }>`
+    SELECT reservation."id"::text AS "id", reservation."state", reservation."supplierName",
+           reservation."supplierReference", reservation."lockVersion"::text AS "lockVersion"
+      FROM "trip_ops"."reservation" AS reservation
+     WHERE reservation."agencyId" = ${agencyId}::uuid AND reservation."tripId" = ${tripId}::uuid
+     ORDER BY reservation."createdAt", reservation."id"
+     LIMIT 501
+  `.execute(database);
+  if (result.rows.length > 500) {
+    throw new Error("Trip workspace exceeds the supported 500-reservation read bound");
+  }
+  return result.rows.map((row) => ({
+    id: asOpaqueId(row.id),
+    state: row.state,
+    supplierName: row.supplierName,
+    supplierReference: row.supplierReference,
+    lockVersion: BigInt(row.lockVersion),
+  }));
+};
+
 export const readTripWorkspace = async (
   database: Kysely<DatabaseShape>,
   agencyId: OpaqueId,
@@ -271,11 +302,12 @@ export const readTripWorkspace = async (
 ): Promise<TripWorkspace | null> => {
   const trip = await readTripRow(database, agencyId, tripId);
   if (trip === null) return null;
-  const [flights, accommodations] = await Promise.all([
+  const [flights, accommodations, reservations] = await Promise.all([
     readFlights(database, agencyId, tripId),
     readAccommodations(database, agencyId, tripId),
+    readReservations(database, agencyId, tripId),
   ]);
-  return { trip: mapTripRow(trip), flights, accommodations };
+  return { trip: mapTripRow(trip), reservations, flights, accommodations };
 };
 
 const validateListInput = (limit: number, cursor: OpaqueId | null): void => {

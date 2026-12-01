@@ -64,6 +64,7 @@ const trip = {
 
 const workspace = {
   trip,
+  reservations: [],
   flights: [
     {
       id: flightId,
@@ -515,6 +516,7 @@ describe("Admin Web", () => {
         workspaceRevision: "1",
         lockVersion: "1",
       },
+      reservations: [],
       flights: [],
       accommodations: [],
     };

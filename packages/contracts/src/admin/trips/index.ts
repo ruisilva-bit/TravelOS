@@ -10,6 +10,7 @@ export {
 export {
   AdminTripWorkspaceListV1QuerySchema,
   AdminTripWorkspaceListV1ResponseSchema,
+  AdminTripWorkspaceReservationSchema,
   AdminTripWorkspaceV1ResponseSchema,
   type AdminTripWorkspaceListV1Query,
   type AdminTripWorkspaceListV1Response,

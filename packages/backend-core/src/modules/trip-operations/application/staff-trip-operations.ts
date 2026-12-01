@@ -125,13 +125,13 @@ const INTERNAL_NOTE_EDIT_PERMISSIONS = Object.freeze([
   "finance.manage_costs",
 ] as const satisfies readonly StaffPermissionId[]);
 
-/** Fixed policy per operation; persistence adapters enforce it independently of caller input. */
 /** Reservation confirmation changes the trip's supplier bookings, so it needs trip editing. */
 const RESERVATION_CONFIRM_PERMISSIONS = Object.freeze([
   ...COMPOSITE_READ_PERMISSIONS,
   "trip.edit",
 ] as const satisfies readonly StaffPermissionId[]);
 
+/** Fixed policy per operation; persistence adapters enforce it independently of caller input. */
 export const OPERATION_PERMISSION_REQUIREMENTS = Object.freeze({
   CREATE: CREATE_PERMISSIONS,
   WORKSPACE_CREATE: TRIP_WORKSPACE_CREATE_PERMISSIONS,

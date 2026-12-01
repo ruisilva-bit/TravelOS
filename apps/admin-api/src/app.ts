@@ -65,6 +65,11 @@ export const createAdminApi = async (
     createAdminOriginValidationMiddleware(options.auth?.policy.canonicalOrigin ?? null),
   );
   application.useBodyParser("json");
+  // Trip documents arrive as the raw file (PDF, JPEG or PNG, at most 10 MB), never as JSON or base64.
+  application.useBodyParser("raw", {
+    type: ["application/pdf", "image/jpeg", "image/png"],
+    limit: "10mb",
+  });
   if (options.publicShare !== undefined) {
     registerPublicShareRoutes(
       application.getHttpAdapter().getInstance() as Parameters<typeof registerPublicShareRoutes>[0],

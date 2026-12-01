@@ -56,8 +56,8 @@ export interface PipelineStore {
   /** True when the trip has reservations and every one is CONFIRMED with a supplier reference. */
   tripReservationsConfirmed(agencyId: OpaqueId, tripId: OpaqueId): Promise<boolean>;
   /**
-   * Whether every traveller of the linked trip has supplied their data. Task 10 captures that data.
-   * TODO(Task 10): replace the constant false with the real check. Until then READY_FOR_BOOKING never fires.
+   * Whether every expected traveller of the Lead has supplied their data and at least one document
+   * (adults plus children of the accepted quote, else of the Lead, else one traveller).
    */
   travellerDataComplete(agencyId: OpaqueId, leadId: OpaqueId): Promise<boolean>;
 }

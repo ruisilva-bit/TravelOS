@@ -3,7 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { readSystemdCredentialText, systemdCredentialFileNameFor } from "../src/index.js";
+import {
+  readSystemdCredentialBytes,
+  readSystemdCredentialText,
+  systemdCredentialFileNameFor,
+} from "../src/index.js";
 
 let temporaryDirectory: string | undefined;
 
@@ -30,6 +34,17 @@ describe("systemd credential references", () => {
         credentialDirectory: temporaryDirectory,
       }),
     ).resolves.toBe("opaque-test-material");
+  });
+
+  it("reads raw credential bytes without text decoding", async () => {
+    temporaryDirectory = await mkdtemp(join(tmpdir(), "travelos-config-test-"));
+    const key = Uint8Array.from({ length: 32 }, (_, index) => (index * 37 + 200) % 256);
+    await writeFile(join(temporaryDirectory, "document-key"), key);
+
+    const bytes = await readSystemdCredentialBytes("systemd-credential:document-key", {
+      credentialDirectory: temporaryDirectory,
+    });
+    expect(Array.from(bytes)).toEqual(Array.from(key));
   });
 
   it("rejects a relative credential directory", async () => {

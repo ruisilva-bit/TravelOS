@@ -1,4 +1,5 @@
 import { registerAdminAgencyRoutes } from "./agency-routes.js";
+import { registerAdminDocumentRoutes } from "./document-routes.js";
 import { registerAdminFormRoutes } from "./form-routes.js";
 import { registerAdminCrmRoutes } from "./crm-routes.js";
 import { registerAdminItineraryRoutes } from "./itinerary-routes.js";
@@ -29,4 +30,5 @@ export const registerAdminRoutes = (
   registerAdminAgencyRoutes(application, options);
   registerAdminFormRoutes(application, options);
   registerAdminPostAcceptanceRoutes(application, options);
+  registerAdminDocumentRoutes(application, options);
 };

@@ -601,6 +601,8 @@ describe("gateway status", () => {
       pendingPush: 3,
       deadLetterCount: 0,
       oldestDeadLetterAgeSeconds: null,
+      pendingUploads: 0,
+      oldestUploadAgeSeconds: null,
     });
     expect(status).toEqual({
       enabled: true,
@@ -608,6 +610,8 @@ describe("gateway status", () => {
       pendingPush: 3,
       deadLetters: 0,
       oldestDeadLetterAgeSeconds: null,
+      pendingUploads: 0,
+      oldestUploadAgeSeconds: null,
     });
   });
 
@@ -619,6 +623,8 @@ describe("gateway status", () => {
         pendingPush: 0,
         deadLetterCount: 2,
         oldestDeadLetterAgeSeconds: 172_800,
+        pendingUploads: 5,
+        oldestUploadAgeSeconds: 2_500_000,
       }),
     ).toEqual({
       enabled: true,
@@ -627,6 +633,8 @@ describe("gateway status", () => {
       pendingPush: 0,
       deadLetters: 2,
       oldestDeadLetterAgeSeconds: 172_800,
+      pendingUploads: 5,
+      oldestUploadAgeSeconds: 2_500_000,
     });
     expect(toGatewayStatus(false, null)).toEqual({
       enabled: false,
@@ -634,6 +642,8 @@ describe("gateway status", () => {
       pendingPush: 0,
       deadLetters: 0,
       oldestDeadLetterAgeSeconds: null,
+      pendingUploads: 0,
+      oldestUploadAgeSeconds: null,
     });
   });
 });

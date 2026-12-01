@@ -123,3 +123,30 @@ describe("buildWhatsappLink", () => {
     expect(buildWhatsappLink(null, "x")).toBe("https://wa.me/?text=x");
   });
 });
+
+describe("accepted amounts from the snapshot", () => {
+  const snapshot = (deposit: unknown) => ({
+    totals: {
+      pvpFinal: { minorUnits: "90000", currency: "EUR", scale: 2 },
+      deposit,
+      balanceDueDate: "2029-08-01",
+    },
+  });
+
+  it("keeps a deposit in the same currency and scale, and drops one that differs", async () => {
+    const { acceptedAmountsFromSnapshot } = await import("../../src/index.js");
+    expect(
+      acceptedAmountsFromSnapshot(snapshot({ minorUnits: "30000", currency: "EUR", scale: 2 }))
+        ?.depositMinor,
+    ).toBe(30000n);
+    // A deposit in another currency or scale cannot be subtracted from the total: it is treated as unknown.
+    expect(
+      acceptedAmountsFromSnapshot(snapshot({ minorUnits: "30000", currency: "USD", scale: 2 }))
+        ?.depositMinor,
+    ).toBeNull();
+    expect(
+      acceptedAmountsFromSnapshot(snapshot({ minorUnits: "300", currency: "EUR", scale: 0 }))
+        ?.depositMinor,
+    ).toBeNull();
+  });
+});

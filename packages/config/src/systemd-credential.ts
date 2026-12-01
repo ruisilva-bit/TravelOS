@@ -15,14 +15,10 @@ export const systemdCredentialFileNameFor = (reference: CredentialReferenceId): 
   return parsed.slice(credentialReferencePrefix.length);
 };
 
-/**
- * Reads process-scoped systemd credential material without exposing it in configuration or logs.
- * The credential reference is constrained to one filename segment before filesystem resolution.
- */
-export const readSystemdCredentialText = async (
+const credentialPathFor = (
   reference: CredentialReferenceId,
-  options: SystemdCredentialReadOptions = {},
-): Promise<string> => {
+  options: SystemdCredentialReadOptions,
+): string => {
   const directory = options.credentialDirectory ?? process.env["CREDENTIALS_DIRECTORY"];
   if (directory === undefined || directory.length === 0 || !isAbsolute(directory)) {
     throw new Error("A systemd-injected absolute CREDENTIALS_DIRECTORY is required");
@@ -33,5 +29,20 @@ export const readSystemdCredentialText = async (
   if (dirname(credentialPath) !== root) {
     throw new Error("Systemd credential reference resolved outside its credential directory");
   }
-  return readFile(credentialPath, "utf8");
+  return credentialPath;
 };
+
+/**
+ * Reads process-scoped systemd credential material without exposing it in configuration or logs.
+ * The credential reference is constrained to one filename segment before filesystem resolution.
+ */
+export const readSystemdCredentialText = async (
+  reference: CredentialReferenceId,
+  options: SystemdCredentialReadOptions = {},
+): Promise<string> => readFile(credentialPathFor(reference, options), "utf8");
+
+/** Same resolution as the text reader, for binary material such as a raw 32-byte key. */
+export const readSystemdCredentialBytes = async (
+  reference: CredentialReferenceId,
+  options: SystemdCredentialReadOptions = {},
+): Promise<Uint8Array> => new Uint8Array(await readFile(credentialPathFor(reference, options)));

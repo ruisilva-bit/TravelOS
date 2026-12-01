@@ -8,6 +8,9 @@ import {
   ShareLinkInputError,
   ShareLinkNotFoundError,
   ReadyMessageConflictError,
+  DocumentIntegrityError,
+  DocumentStoreUnavailableError,
+  TripDocumentError,
   ReservationStateError,
   TripNotFoundError,
   IdempotencyConflictError,
@@ -30,6 +33,7 @@ import {
   type StaffAgencyProfileOperations,
   type StaffGatewayStatusOperations,
   type StaffReadyMessageOperations,
+  type StaffDocumentOperations,
   type StaffRequestFormOperations,
   QuoteNotFoundError,
   QuoteStaleError,
@@ -89,6 +93,7 @@ export interface AdminRouteOptions {
   readonly gatewayStatusOperations?: StaffGatewayStatusOperations;
   readonly formOperations?: StaffRequestFormOperations;
   readonly readyMessageOperations?: StaffReadyMessageOperations;
+  readonly documentOperations?: StaffDocumentOperations;
 }
 
 /** Admin route policy: URL, Host, Authorization, X-Forwarded-Host and (when required) Origin. */
@@ -201,6 +206,26 @@ export const runHandler = (
       return;
     }
     if (error instanceof ReservationStateError) {
+      send(response, 409, { error: error.code });
+      return;
+    }
+    if (error instanceof DocumentIntegrityError) {
+      // A damaged or changed file: no bytes, no detail.
+      send(response, 500, { error: error.code });
+      return;
+    }
+    if (error instanceof DocumentStoreUnavailableError) {
+      send(response, 503, { error: error.code });
+      return;
+    }
+    if (error instanceof TripDocumentError) {
+      if (error.code === "INVALID_FILE") {
+        send(response, error.reason === "TOO_LARGE" ? 413 : 422, {
+          error: error.code,
+          reason: error.reason,
+        });
+        return;
+      }
       send(response, 409, { error: error.code });
       return;
     }

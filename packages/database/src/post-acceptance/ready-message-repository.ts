@@ -1,14 +1,20 @@
 import {
-  READY_MESSAGE_PERMISSIONS,
+  ACCEPTANCE_MESSAGE_PERMISSIONS,
+  TRIP_DOCS_MESSAGE_PERMISSIONS,
+  asOpaqueId,
+  generateShareToken,
   type OpaqueId,
   type ReadyMessageRepository,
   type ReadyMessageSource,
+  type ShareTokenCryptoPort,
   type StaffAuthorizationOperationProof,
 } from "@travelos/backend-core";
 import { sql, type Kysely } from "kysely";
 
 import type { PostgresPersistence } from "../postgres/postgres-persistence.js";
 import { assertStaffAuthorizationInTransaction } from "../trip-operations/operational-slice-repository.js";
+import { insertTripDocsLink } from "../documents/trip-docs-links.js";
+import { createUuidV7 } from "../uuidv7.js";
 
 type DatabaseShape = Record<string, never>;
 
@@ -84,23 +90,70 @@ const readSource = async (
   };
 };
 
+export interface ReadyMessageRepositoryOptions {
+  readonly shareTokens: ShareTokenCryptoPort;
+  /** LAN origin of the admin host: `<origin>/v/<token>` is the proposal page staff can always open. */
+  readonly lanBaseUrl: string;
+  /** Website origin when the gateway is on and its credential loads: `<origin>/p/#<token>`. */
+  readonly gatewayPublicBaseUrl?: string;
+}
+
+/** Days a link minted for a message stays valid. */
+const ACCEPTANCE_LINK_DAYS = 90;
+
 /**
- * Reads for the ready messages, inside the caller's permissions. Trip documents are not published yet
- * (Task 10b), so no documents link exists and the trip-docs message answers 409 until it does.
+ * Reads for the ready messages, inside the caller's permissions. Raw share tokens are never stored, so a link
+ * that has to appear in a message is minted when the message is prepared (and is shown only there).
  */
 export const createPostgresReadyMessageRepository = (
   persistence: PostgresPersistence<DatabaseShape>,
+  options: ReadyMessageRepositoryOptions,
 ): ReadyMessageRepository => ({
-  async readSource(agencyId, leadId, authorization: StaffAuthorizationOperationProof) {
+  async readSource(agencyId, leadId, authorization: StaffAuthorizationOperationProof, permissions) {
+    return persistence.transaction.runInTransaction(async (context) =>
+      persistence.withTransactionContext(context, async (database) => {
+        await assertStaffAuthorizationInTransaction(database, authorization, agencyId, permissions);
+        return readSource(database, agencyId, leadId);
+      }),
+    );
+  },
+
+  async mintAcceptanceLink(agencyId, leadId, authorization: StaffAuthorizationOperationProof) {
     return persistence.transaction.runInTransaction(async (context) =>
       persistence.withTransactionContext(context, async (database) => {
         await assertStaffAuthorizationInTransaction(
           database,
           authorization,
           agencyId,
-          READY_MESSAGE_PERMISSIONS,
+          ACCEPTANCE_MESSAGE_PERMISSIONS,
         );
-        return readSource(database, agencyId, leadId);
+        // The newest accepted version of the Lead: customers follow the link to the accepted proposal.
+        const accepted = (
+          await sql<{ readonly quoteId: string; readonly versionId: string }>`
+            SELECT quote.id::text AS "quoteId", version.id::text AS "versionId"
+              FROM "sales"."quote_acceptance" AS acceptance
+              JOIN "sales"."quote_version" AS version
+                ON version.id = acceptance."versionId" AND version."agencyId" = acceptance."agencyId"
+              JOIN "sales"."quote" AS quote
+                ON quote.id = version."quoteId" AND quote."agencyId" = version."agencyId"
+             WHERE acceptance."agencyId" = ${agencyId}::uuid AND quote."leadId" = ${leadId}::uuid
+             ORDER BY acceptance."acceptedAt" DESC
+             LIMIT 1
+          `.execute(database)
+        ).rows[0];
+        if (accepted === undefined) return null;
+        const generated = generateShareToken(options.shareTokens);
+        const shareLinkId = createUuidV7();
+        await sql`
+          INSERT INTO "sales"."quote_share_link" ("shareLinkId", "agencyId", "quoteId", "versionId", "tokenHash",
+            "createdByStaffPrincipalId", "idempotencyKey", "expiresAt")
+          VALUES (${shareLinkId}::uuid, ${agencyId}::uuid, ${accepted.quoteId}::uuid, ${accepted.versionId}::uuid,
+            ${Buffer.from(generated.tokenHash)}, ${authorization.session.staffPrincipalId}, ${shareLinkId},
+            now() + make_interval(days => ${ACCEPTANCE_LINK_DAYS}))
+        `.execute(database);
+        return options.gatewayPublicBaseUrl === undefined
+          ? `${options.lanBaseUrl}/v/${generated.token}`
+          : `${options.gatewayPublicBaseUrl}/p/#${generated.token}`;
       }),
     );
   },
@@ -112,10 +165,29 @@ export const createPostgresReadyMessageRepository = (
           database,
           authorization,
           agencyId,
-          READY_MESSAGE_PERMISSIONS,
+          TRIP_DOCS_MESSAGE_PERMISSIONS,
         );
-        // TODO(Task 10b): return the published trip documents link for this Lead.
-        return null;
+        // Documents are only served by the website: without the gateway there is no page to link to.
+        if (options.gatewayPublicBaseUrl === undefined) return null;
+        const trip = (
+          await sql<{ readonly tripId: string }>`
+            SELECT DISTINCT quote."convertedTripId"::text AS "tripId"
+              FROM "sales"."quote" AS quote
+              JOIN "trip_ops"."trip_docs_link" AS link
+                ON link."tripId" = quote."convertedTripId" AND link."agencyId" = quote."agencyId"
+             WHERE quote."agencyId" = ${agencyId}::uuid AND quote."leadId" = ${leadId}::uuid
+               AND link."revokedAt" IS NULL AND link."expiresAt" > now()
+          `.execute(database)
+        ).rows[0];
+        if (trip === undefined) return null;
+        const created = await insertTripDocsLink(
+          database,
+          options.shareTokens,
+          agencyId,
+          asOpaqueId(trip.tripId),
+          authorization.session.staffPrincipalId,
+        );
+        return `${options.gatewayPublicBaseUrl}/p/#${created.token}`;
       }),
     );
   },

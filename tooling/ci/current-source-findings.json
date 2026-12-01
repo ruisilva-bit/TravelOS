@@ -409,6 +409,13 @@
       "rationale": "Test fixture uses a reserved example address; no real-person data."
     },
     {
+      "path": "packages/backend-core/test/post-acceptance/ready-messages.test.ts",
+      "rule": "email-address",
+      "lineSha256": "eb8b05c32d86c53d5160b91baab747cb9d93eee64736ffa1b26c18d51b35c6f1",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a reserved example address; no real-person data."
+    },
+    {
       "path": "packages/backend-core/test/quotes/staff-quote-operations.test.ts",
       "rule": "email-address",
       "lineSha256": "572f11c7d7136dd0830d4551ae98b2b44967d23dd25560d324e1e070fcfdb8ee",

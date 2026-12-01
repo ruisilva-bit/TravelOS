@@ -50,6 +50,23 @@ const outcomeOf = (rows: readonly { readonly result: string }[]): string => {
 };
 
 /**
+ * True when every expected traveller of the Lead has the required data and at least one document. One narrow
+ * function answers it for both runtimes (migration 0013): neither needs to read the traveller tables.
+ */
+const travellerDataComplete = async (
+  database: Kysely<DatabaseShape>,
+  agencyId: OpaqueId,
+  leadId: OpaqueId,
+): Promise<boolean> =>
+  first(
+    (
+      await sql<{ complete: boolean }>`
+        SELECT integration.lead_traveller_data_complete(${agencyId}::uuid, ${leadId}::uuid) AS "complete"
+      `.execute(database)
+    ).rows,
+  )?.complete === true;
+
+/**
  * The Admin runtime's store: reads the pipeline tables and changes stages only through
  * sales.move_lead_stage. Bound to the caller's transaction, so a hook commits with its change.
  */
@@ -168,10 +185,7 @@ export const createSqlPipelineStore = (database: Kysely<DatabaseShape>): Pipelin
     return counts !== null && counts.total > 0 && counts.total === counts.confirmed;
   },
 
-  // TODO(Task 10): traveller data arrives with Task 10. Until then the READY_FOR_BOOKING rule stays closed.
-  async travellerDataComplete() {
-    return false;
-  },
+  travellerDataComplete: (agencyId, leadId) => travellerDataComplete(database, agencyId, leadId),
 });
 
 /**
@@ -252,10 +266,7 @@ export const createWorkerPipelineStore = (database: Kysely<DatabaseShape>): Pipe
     throw new Error("The worker never evaluates trip reservations");
   },
 
-  // TODO(Task 10): see createSqlPipelineStore.
-  async travellerDataComplete() {
-    return false;
-  },
+  travellerDataComplete: (agencyId, leadId) => travellerDataComplete(database, agencyId, leadId),
 });
 
 /** The engine for an Agency, bound to the caller's transaction (the admin runtime's connection). */

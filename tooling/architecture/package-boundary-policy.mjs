@@ -120,7 +120,8 @@ export const architecturePolicy = {
       layer: "database-adapter",
       workspace: ["@travelos/backend-core", "@travelos/observability"],
       external: ["kysely", "pg"],
-      builtins: ["node:async_hooks", "node:crypto"],
+      // fs and path: the encrypted document store writes its files on the server's disk.
+      builtins: ["node:async_hooks", "node:crypto", "node:fs/promises", "node:path"],
       exports: ["."],
     }),
     unit({

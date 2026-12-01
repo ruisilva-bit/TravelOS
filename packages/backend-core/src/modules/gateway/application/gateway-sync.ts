@@ -6,7 +6,9 @@
 // Import and event handling are idempotent by the remote id, so a run that crashes between the local commit
 // and the remote delete handles the same row again without duplicating it.
 //
-// TRAVELLER_DATA events and upload blobs are not touched here (Task 10): they stay remote.
+// TRAVELLER_DATA events update the Lead's travellers; uploads are encrypted onto the local disk and then deleted
+// remotely. Without the document key (gateway enabled, key missing) the upload pull pauses with a status error and
+// nothing is dropped. Trip documentation is pushed with its decrypted files.
 // Logs and the recorded state carry counts and error kinds only, never submissions, comments or names.
 
 import type { StaffPermissionId } from "../../../staff-access/permission-registry.js";
@@ -14,6 +16,10 @@ import {
   authorizeOperation,
   type StaffAuthorizationDependencies,
 } from "../../trip-operations/application/staff-trip-operations.js";
+import {
+  DocumentStoreUnavailableError,
+  DOCUMENT_MAX_BYTES,
+} from "../../documents/domain/document-file.js";
 import {
   IntakeFormVersionNotFoundError,
   IntakeSubmissionError,
@@ -29,6 +35,8 @@ export const GATEWAY_PUSH_BATCH_SIZE = 20;
 export const GATEWAY_PUSH_MAX_ATTEMPTS = 48;
 /** A pulled row that failed locally this many times is dead-lettered and skipped. */
 export const GATEWAY_PULL_MAX_FAILURES = 10;
+/** Uploads handled per run. Their bytes travel, so the batch is smaller than for text rows. */
+export const GATEWAY_UPLOAD_BATCH_SIZE = 20;
 /** A run stops pulling and pushing after this long and records PARTIAL. */
 export const GATEWAY_RUN_MAX_MS = 45_000;
 /** A claimed push job is not handed out again for this long. */
@@ -37,7 +45,20 @@ export const GATEWAY_PUSH_LEASE_SECONDS = 120;
 export const GATEWAY_PURGE_INTERVAL_MS = 60 * 60 * 1000;
 
 /** Error kinds of a run: no driver messages, no payloads, no personal data. */
-export type GatewayErrorKind = "REMOTE_UNAVAILABLE" | "REMOTE_REJECTED" | "LOCAL_UNAVAILABLE";
+export type GatewayErrorKind =
+  | "REMOTE_UNAVAILABLE"
+  | "REMOTE_REJECTED"
+  | "LOCAL_UNAVAILABLE"
+  /** Gateway enabled but the document key cannot be read: uploads stay on the website until it can. */
+  | "DOCUMENT_KEY_MISSING";
+
+/** Thrown by the local document adapter when the document key is not available. */
+export class GatewayDocumentKeyError extends Error {
+  constructor() {
+    super("DOCUMENT_KEY_MISSING");
+    this.name = "GatewayDocumentKeyError";
+  }
+}
 
 /**
  * Thrown by the remote adapter when the website's database answered and refused the statement (constraint or
@@ -59,7 +80,12 @@ export type GatewayDeadLetterKind =
   | "MALFORMED_EVENT"
   | "UNSAFE_PAYLOAD"
   | "INVALID_DEFINITION"
+  | "UNKNOWN_LINK"
+  | "UPLOAD_REJECTED"
   | "LOCAL_FAILURES";
+
+/** The kinds of remote rows that can be dead-lettered. */
+export type GatewayRowKind = "SUBMISSION" | "EVENT" | "BLOB";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const HASH_PATTERN = /^[0-9a-f]{64}$/u;
@@ -73,7 +99,7 @@ export interface RemoteSubmission {
   readonly createdAt: string;
 }
 
-export type RemoteEventKind = "ACCEPT" | "REQUEST_CHANGES";
+export type RemoteEventKind = "ACCEPT" | "REQUEST_CHANGES" | "TRAVELLER_DATA";
 
 /** A client action from the public page. tokenHash is the 64-character hex of the link's SHA-256. */
 export interface RemoteEvent {
@@ -85,13 +111,49 @@ export interface RemoteEvent {
   readonly clickedAt: string;
 }
 
+/** A file published with a trip-documents page: served by the website as an attachment. */
+export interface RemoteFile {
+  readonly id: string;
+  readonly filename: string;
+  readonly mime: string;
+  readonly bytes: Uint8Array;
+}
+
 export interface RemoteDocument {
   readonly tokenHash: string;
-  /** The customer proposal (QuoteProposalV1). Only an allowlisted snapshot ever gets here. */
+  /** QUOTE (default): QuoteProposalV1. TRIP_DOCS: the allowlisted trip summary and file list. */
+  readonly kind?: "QUOTE" | "TRIP_DOCS";
+  /** Only an allowlisted snapshot ever gets here. */
   readonly payload: Readonly<Record<string, unknown>>;
   readonly latest: boolean;
   readonly expiresAt: string;
   readonly acceptedAt: string | null;
+  /** TRIP_DOCS only: the complete set of files for this page; files not listed are removed. */
+  readonly files?: readonly RemoteFile[];
+}
+
+/** An upload waiting on the website: metadata only, the bytes are fetched on demand. */
+export interface RemoteUpload {
+  readonly id: string;
+  readonly tokenHash: string;
+  readonly travellerIndex: number;
+  readonly filename: string;
+  readonly mime: string;
+  readonly sizeBytes: number;
+  readonly createdAt: string;
+}
+
+export interface RemoteUploadPort {
+  readonly list: (limit: number, skipIds: readonly string[]) => Promise<readonly RemoteUpload[]>;
+  /** Null when the row is already gone. */
+  readonly readBytes: (id: string) => Promise<Uint8Array | null>;
+  /** Called only after the local commit. */
+  readonly delete: (id: string) => Promise<void>;
+  /** Everything still waiting, for the purge alert. */
+  readonly backlog: () => Promise<{
+    readonly count: number;
+    readonly oldestCreatedAt: string | null;
+  }>;
 }
 
 export interface RemoteFormDefinition {
@@ -108,7 +170,7 @@ export interface GatewayRemotePort {
   ) => Promise<readonly RemoteSubmission[]>;
   /** Deletes one collected submission. Called only after its local import committed. */
   readonly deleteSubmission: (id: string) => Promise<void>;
-  /** ACCEPT and REQUEST_CHANGES only; TRAVELLER_DATA stays where it is. */
+  /** ACCEPT, REQUEST_CHANGES and TRAVELLER_DATA. */
   readonly listEvents: (
     limit: number,
     skipIds: readonly string[],
@@ -120,6 +182,8 @@ export interface GatewayRemotePort {
   readonly deleteFormDefinition: (slug: string) => Promise<void>;
   /** purge_stale_exchange(now) on the website database. */
   readonly purgeStale: (now: number) => Promise<void>;
+  /** Customer uploads. Absent in remotes that do not support them. */
+  readonly uploads?: RemoteUploadPort;
 }
 
 export interface GatewayRunRecord {
@@ -134,13 +198,14 @@ export type GatewayEventOutcome =
   | "ACCEPTED"
   | "CHANGES_RECORDED"
   | "ALREADY_ACCEPTED"
+  | "TRAVELLER_DATA_APPLIED"
   | "SUPERSEDED"
   | "UNAVAILABLE"
   | "INVALID";
 
 export interface GatewayPushJob {
   readonly id: string;
-  readonly kind: "QUOTE" | "FORM";
+  readonly kind: "QUOTE" | "FORM" | "TRIP_DOCS";
   readonly subjectId: string;
   /** Failed attempts so far. */
   readonly attempts: number;
@@ -165,6 +230,45 @@ export interface FormPushRow {
   readonly definition: unknown;
 }
 
+/** What the local side says about an upload before its bytes are fetched. */
+export type UploadTarget = "RECORDED" | "READY" | "PERSON_PENDING" | "UNKNOWN_LINK";
+export type UploadStoreOutcome =
+  "STORED" | "DUPLICATE" | "PERSON_PENDING" | "UNKNOWN_LINK" | "REJECTED";
+
+/** Collects customer uploads: encrypt on disk, record the metadata, in this order. */
+export interface GatewayDocumentPort {
+  /** Cheap check: is the blob stored already, is its traveller known, is its link known. */
+  readonly target: (upload: RemoteUpload) => Promise<UploadTarget>;
+  /**
+   * Validates the bytes (magic bytes, size), writes the encrypted file and records the metadata (and fires
+   * READY_FOR_BOOKING when this completes the Lead's data). Throws GatewayDocumentKeyError without a key.
+   */
+  readonly store: (upload: RemoteUpload, bytes: Uint8Array) => Promise<UploadStoreOutcome>;
+}
+
+/** One trip-documents push: links, the customer summary and the decrypted files. */
+export interface TripDocsPushContent {
+  readonly links: readonly {
+    readonly tokenHash: string;
+    readonly expiresAt: string;
+    readonly revokedAt: string | null;
+  }[];
+  /** Null when the trip no longer exists. */
+  readonly summary: {
+    readonly title: string;
+    readonly startDate: string;
+    readonly endDate: string;
+    readonly items: readonly { readonly title: string; readonly description: string }[];
+  } | null;
+  readonly files: readonly {
+    readonly id: string;
+    readonly filename: string;
+    readonly mime: string;
+    readonly sizeBytes: number;
+    readonly bytes: Uint8Array;
+  }[];
+}
+
 export interface GatewayLocalPort {
   /** The request form id for a website slug, or null when no single form has it. */
   readonly findFormIdBySlug: (slug: string) => Promise<string | null>;
@@ -172,14 +276,14 @@ export interface GatewayLocalPort {
   readonly importSubmission: (submission: IntakeSubmission) => Promise<ImportRequestResult>;
   readonly recordRun: (run: GatewayRunRecord) => Promise<void>;
   /** Remote ids already dead-lettered: they stay remote and are not fetched again. */
-  readonly deadLetterRefs: (kind: "SUBMISSION" | "EVENT") => Promise<readonly string[]>;
+  readonly deadLetterRefs: (kind: GatewayRowKind) => Promise<readonly string[]>;
   /**
    * Counts one local failure of a pulled row. Returns true when it reached the limit and is now a dead letter
    * (it stays remote and is skipped from then on).
    */
-  readonly recordPullFailure: (kind: "SUBMISSION" | "EVENT", ref: string) => Promise<boolean>;
+  readonly recordPullFailure: (kind: GatewayRowKind, ref: string) => Promise<boolean>;
   readonly recordDeadLetter: (
-    kind: "SUBMISSION" | "EVENT",
+    kind: GatewayRowKind,
     ref: string,
     errorKind: GatewayDeadLetterKind,
   ) => Promise<void>;
@@ -188,6 +292,12 @@ export interface GatewayLocalPort {
   readonly claimPush: (now: number, limit: number) => Promise<readonly GatewayPushJob[]>;
   readonly readQuotePushRows: (quoteId: string) => Promise<readonly QuotePushRow[]>;
   readonly readFormPushRow: (formId: string) => Promise<FormPushRow | null>;
+  /** Customer uploads. Undefined: not supported; null: supported but the document key is missing. */
+  readonly documents?: GatewayDocumentPort | null;
+  /** Remembers how many uploads still wait on the website and the oldest one (purge alert). */
+  readonly recordPendingUploads?: (count: number, oldestCreatedAt: string | null) => Promise<void>;
+  /** Content of a trip-documents push. Throws GatewayDocumentKeyError without the document key. */
+  readonly readTripDocsPush?: (tripId: string) => Promise<TripDocsPushContent>;
   readonly completePush: (job: GatewayPushJob) => Promise<void>;
   readonly failPush: (
     job: GatewayPushJob,
@@ -410,6 +520,58 @@ export const publicFormDefinition = (
   return result;
 };
 
+const TRIP_DOCS_MAX_ITEMS = 100;
+const clip = (value: string, max: number): string =>
+  value.length > max ? value.slice(0, max) : value;
+
+/**
+ * The trip-documents page: one action per link. A revoked or expired link is removed (with its files); a live
+ * one gets the allowlisted summary (title, dates, customer-facing itinerary lines) and the file list. The
+ * payload is built key by key: nothing else of the trip (suppliers, costs, internal notes) is ever read.
+ */
+export const planTripDocsPush = (content: TripDocsPushContent, now: number): GatewayPushAction[] =>
+  content.links.map((link): GatewayPushAction => {
+    if (content.summary === null || link.revokedAt !== null || Date.parse(link.expiresAt) <= now) {
+      return { type: "DELETE_DOCUMENT", tokenHash: link.tokenHash };
+    }
+    if (!HASH_PATTERN.test(link.tokenHash)) throw new GatewayPermanentError("UNSAFE_PAYLOAD");
+    const { summary } = content;
+    return {
+      type: "PUT_DOCUMENT",
+      document: {
+        tokenHash: link.tokenHash,
+        kind: "TRIP_DOCS",
+        payload: {
+          schemaVersion: 1,
+          trip: {
+            title: clip(summary.title, 300),
+            startDate: summary.startDate,
+            endDate: summary.endDate,
+            items: summary.items.slice(0, TRIP_DOCS_MAX_ITEMS).map((item) => ({
+              title: clip(item.title, 300),
+              description: clip(item.description, 2000),
+            })),
+          },
+          files: content.files.map((file) => ({
+            id: file.id,
+            filename: file.filename,
+            mime: file.mime,
+            sizeBytes: file.sizeBytes,
+          })),
+        },
+        latest: true,
+        expiresAt: link.expiresAt,
+        acceptedAt: null,
+        files: content.files.map((file) => ({
+          id: file.id,
+          filename: file.filename,
+          mime: file.mime,
+          bytes: file.bytes,
+        })),
+      },
+    };
+  });
+
 export const planFormPush = (row: FormPushRow | null): GatewayPushAction[] => {
   if (row === null) return [];
   if (!row.isAccepting || row.latestVersion < 1 || row.definition === null) {
@@ -435,7 +597,7 @@ type RowOutcome = "IMPORTED" | "DEAD_LETTER" | "REMOTE_FAILED" | "LOCAL_FAILED";
 
 const deadLetter = async (
   local: GatewayLocalPort,
-  kind: "SUBMISSION" | "EVENT",
+  kind: GatewayRowKind,
   ref: string,
   errorKind: GatewayDeadLetterKind,
 ): Promise<RowOutcome> => {
@@ -450,7 +612,7 @@ const deadLetter = async (
 /** A local failure on a pulled row: counted, and past the limit the row becomes a dead letter. */
 const localFailure = async (
   local: GatewayLocalPort,
-  kind: "SUBMISSION" | "EVENT",
+  kind: GatewayRowKind,
   ref: string,
 ): Promise<RowOutcome> => {
   try {
@@ -531,9 +693,120 @@ const handleEvent = async (
   } catch {
     return "REMOTE_FAILED";
   }
-  return outcome === "ACCEPTED" || outcome === "CHANGES_RECORDED" || outcome === "DUPLICATE"
+  return outcome === "ACCEPTED" ||
+    outcome === "CHANGES_RECORDED" ||
+    outcome === "TRAVELLER_DATA_APPLIED" ||
+    outcome === "DUPLICATE"
     ? "IMPORTED"
     : "REFUSED";
+};
+
+interface UploadSummary {
+  stored: number;
+  errors: number;
+  deadLetters: number;
+  errorKind: GatewayErrorKind | null;
+}
+
+/**
+ * Collects customer uploads. Order per upload: ask whether it can be stored, fetch the bytes, store them
+ * (encrypted file, then the database row), and only then delete the remote row. An upload whose traveller data
+ * has not arrived yet stays on the website for a later run.
+ */
+const collectUploads = async (
+  { local }: GatewaySyncDependencies,
+  uploads: RemoteUploadPort,
+  documents: GatewayDocumentPort,
+  skip: readonly string[],
+  overTime: () => boolean,
+): Promise<UploadSummary> => {
+  const summary: UploadSummary = { stored: 0, errors: 0, deadLetters: 0, errorKind: null };
+  let rows: readonly RemoteUpload[];
+  try {
+    rows = await uploads.list(GATEWAY_UPLOAD_BATCH_SIZE, skip);
+  } catch {
+    return { ...summary, errors: 1, errorKind: "REMOTE_UNAVAILABLE" };
+  }
+  const note = (outcome: RowOutcome): void => {
+    if (outcome === "DEAD_LETTER") summary.deadLetters += 1;
+    else if (outcome === "REMOTE_FAILED" || outcome === "LOCAL_FAILED") {
+      summary.errors += 1;
+      if (summary.errorKind !== "REMOTE_UNAVAILABLE") {
+        summary.errorKind =
+          outcome === "REMOTE_FAILED" ? "REMOTE_UNAVAILABLE" : "LOCAL_UNAVAILABLE";
+      }
+    } else if (outcome === "IMPORTED") summary.stored += 1;
+  };
+  for (const upload of rows) {
+    if (overTime()) break;
+    if (
+      !UUID_PATTERN.test(upload.id) ||
+      !HASH_PATTERN.test(upload.tokenHash) ||
+      !Number.isInteger(upload.travellerIndex)
+    ) {
+      note(await deadLetter(local, "BLOB", upload.id.slice(0, 64), "MALFORMED_ID"));
+      continue;
+    }
+    if (upload.sizeBytes < 1 || upload.sizeBytes > DOCUMENT_MAX_BYTES) {
+      note(await deadLetter(local, "BLOB", upload.id, "UPLOAD_REJECTED"));
+      continue;
+    }
+    let target: UploadTarget;
+    try {
+      target = await documents.target(upload);
+    } catch {
+      note(await localFailure(local, "BLOB", upload.id));
+      continue;
+    }
+    if (target === "PERSON_PENDING") continue;
+    if (target === "UNKNOWN_LINK") {
+      note(await deadLetter(local, "BLOB", upload.id, "UNKNOWN_LINK"));
+      continue;
+    }
+    if (target === "READY") {
+      let bytes: Uint8Array | null;
+      try {
+        bytes = await uploads.readBytes(upload.id);
+      } catch {
+        note("REMOTE_FAILED");
+        continue;
+      }
+      if (bytes === null) continue;
+      let stored: UploadStoreOutcome;
+      try {
+        stored = await documents.store(upload, bytes);
+      } catch (error) {
+        if (
+          error instanceof GatewayDocumentKeyError ||
+          error instanceof DocumentStoreUnavailableError
+        ) {
+          summary.errors += 1;
+          summary.errorKind = "DOCUMENT_KEY_MISSING";
+          break;
+        }
+        note(await localFailure(local, "BLOB", upload.id));
+        continue;
+      }
+      if (stored === "PERSON_PENDING") continue;
+      if (stored === "UNKNOWN_LINK") {
+        note(await deadLetter(local, "BLOB", upload.id, "UNKNOWN_LINK"));
+        continue;
+      }
+      if (stored === "REJECTED") {
+        note(await deadLetter(local, "BLOB", upload.id, "UPLOAD_REJECTED"));
+        continue;
+      }
+    }
+    // Stored (now or before a crash): the local commit is done, so the remote row may go.
+    try {
+      await uploads.delete(upload.id);
+    } catch {
+      note("REMOTE_FAILED");
+      continue;
+    }
+    note("IMPORTED");
+  }
+  return summary;
 };
 
 const applyAction = async (remote: GatewayRemotePort, action: GatewayPushAction): Promise<void> => {
@@ -573,11 +846,25 @@ const pushQueue = async (
     if (overTime()) break;
     let actions: GatewayPushAction[];
     try {
-      actions =
-        job.kind === "QUOTE"
-          ? planQuotePush(await local.readQuotePushRows(job.subjectId), now)
-          : planFormPush(await local.readFormPushRow(job.subjectId));
+      if (job.kind === "QUOTE") {
+        actions = planQuotePush(await local.readQuotePushRows(job.subjectId), now);
+      } else if (job.kind === "FORM") {
+        actions = planFormPush(await local.readFormPushRow(job.subjectId));
+      } else {
+        if (local.readTripDocsPush === undefined)
+          throw new Error("Trip documents are not supported");
+        actions = planTripDocsPush(await local.readTripDocsPush(job.subjectId), now);
+      }
     } catch (error) {
+      if (
+        error instanceof GatewayDocumentKeyError ||
+        error instanceof DocumentStoreUnavailableError
+      ) {
+        // No key, no files: the job stays leased and comes back; the status says why.
+        summary.errors += 1;
+        summary.errorKind = "DOCUMENT_KEY_MISSING";
+        continue;
+      }
       if (error instanceof GatewayPermanentError) {
         try {
           await local.failPush(job, {
@@ -662,9 +949,13 @@ export const runGatewaySync = async (
 
   let skipSubmissions: readonly string[];
   let skipEvents: readonly string[];
+  let skipUploads: readonly string[] = [];
   try {
     skipSubmissions = await local.deadLetterRefs("SUBMISSION");
     skipEvents = await local.deadLetterRefs("EVENT");
+    if (remote.uploads !== undefined && local.documents !== undefined) {
+      skipUploads = await local.deadLetterRefs("BLOB");
+    }
   } catch {
     return fail("LOCAL_UNAVAILABLE", emptyResult);
   }
@@ -721,6 +1012,39 @@ export const runGatewaySync = async (
     if (outcome === "REFUSED") refusedEvents += 1;
   }
 
+  // Uploads. Without the document key nothing is fetched (and so nothing is lost); the status says why.
+  let blobs = 0;
+  if (remote.uploads !== undefined && local.documents !== undefined && !partial) {
+    if (local.documents === null) {
+      tally.errors += 1;
+      if (tally.errorKind !== "REMOTE_UNAVAILABLE") tally.errorKind = "DOCUMENT_KEY_MISSING";
+    } else {
+      const collected = await collectUploads(
+        dependencies,
+        remote.uploads,
+        local.documents,
+        skipUploads,
+        overTime,
+      );
+      blobs = collected.stored;
+      tally.errors += collected.errors;
+      tally.deadLetters += collected.deadLetters;
+      if (collected.errorKind !== null && tally.errorKind !== "REMOTE_UNAVAILABLE") {
+        tally.errorKind = collected.errorKind;
+      }
+    }
+    if (overTime()) partial = true;
+  }
+  // What is still waiting on the website, so the status can warn before the 30-day purge.
+  if (remote.uploads !== undefined && local.recordPendingUploads !== undefined) {
+    try {
+      const backlog = await remote.uploads.backlog();
+      await local.recordPendingUploads(backlog.count, backlog.oldestCreatedAt);
+    } catch {
+      // The numbers are informational: a failure here is not a failed run.
+    }
+  }
+
   const push = overTime()
     ? ({ pushed: 0, errors: 0, deadLetters: 0, errorKind: null } satisfies PushSummary)
     : await pushQueue(dependencies, now, overTime);
@@ -753,7 +1077,7 @@ export const runGatewaySync = async (
     pulledSubmissions: submissions,
     pulledEvents: handledEvents,
     refusedEvents,
-    pulledBlobs: 0,
+    pulledBlobs: blobs,
     pushed: push.pushed,
     errors: tally.errors,
     deadLetters: tally.deadLetters,
@@ -776,6 +1100,10 @@ export interface GatewayStatus {
   readonly deadLetters: number;
   /** Age in seconds of the oldest dead letter, or null: warn before the website purges at 30 days. */
   readonly oldestDeadLetterAgeSeconds: number | null;
+  /** Customer uploads still waiting on the website (not collected yet). */
+  readonly pendingUploads: number;
+  /** Age in seconds of the oldest of them, or null. The website purges uploads after 30 days. */
+  readonly oldestUploadAgeSeconds: number | null;
 }
 
 export interface GatewayStateRow {
@@ -784,6 +1112,8 @@ export interface GatewayStateRow {
   readonly pendingPush: number;
   readonly deadLetterCount: number;
   readonly oldestDeadLetterAgeSeconds: number | null;
+  readonly pendingUploads: number;
+  readonly oldestUploadAgeSeconds: number | null;
 }
 
 export const toGatewayStatus = (enabled: boolean, state: GatewayStateRow | null): GatewayStatus => {
@@ -793,6 +1123,8 @@ export const toGatewayStatus = (enabled: boolean, state: GatewayStateRow | null)
     pendingPush: state?.pendingPush ?? 0,
     deadLetters: state?.deadLetterCount ?? 0,
     oldestDeadLetterAgeSeconds: state?.oldestDeadLetterAgeSeconds ?? null,
+    pendingUploads: state?.pendingUploads ?? 0,
+    oldestUploadAgeSeconds: state?.oldestUploadAgeSeconds ?? null,
   };
   return state?.lastErrorKind ? { ...status, lastError: state.lastErrorKind } : status;
 };

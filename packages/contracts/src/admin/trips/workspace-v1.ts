@@ -2,6 +2,8 @@ import { z } from "zod";
 
 import { AdminAccommodationResponseSchema, AdminFlightResponseSchema } from "../itinerary/m1.js";
 import { AdminOpaqueIdSchema } from "../money.js";
+import { AdminLockVersionSchema } from "../lock-version.js";
+import { AdminReservationStateSchema } from "../reservations/m1.js";
 import { AdminTripResponseSchema } from "./m1.js";
 
 export const AdminTripWorkspaceListV1QuerySchema = z
@@ -23,9 +25,21 @@ export const AdminTripWorkspaceListV1ResponseSchema = z
   })
   .strict();
 
+/** A supplier reservation of the trip, so the UI can confirm it. Staff only. */
+export const AdminTripWorkspaceReservationSchema = z
+  .object({
+    id: AdminOpaqueIdSchema,
+    state: AdminReservationStateSchema,
+    supplierName: z.string(),
+    supplierReference: z.string(),
+    lockVersion: AdminLockVersionSchema,
+  })
+  .strict();
+
 export const AdminTripWorkspaceV1ResponseSchema = z
   .object({
     trip: AdminTripResponseSchema,
+    reservations: z.array(AdminTripWorkspaceReservationSchema).max(500),
     flights: z.array(AdminFlightResponseSchema).max(500),
     accommodations: z.array(AdminAccommodationResponseSchema).max(500),
   })
