@@ -23,6 +23,7 @@ export function StageEditDialog({
   const [name, setName] = useState(stage.name);
   const [color, setColor] = useState(stage.color);
   const [type, setType] = useState<AdminPipelineStageType>(stage.type);
+  const [nameError, setNameError] = useState<string | null>(null);
   return (
     <Dialog
       open
@@ -31,7 +32,12 @@ export function StageEditDialog({
       busy={busy}
       onClose={onClose}
       onConfirm={() => {
-        if (name.trim() !== "") void onSave({ name: name.trim(), color, type });
+        if (name.trim() === "") {
+          setNameError("Indique o nome da etapa.");
+          return;
+        }
+        setNameError(null);
+        void onSave({ name: name.trim(), color, type });
       }}
     >
       {error === null ? null : (
@@ -44,6 +50,7 @@ export function StageEditDialog({
         maxLength={60}
         value={name}
         onChange={(e) => setName(e.target.value)}
+        error={nameError}
       />
       <TextField
         label="Cor"

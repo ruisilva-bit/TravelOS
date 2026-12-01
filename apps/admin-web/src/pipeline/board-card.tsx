@@ -16,7 +16,7 @@ export interface BoardCardProps {
   readonly dragging: boolean;
   readonly onDragStart: (event: DragEvent<HTMLElement>) => void;
   readonly onDragEnd: () => void;
-  readonly onMove: (toStageId: string) => void;
+  readonly onMove: (toStageId: string, refocus?: boolean) => void;
 }
 
 /** One request on the board. Drag it, press Alt+Left/Right, or use the "Mover para" list on touch screens. */
@@ -36,7 +36,7 @@ export function BoardCardView({
     const target = stages[index + step];
     if (step === 0 || target === undefined) return;
     event.preventDefault();
-    onMove(target.id);
+    onMove(target.id, true);
   };
   const dates =
     card.startDate !== null && card.endDate !== null
@@ -47,6 +47,7 @@ export function BoardCardView({
     <article
       className={`pb-card${dragging ? " pb-card--dragging" : ""}`}
       aria-label={`Pedido de ${card.customerName}`}
+      data-lead-id={card.leadId}
       aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
       tabIndex={0}
       draggable

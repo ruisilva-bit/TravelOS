@@ -84,7 +84,7 @@ interface Call {
 }
 const calls: Call[] = [];
 const fetchMock = vi.fn();
-const respondWith = (handler: (call: Call) => Response): void => {
+const respondWith = (handler: (call: Call) => Response | Promise<Response>): void => {
   fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => {
     const call: Call = {
       method: init?.method ?? "GET",
@@ -198,8 +198,14 @@ describe("Pedidos board", () => {
   });
 
   it("rolls back and explains when someone else changed the request (409)", async () => {
+    let boardLoads = 0;
     respondWith((call) => {
       if (call.path.endsWith("/move")) return json({ error: "STALE" }, 409);
+      if (call.method === "GET" && call.path.startsWith("/api/admin/pipeline/board")) {
+        boardLoads += 1;
+        // The refetch after the refusal never answers, so only the rollback can put the card back.
+        if (boardLoads > 1) return new Promise<Response>(() => undefined);
+      }
       return boardHandler(call);
     });
     render(<PipelineBoardView onAuthenticationRequired={vi.fn()} />);
@@ -212,12 +218,61 @@ describe("Pedidos board", () => {
         "Este pedido foi alterado por outra pessoa. O quadro foi atualizado.",
       ),
     ).toBeInTheDocument();
+    expect(
+      within(column("Novo pedido")).getByRole("article", { name: "Pedido de Marta Quintela" }),
+    ).toBeInTheDocument();
+    expect(
+      within(column("Em orçamentação")).queryByRole("article", {
+        name: "Pedido de Marta Quintela",
+      }),
+    ).not.toBeInTheDocument();
+    expect(boardLoads).toBe(2);
+  });
+
+  it("keeps keyboard focus on the card across two consecutive Alt+Right moves", async () => {
+    const withExtraStage = () => {
+      const body = boardBody();
+      body.stages.splice(2, 0, {
+        id: id(4),
+        name: "Proposta enviada",
+        color: "#1b5a8c",
+        type: "A_ESPERA_CLIENTE",
+        position: 3,
+        archived: false,
+        cards: [],
+      });
+      const lost = body.stages[3];
+      if (lost) lost.position = 4;
+      return body;
+    };
+    let boardLoads = 0;
+    respondWith((call) => {
+      if (call.method === "GET" && call.path.startsWith("/api/admin/pipeline/board")) {
+        boardLoads += 1;
+        if (boardLoads > 1) return new Promise<Response>(() => undefined);
+        return json(withExtraStage());
+      }
+      return boardHandler(call);
+    });
+    render(<PipelineBoardView onAuthenticationRequired={vi.fn()} />);
+    const marta = await screen.findByRole("article", { name: "Pedido de Marta Quintela" });
+    marta.focus();
+    fireEvent.keyDown(marta, { key: "ArrowRight", altKey: true });
     await waitFor(() =>
       expect(
-        within(column("Novo pedido")).getByRole("article", { name: "Pedido de Marta Quintela" }),
-      ).toBeInTheDocument(),
+        within(column("Em orçamentação")).getByRole("article", {
+          name: "Pedido de Marta Quintela",
+        }),
+      ).toHaveFocus(),
     );
-    expect(calls.filter((c) => c.path.includes("/board")).length).toBe(2);
+    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowRight", altKey: true });
+    await waitFor(() =>
+      expect(
+        within(column("Proposta enviada")).getByRole("article", {
+          name: "Pedido de Marta Quintela",
+        }),
+      ).toHaveFocus(),
+    );
   });
 
   it("opens the lost-reason dialog when dropping on a Perdido stage", async () => {
@@ -370,6 +425,34 @@ describe("Stage settings", () => {
     expect(
       await screen.findByText("Esta etapa tem pedidos ou é usada por uma automação."),
     ).toBeInTheDocument();
+  });
+
+  it("will not add a stage without a name and asks for one when saving an edit", async () => {
+    respondWith(handler);
+    render(<StageSettingsView onAuthenticationRequired={vi.fn()} />);
+    await screen.findByRole("button", { name: "Editar Novo pedido" });
+    expect(screen.getByRole("button", { name: "Adicionar etapa" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Editar Novo pedido" }));
+    const dialog = await screen.findByRole("dialog", { name: "Editar etapa" });
+    fireEvent.change(within(dialog).getByLabelText("Nome"), { target: { value: "  " } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    expect(within(dialog).getByText("Indique o nome da etapa.")).toBeInTheDocument();
+    expect(callsTo("PUT", "/api/admin/pipeline/stages")).toHaveLength(0);
+  });
+
+  it("says the order is incomplete when a reorder fails half way", async () => {
+    let puts = 0;
+    respondWith((call) => {
+      if (call.method === "PUT" && call.path === "/api/admin/pipeline/stages") {
+        puts += 1;
+        if (puts === 2) return json({ error: "STALE" }, 409);
+      }
+      return handler(call);
+    });
+    render(<StageSettingsView onAuthenticationRequired={vi.fn()} />);
+    await screen.findByRole("button", { name: "Editar Novo pedido" });
+    fireEvent.click(screen.getByRole("button", { name: "Subir Em orçamentação" }));
+    expect(await screen.findByText("A ordem ficou incompleta. Tente de novo.")).toBeInTheDocument();
   });
 
   it("shows the automation table and changes a target", async () => {

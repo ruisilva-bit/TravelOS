@@ -29,7 +29,7 @@ export interface BoardColumnProps {
   readonly onDragStart: (leadId: string, event: DragEvent<HTMLElement>) => void;
   readonly onDragEnd: () => void;
   readonly onDropCard: (toStageId: string) => void;
-  readonly onMove: (leadId: string, toStageId: string) => void;
+  readonly onMove: (leadId: string, toStageId: string, refocus?: boolean) => void;
 }
 
 export function BoardColumn({
@@ -56,7 +56,12 @@ export function BoardColumn({
         event.preventDefault();
         setOver(true);
       }}
-      onDragLeave={() => setOver(false)}
+      onDragLeave={(event) => {
+        // Moving over a card inside the column also fires dragleave; ignore it to avoid flicker.
+        const next = event.relatedTarget;
+        if (next instanceof Node && event.currentTarget.contains(next)) return;
+        setOver(false);
+      }}
       onDrop={(event) => {
         event.preventDefault();
         setOver(false);
@@ -84,7 +89,7 @@ export function BoardColumn({
             dragging={draggingLeadId === card.leadId}
             onDragStart={(event) => onDragStart(card.leadId, event)}
             onDragEnd={onDragEnd}
-            onMove={(toStageId) => onMove(card.leadId, toStageId)}
+            onMove={(toStageId, refocus) => onMove(card.leadId, toStageId, refocus)}
           />
         ))}
       </div>

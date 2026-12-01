@@ -53,6 +53,17 @@ function Board({ onAuthenticationRequired }: { readonly onAuthenticationRequired
   const filters = useRef({ query, tag });
   filters.current = { query, tag };
   const latestLoad = useRef(0);
+  const pendingFocus = useRef<string | null>(null);
+
+  // A moved card remounts in its new column; give keyboard users their focus back.
+  useEffect(() => {
+    const leadId = pendingFocus.current;
+    if (leadId === null) return;
+    const element = document.querySelector<HTMLElement>(`[data-lead-id="${leadId}"]`);
+    if (element === null) return;
+    element.focus();
+    pendingFocus.current = null;
+  }, [state]);
 
   useEffect(() => {
     const timer = setTimeout(() => setQuery(search.trim()), SEARCH_DELAY_MS);
@@ -100,7 +111,7 @@ function Board({ onAuthenticationRequired }: { readonly onAuthenticationRequired
   }, [load, notify]);
 
   const move = useCallback(
-    async (leadId: string, toStageId: string): Promise<void> => {
+    async (leadId: string, toStageId: string, refocus = false): Promise<void> => {
       if (state.kind !== "ready") return;
       const from = state.stages.find((stage) => stage.cards.some((card) => card.leadId === leadId));
       const card = from?.cards.find((item) => item.leadId === leadId);
@@ -112,6 +123,7 @@ function Board({ onAuthenticationRequired }: { readonly onAuthenticationRequired
         return;
       }
       const before = state.stages;
+      if (refocus) pendingFocus.current = leadId;
       setState({ kind: "ready", stages: withCardIn(before, leadId, toStageId) });
       try {
         await moveAdminLead(leadId, { toStageId, expectedLockVersion: card.lockVersion });
@@ -218,7 +230,7 @@ function Board({ onAuthenticationRequired }: { readonly onAuthenticationRequired
                   setDragging(null);
                   if (leadId !== null) void move(leadId, toStageId);
                 }}
-                onMove={(leadId, toStageId) => void move(leadId, toStageId)}
+                onMove={(leadId, toStageId, refocus) => void move(leadId, toStageId, refocus)}
               />
             ))}
           </div>

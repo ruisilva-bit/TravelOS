@@ -200,6 +200,12 @@
   font: inherit;
 }
 
+@media (pointer: coarse) {
+  .pb-card__move {
+    display: block;
+  }
+}
+
 @media (max-width: 43.75rem) {
   .pb-filters__stage {
     display: grid;
@@ -298,5 +304,34 @@
   .ps-row__type,
   .ps-row__actions {
     grid-column: 2;
+  }
+}
+
+@media (max-width: 43.75rem) {
+  /* Automation table: event label on top, stage list below, so stage names are never cut off. */
+  .ps-auto .ds-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .ps-auto .ds-table tr,
+  .ps-auto .ds-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .ps-auto .ds-table td {
+    border: 0;
+  }
+
+  .ps-auto .ds-table td:first-child {
+    padding-bottom: 0;
+  }
+
+  .ps-auto .ds-table select {
+    width: 100%;
   }
 }

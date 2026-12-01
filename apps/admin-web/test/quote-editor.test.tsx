@@ -8,11 +8,7 @@ import { QuoteEditor } from "../src/quote-editor.js";
 import { ToastProvider } from "@travelos/design-system";
 
 import type { QuoteDetail } from "../src/quote-format.js";
-import {
-  QuoteSendDialog,
-  SEND_DATES_REQUIRED_MESSAGE,
-  SEND_RECENT_MFA_MESSAGE,
-} from "../src/quote-send-dialog.js";
+import { QuoteSendDialog, SEND_RECENT_MFA_MESSAGE } from "../src/quote-send-dialog.js";
 import { MockQuoteApi, QUOTE_ID } from "./quote-fixtures.js";
 
 let api: MockQuoteApi;
@@ -332,11 +328,9 @@ describe("send without trip dates", () => {
       </ToastProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: "Criar link e mensagem" }));
-    expect(await screen.findByText(SEND_DATES_REQUIRED_MESSAGE)).toBeInTheDocument();
-    expect(SEND_DATES_REQUIRED_MESSAGE).toBe(
-      "Indique as datas da viagem antes de enviar a proposta.",
-    );
-    vi.unstubAllGlobals();
+    expect(
+      await screen.findByText("Indique as datas da viagem antes de enviar a proposta."),
+    ).toBeInTheDocument();
   });
 });
 

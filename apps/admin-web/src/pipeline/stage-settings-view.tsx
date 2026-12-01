@@ -37,6 +37,7 @@ type LoadState =
 
 const DEFAULT_COLOR = "#1b6c80";
 const MAX_POSITION = 1000;
+const REORDER_INCOMPLETE_MESSAGE = "A ordem ficou incompleta. Tente de novo.";
 
 const failureMessage = (error: unknown): string => {
   if (error instanceof AdminApiError) {
@@ -157,7 +158,6 @@ function Settings({ onAuthenticationRequired }: { readonly onAuthenticationRequi
 
   const add = (): Promise<boolean> =>
     run(async () => {
-      if (newName.trim() === "") throw new AdminApiError("INVALID_REQUEST");
       await saveAdminPipelineStage({
         stageId: null,
         expectedLockVersion: null,
@@ -177,15 +177,25 @@ function Settings({ onAuthenticationRequired }: { readonly onAuthenticationRequi
   const reorder = (stage: Stage, direction: -1 | 1): Promise<boolean> => {
     const index = active.findIndex((item) => item.id === stage.id);
     const neighbour = active[index + direction];
-    if (neighbour === undefined || maxPosition + 1 > MAX_POSITION) return Promise.resolve(false);
-    return run(async () => {
-      await saveAdminPipelineStage(toRequest(stage, { position: maxPosition + 1 }));
-      const fresh = await fetchAll();
-      const other = fresh.stages.find((item) => item.id === neighbour.id) ?? neighbour;
-      await saveAdminPipelineStage(toRequest(other, { position: stage.position }));
-      const latest = (await fetchAll()).stages.find((item) => item.id === stage.id) ?? stage;
-      await saveAdminPipelineStage(toRequest(latest, { position: neighbour.position }));
-    });
+    if (neighbour === undefined) return Promise.resolve(false);
+    if (maxPosition + 1 > MAX_POSITION) {
+      setError(REORDER_INCOMPLETE_MESSAGE);
+      return Promise.resolve(false);
+    }
+    let started = false;
+    return run(
+      async () => {
+        await saveAdminPipelineStage(toRequest(stage, { position: maxPosition + 1 }));
+        started = true;
+        const fresh = await fetchAll();
+        const other = fresh.stages.find((item) => item.id === neighbour.id) ?? neighbour;
+        await saveAdminPipelineStage(toRequest(other, { position: stage.position }));
+        const latest = (await fetchAll()).stages.find((item) => item.id === stage.id) ?? stage;
+        await saveAdminPipelineStage(toRequest(latest, { position: neighbour.position }));
+      },
+      // Once the first save went through, a failure leaves the order half changed.
+      (message) => setError(started ? REORDER_INCOMPLETE_MESSAGE : message),
+    );
   };
 
   return (
@@ -275,7 +285,7 @@ function Settings({ onAuthenticationRequired }: { readonly onAuthenticationRequi
             value={newColor}
             onChange={(event) => setNewColor(event.target.value)}
           />
-          <Button variant="primary" type="submit" loading={busy}>
+          <Button variant="primary" type="submit" loading={busy} disabled={newName.trim() === ""}>
             Adicionar etapa
           </Button>
         </form>
@@ -285,11 +295,13 @@ function Settings({ onAuthenticationRequired }: { readonly onAuthenticationRequi
           Escolha para que etapa o pedido passa quando acontece cada situação. «Não mover» deixa-o
           onde está.
         </p>
-        <AutomationTable
-          stages={stages}
-          targets={targets}
-          onAuthenticationRequired={onAuthenticationRequired}
-        />
+        <div className="ps-auto">
+          <AutomationTable
+            stages={stages}
+            targets={targets}
+            onAuthenticationRequired={onAuthenticationRequired}
+          />
+        </div>
       </Card>
       {editing === null ? null : (
         <StageEditDialog
