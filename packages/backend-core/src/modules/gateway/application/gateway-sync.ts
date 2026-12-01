@@ -25,8 +25,12 @@ import {
 export const GATEWAY_PULL_BATCH_SIZE = 50;
 /** Push jobs handled per run. */
 export const GATEWAY_PUSH_BATCH_SIZE = 20;
-/** A push that failed this many times is dead-lettered. */
-export const GATEWAY_PUSH_MAX_ATTEMPTS = 8;
+/** A push that failed this many times is dead-lettered (about two days with the backoff cap of one hour). */
+export const GATEWAY_PUSH_MAX_ATTEMPTS = 48;
+/** A pulled row that failed locally this many times is dead-lettered and skipped. */
+export const GATEWAY_PULL_MAX_FAILURES = 10;
+/** A run stops pulling and pushing after this long and records PARTIAL. */
+export const GATEWAY_RUN_MAX_MS = 45_000;
 /** A claimed push job is not handed out again for this long. */
 export const GATEWAY_PUSH_LEASE_SECONDS = 120;
 /** The purge runs about once an hour. */
@@ -43,7 +47,8 @@ export type GatewayDeadLetterKind =
   | "MALFORMED_ID"
   | "MALFORMED_EVENT"
   | "UNSAFE_PAYLOAD"
-  | "INVALID_DEFINITION";
+  | "INVALID_DEFINITION"
+  | "LOCAL_FAILURES";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const HASH_PATTERN = /^[0-9a-f]{64}$/u;
@@ -108,7 +113,7 @@ export interface GatewayRemotePort {
 
 export interface GatewayRunRecord {
   readonly at: number;
-  readonly outcome: "SUCCEEDED" | "FAILED";
+  readonly outcome: "SUCCEEDED" | "FAILED" | "PARTIAL";
   readonly errorKind: GatewayErrorKind | null;
 }
 
@@ -157,6 +162,11 @@ export interface GatewayLocalPort {
   readonly recordRun: (run: GatewayRunRecord) => Promise<void>;
   /** Remote ids already dead-lettered: they stay remote and are not fetched again. */
   readonly deadLetterRefs: (kind: "SUBMISSION" | "EVENT") => Promise<readonly string[]>;
+  /**
+   * Counts one local failure of a pulled row. Returns true when it reached the limit and is now a dead letter
+   * (it stays remote and is skipped from then on).
+   */
+  readonly recordPullFailure: (kind: "SUBMISSION" | "EVENT", ref: string) => Promise<boolean>;
   readonly recordDeadLetter: (
     kind: "SUBMISSION" | "EVENT",
     ref: string,
@@ -187,6 +197,10 @@ export interface GatewaySyncDependencies {
 export interface GatewaySyncOptions {
   /** Run purge_stale_exchange in this run. The task asks for it about once an hour. */
   readonly purge?: boolean;
+  /** Time cap of the run in ms (default 45 s): past it, no more items are started and PARTIAL is recorded. */
+  readonly maxRunMs?: number;
+  /** Wall clock for the cap. Tests inject a fake one. */
+  readonly clock?: () => number;
 }
 
 export interface GatewaySyncResult {
@@ -202,6 +216,8 @@ export interface GatewaySyncResult {
   /** Rows that can never succeed, newly dead-lettered in this run. They stay where they are. */
   readonly deadLetters: number;
   readonly purged: boolean;
+  /** True when the time cap stopped the run before everything was handled. */
+  readonly partial: boolean;
 }
 
 /** A failure that retrying cannot fix. Carries the kind that is stored with the dead letter. */
@@ -226,20 +242,92 @@ export type GatewayPushAction =
   | { readonly type: "PUT_FORM"; readonly form: RemoteFormDefinition }
   | { readonly type: "DELETE_FORM"; readonly slug: string };
 
-/** Top-level keys of QuoteProposalV1: the customer contract. Anything else is refused, not trimmed. */
-const QUOTE_PROPOSAL_KEYS: ReadonlySet<string> = new Set([
-  "schemaVersion",
-  "agency",
-  "quote",
-  "totals",
-  "flights",
-  "accommodations",
-  "otherServices",
-  "days",
-  "options",
-  "included",
-  "excluded",
-]);
+/**
+ * The customer contract, key by key: QuoteProposalV1 (packages/contracts, share/quote-proposal-v1.ts) as an
+ * explicit nested allowlist. An object is `{ key: shape }`, an array `[shape]`, a leaf `true` (a plain value).
+ * A key that is not listed anywhere is refused, not trimmed. apps/admin-api/test checks this against the
+ * strict schema, so the two cannot drift apart unnoticed.
+ */
+type ProposalShape = true | readonly [ProposalShape] | { readonly [key: string]: ProposalShape };
+const MONEY_SHAPE: ProposalShape = { minorUnits: true, currency: true, scale: true };
+export const QUOTE_PROPOSAL_SHAPE: ProposalShape = {
+  schemaVersion: true,
+  agency: { displayName: true, email: true, phone: true, website: true },
+  quote: {
+    number: true,
+    title: true,
+    destination: true,
+    intro: true,
+    heroImageUrl: true,
+    startDate: true,
+    endDate: true,
+    nights: true,
+    adults: true,
+    children: true,
+    currency: true,
+    validUntil: true,
+  },
+  totals: {
+    pvpFinal: MONEY_SHAPE,
+    perPerson: MONEY_SHAPE,
+    deposit: MONEY_SHAPE,
+    balance: MONEY_SHAPE,
+    balanceDueDate: true,
+  },
+  flights: [
+    {
+      direction: true,
+      date: true,
+      departTime: true,
+      arriveTime: true,
+      fromIata: true,
+      toIata: true,
+      carrier: true,
+      flightNumber: true,
+      baggage: true,
+    },
+  ],
+  accommodations: [
+    {
+      service: true,
+      location: true,
+      roomType: true,
+      boardBasis: true,
+      startDate: true,
+      endDate: true,
+      nights: true,
+      imageUrl: true,
+      description: true,
+    },
+  ],
+  otherServices: [
+    { category: true, service: true, description: true, startDate: true, imageUrl: true },
+  ],
+  days: [{ dayIndex: true, date: true, title: true, description: true }],
+  options: [{ service: true, description: true, pvp: MONEY_SHAPE }],
+  included: [{ label: true, items: [true] }],
+  excluded: [true],
+};
+
+const matchesShape = (value: unknown, shape: ProposalShape): boolean => {
+  if (shape === true) return typeof value !== "object" || value === null;
+  if (Array.isArray(shape)) {
+    return (
+      Array.isArray(value) && value.every((item) => matchesShape(item, shape[0] as ProposalShape))
+    );
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const allowed = shape as { readonly [key: string]: ProposalShape };
+  return Object.entries(value).every(
+    ([key, child]) =>
+      Object.prototype.hasOwnProperty.call(allowed, key) &&
+      matchesShape(child, allowed[key] as ProposalShape),
+  );
+};
+
+/** True when the payload has no key outside the customer contract, at any depth. */
+export const isCustomerProposalShape = (payload: unknown): boolean =>
+  matchesShape(payload, QUOTE_PROPOSAL_SHAPE);
 
 /** Quote states in which no page may stay on the website. */
 const CLOSED_QUOTE_STATES: ReadonlySet<string> = new Set(["EXPIRED", "DECLINED", "ARCHIVED"]);
@@ -260,18 +348,14 @@ export const planQuotePush = (rows: readonly QuotePushRow[], now: number): Gatew
     ) {
       return { type: "DELETE_DOCUMENT", tokenHash: row.tokenHash };
     }
-    if (
-      !HASH_PATTERN.test(row.tokenHash) ||
-      !isRecord(row.payload) ||
-      Object.keys(row.payload).some((key) => !QUOTE_PROPOSAL_KEYS.has(key))
-    ) {
+    if (!HASH_PATTERN.test(row.tokenHash) || !isCustomerProposalShape(row.payload)) {
       throw new GatewayPermanentError("UNSAFE_PAYLOAD");
     }
     return {
       type: "PUT_DOCUMENT",
       document: {
         tokenHash: row.tokenHash,
-        payload: row.payload,
+        payload: row.payload as Readonly<Record<string, unknown>>,
         latest: row.isLatest && (row.quoteState === "SENT" || row.quoteState === "ACCEPTED"),
         expiresAt: row.linkExpiresAt,
         acceptedAt: row.acceptedAt,
@@ -352,6 +436,19 @@ const deadLetter = async (
   return "DEAD_LETTER";
 };
 
+/** A local failure on a pulled row: counted, and past the limit the row becomes a dead letter. */
+const localFailure = async (
+  local: GatewayLocalPort,
+  kind: "SUBMISSION" | "EVENT",
+  ref: string,
+): Promise<RowOutcome> => {
+  try {
+    return (await local.recordPullFailure(kind, ref.slice(0, 64))) ? "DEAD_LETTER" : "LOCAL_FAILED";
+  } catch {
+    return "LOCAL_FAILED";
+  }
+};
+
 const importOne = async (
   local: GatewayLocalPort,
   remote: GatewayRemotePort,
@@ -363,7 +460,7 @@ const importOne = async (
   try {
     formId = await local.findFormIdBySlug(row.slug);
   } catch {
-    return "LOCAL_FAILED";
+    return localFailure(local, "SUBMISSION", row.id);
   }
   // No form with this slug: the website sent something TravelOS never published. Keep the row.
   if (formId === null) return deadLetter(local, "SUBMISSION", row.id, "UNKNOWN_FORM");
@@ -384,7 +481,7 @@ const importOne = async (
     if (error instanceof IntakeSubmissionError) {
       return deadLetter(local, "SUBMISSION", row.id, "INVALID_SUBMISSION");
     }
-    return "LOCAL_FAILED";
+    return localFailure(local, "SUBMISSION", row.id);
   }
 
   // The local commit is done. Only now may the remote row go.
@@ -415,7 +512,7 @@ const handleEvent = async (
   try {
     outcome = await local.applyEvent(event);
   } catch {
-    return "LOCAL_FAILED";
+    return localFailure(local, "EVENT", event.id);
   }
   // The local transaction is committed (applied, or refused and logged). Only now may the remote row go.
   try {
@@ -451,6 +548,7 @@ interface PushSummary {
 const pushQueue = async (
   { remote, local }: GatewaySyncDependencies,
   now: number,
+  overTime: () => boolean,
 ): Promise<PushSummary> => {
   const summary: PushSummary = { pushed: 0, errors: 0, deadLetters: 0, errorKind: null };
   let jobs: readonly GatewayPushJob[];
@@ -460,6 +558,8 @@ const pushQueue = async (
     return { ...summary, errors: 1, errorKind: "LOCAL_UNAVAILABLE" };
   }
   for (const job of jobs) {
+    // Jobs not started stay leased and come back when the lease runs out.
+    if (overTime()) break;
     let actions: GatewayPushAction[];
     try {
       actions =
@@ -526,6 +626,7 @@ const emptyResult: GatewaySyncResult = {
   errors: 0,
   deadLetters: 0,
   purged: false,
+  partial: false,
 };
 
 /** One sync run. Never throws: failures become counts and the recorded run state. */
@@ -535,6 +636,11 @@ export const runGatewaySync = async (
   options: GatewaySyncOptions = {},
 ): Promise<GatewaySyncResult> => {
   const { remote, local } = dependencies;
+  const clock = options.clock ?? Date.now;
+  const startedAt = clock();
+  const maxRunMs = options.maxRunMs ?? GATEWAY_RUN_MAX_MS;
+  const overTime = (): boolean => clock() - startedAt >= maxRunMs;
+  let partial = false;
   const fail = async (errorKind: GatewayErrorKind, partial: GatewaySyncResult) => {
     await local.recordRun({ at: now, outcome: "FAILED", errorKind }).catch(() => undefined);
     return { ...partial, errors: partial.errors + 1 };
@@ -571,6 +677,10 @@ export const runGatewaySync = async (
     return false;
   };
   for (const row of rows) {
+    if (overTime()) {
+      partial = true;
+      break;
+    }
     if (note(await importOne(local, remote, row))) submissions += 1;
   }
 
@@ -587,19 +697,26 @@ export const runGatewaySync = async (
   }
   let handledEvents = 0;
   let refusedEvents = 0;
-  for (const event of events) {
+  for (const event of partial ? [] : events) {
+    if (overTime()) {
+      partial = true;
+      break;
+    }
     const outcome = await handleEvent(local, remote, event);
     if (note(outcome)) handledEvents += 1;
     if (outcome === "REFUSED") refusedEvents += 1;
   }
 
-  const push = await pushQueue(dependencies, now);
+  const push = overTime()
+    ? ({ pushed: 0, errors: 0, deadLetters: 0, errorKind: null } satisfies PushSummary)
+    : await pushQueue(dependencies, now, overTime);
+  if (overTime()) partial = true;
   tally.errors += push.errors;
   tally.deadLetters += push.deadLetters;
   if (push.errorKind !== null) tally.errorKind = push.errorKind;
 
   let purged = false;
-  if (options.purge === true) {
+  if (options.purge === true && !partial) {
     try {
       await remote.purgeStale(now);
       purged = true;
@@ -612,7 +729,7 @@ export const runGatewaySync = async (
   await local
     .recordRun({
       at: now,
-      outcome: tally.errors === 0 ? "SUCCEEDED" : "FAILED",
+      outcome: tally.errors > 0 ? "FAILED" : partial ? "PARTIAL" : "SUCCEEDED",
       errorKind: tally.errors === 0 ? null : tally.errorKind,
     })
     .catch(() => undefined);
@@ -625,6 +742,7 @@ export const runGatewaySync = async (
     errors: tally.errors,
     deadLetters: tally.deadLetters,
     purged,
+    partial,
   };
 };
 

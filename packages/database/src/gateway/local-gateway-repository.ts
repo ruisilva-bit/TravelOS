@@ -2,6 +2,7 @@
 // and 0011; the worker and the admin runtime have no table privilege on the job tables.
 
 import {
+  GATEWAY_PULL_MAX_FAILURES,
   GATEWAY_PUSH_LEASE_SECONDS,
   GATEWAY_PUSH_MAX_ATTEMPTS,
   asOpaqueId,
@@ -66,6 +67,17 @@ export const createPostgresGatewayLocal = (
           `.execute(database)
         ).rows.map((row) => row.ref),
       ),
+
+    recordPullFailure: (kind, ref) =>
+      inTransaction(async (database) => {
+        const row = (
+          await sql<{ dead: boolean }>`
+            SELECT job_runtime.record_gateway_pull_failure(${kind}::text, ${ref}::text,
+                                                           ${GATEWAY_PULL_MAX_FAILURES}::integer) AS dead
+          `.execute(database)
+        ).rows[0];
+        return row?.dead === true;
+      }),
 
     recordDeadLetter: (kind, ref, errorKind) =>
       inTransaction(async (database) => {

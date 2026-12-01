@@ -14,12 +14,14 @@ import {
   createStaffInvitationOperations,
   type TripSnapshotV1,
 } from "@travelos/backend-core";
+import { createStructuredLogger } from "@travelos/observability";
 import {
   loadDevelopmentInstanceManifest,
   readSystemdCredentialText,
   type DevelopmentInstanceManifest,
 } from "@travelos/config";
 import {
+  createGatewayConversionSweep,
   createPostgresPublicQuoteOperations,
   createPostgresStaffQuoteOperations,
   createPostgresAgencyProfileRepository,
@@ -59,6 +61,21 @@ const readRequiredArgument = (name: string): string => {
   }
 
   throw new Error(`Required argument is missing: ${name}`);
+};
+
+/** True when the manifest enables the gateway and its sync credential is readable by this process. */
+const gatewayCredentialLoads = async (manifest: DevelopmentInstanceManifest): Promise<boolean> => {
+  const gateway = manifest.gateway;
+  if (gateway?.enabled !== true) return false;
+  try {
+    await readSystemdCredentialText(gateway.syncCredentialReference);
+    return true;
+  } catch {
+    console.error(
+      JSON.stringify({ event: "gateway_links_disabled", reason: "CREDENTIAL_UNAVAILABLE" }),
+    );
+    return false;
+  }
 };
 
 const createAdminAuthOptions = async (
@@ -158,13 +175,16 @@ const createAdminAuthOptions = async (
       sessionResolver,
       isPublishableDraft: (draft) => FormDraftV1Schema.safeParse(draft).success,
     });
+    // The website link goes to customers only when the gateway is enabled AND its sync credential can be
+    // read at startup; otherwise the page would not exist yet, so the LAN link stays.
+    const gatewayLinksAvailable = await gatewayCredentialLoads(manifest);
     const quoteOperations = createPostgresStaffQuoteOperations(persistence, {
       sessionResolver,
       shareTokens: shareTokenCrypto,
       publicBaseUrl: `http://${manifest.hosts.admin}`,
       // Customers get the website link when the gateway is on; staff keep the LAN page.
-      ...(manifest.gateway?.enabled === true
-        ? { gatewayPublicBaseUrl: manifest.gateway.publicBaseUrl }
+      ...(gatewayLinksAvailable
+        ? { gatewayPublicBaseUrl: manifest.gateway?.publicBaseUrl as string }
         : {}),
       nowEpochMs: Date.now,
     });
@@ -194,6 +214,22 @@ const createAdminAuthOptions = async (
       nowEpochMs: Date.now,
     });
     const staffInvitationRateLimiter = createStaffInvitationRateLimiter();
+    // Website accepts get their trip here: this process holds the grants. Once at start, then every minute.
+    const conversionSweep = createGatewayConversionSweep(
+      persistence,
+      createStructuredLogger("admin-api"),
+    );
+    let sweeping = false;
+    const sweep = (): void => {
+      if (sweeping) return;
+      sweeping = true;
+      void conversionSweep.run().finally(() => {
+        sweeping = false;
+      });
+    };
+    sweep();
+    const sweepTimer = setInterval(sweep, 60_000);
+    sweepTimer.unref();
     return {
       options: {
         auth: {
@@ -223,7 +259,10 @@ const createAdminAuthOptions = async (
           canonicalOrigin: policy.canonicalOrigin,
         },
       },
-      destroy: () => persistence.destroy(),
+      destroy: () => {
+        clearInterval(sweepTimer);
+        return persistence.destroy();
+      },
     };
   } catch (error) {
     await persistence.destroy();

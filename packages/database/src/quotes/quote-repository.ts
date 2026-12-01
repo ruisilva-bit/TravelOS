@@ -518,7 +518,7 @@ const lockQuoteOrThrow = async (
 };
 
 /** The kind of a conversion failure, never its message: messages can carry customer or trip data. */
-const conversionErrorCode = (error: unknown): string => {
+export const conversionErrorCode = (error: unknown): string => {
   if (error instanceof QuoteRuleError) return error.code;
   if (error instanceof OptimisticConflictError) return "OPTIMISTIC_CONFLICT";
   return "CONVERSION_FAILED";
@@ -528,7 +528,7 @@ const conversionErrorCode = (error: unknown): string => {
  * Converts an ACCEPTED quote into its trip, once. Runs inside the caller's transaction: the staff
  * command for an explicit conversion, and the customer acceptance for the automatic one.
  */
-const convertQuoteToTrip = async (
+export const convertQuoteToTrip = async (
   database: Kysely<DatabaseShape>,
   agencyId: OpaqueId,
   quoteId: OpaqueId,

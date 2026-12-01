@@ -17,6 +17,7 @@ import { createGatewaySyncTask } from "./gateway-sync-task.js";
 import { createQuoteExpiryTask } from "./quote-expiry-task.js";
 import { createTripDatesTask } from "./trip-dates-task.js";
 import { bootstrapWorkerProcess } from "./worker-process.js";
+import { runWorkerCycle } from "./worker-cycle.js";
 
 const readRequiredArgument = (name: string): string => {
   const prefix = `${name}=`;
@@ -171,12 +172,14 @@ const main = async (): Promise<void> => {
   try {
     log({ action: "process_bootstrap", outcome: "NOT_READY" });
     while (!stopped) {
-      await quoteExpiry.tick().catch(() => undefined);
-      await gatewaySync.tick().catch(() => undefined);
-      await tripDates.tick().catch(() => undefined);
-      await worker.tick().catch(() => undefined);
-      await publishHealth();
-      await publishMetrics();
+      await runWorkerCycle({
+        quoteExpiry,
+        gatewaySync,
+        tripDates,
+        worker,
+        publishHealth,
+        publishMetrics,
+      });
       if (!stopped)
         await new Promise<void>((resolve) => {
           const handle = setTimeout(resolve, 1000);

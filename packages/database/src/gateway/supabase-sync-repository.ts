@@ -9,6 +9,10 @@ export interface SupabaseSyncRepository extends GatewayRemotePort {
   readonly close: () => Promise<void>;
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+/** Only well-formed ids reach the uuid[] cast: a malformed dead-letter ref must not break every listing. */
+const validIds = (ids: readonly string[]): string[] => ids.filter((id) => UUID_PATTERN.test(id));
+
 export const createSupabaseSyncRepository = (connectionString: string): SupabaseSyncRepository => {
   // One connection: the sync runs one submission at a time, and travelos_sync allows five in total.
   const pool = new Pool({
@@ -35,7 +39,7 @@ export const createSupabaseSyncRepository = (connectionString: string): Supabase
           WHERE id <> ALL($2::uuid[])
           ORDER BY created_at, id
           LIMIT $1`,
-        [limit, [...skipIds]],
+        [limit, validIds(skipIds)],
       );
       return result.rows.map((row) => ({
         id: row.id,
@@ -63,7 +67,7 @@ export const createSupabaseSyncRepository = (connectionString: string): Supabase
           WHERE kind IN ('ACCEPT', 'REQUEST_CHANGES') AND id <> ALL($2::uuid[])
           ORDER BY created_at, id
           LIMIT $1`,
-        [limit, [...skipIds]],
+        [limit, validIds(skipIds)],
       );
       return result.rows.map((row) => ({
         id: row.id,
@@ -77,8 +81,9 @@ export const createSupabaseSyncRepository = (connectionString: string): Supabase
       await pool.query(`DELETE FROM public_events WHERE id = $1::uuid`, [id]);
     },
 
-    // accepted_at is never cleared by a push: a click the website accepted but the CT200 has not yet
-    // collected must keep blocking a second acceptance.
+    // accepted_at follows the local truth: a click the CT200 refused must not leave the page showing
+    // "accepted". Events are collected before pushing in each run, so an accepted click is applied locally
+    // first and the push then carries it.
     putDocument: async (document) => {
       await pool.query(
         `INSERT INTO public_documents (token_hash, kind, payload, latest, expires_at, revoked_at, accepted_at)
@@ -86,7 +91,7 @@ export const createSupabaseSyncRepository = (connectionString: string): Supabase
          ON CONFLICT (token_hash) DO UPDATE
            SET payload = EXCLUDED.payload, latest = EXCLUDED.latest, expires_at = EXCLUDED.expires_at,
                revoked_at = NULL,
-               accepted_at = COALESCE(public_documents.accepted_at, EXCLUDED.accepted_at)`,
+               accepted_at = EXCLUDED.accepted_at`,
         [
           document.tokenHash,
           JSON.stringify(document.payload),

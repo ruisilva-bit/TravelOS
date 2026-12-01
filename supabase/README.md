@@ -33,6 +33,18 @@ O servidor CT200 nunca fica exposto; fala com o Supabase só pelo utilizador de 
 - Recolher `form_submissions` e `public_events` e apagar depois de importar com sucesso.
 - Chamar `purge_stale_exchange(now())` periodicamente; apaga o que não foi recolhido há 30 dias.
 
+## Sincronização com o CT200: comportamento a saber
+
+- Com `gateway.enabled` falso o worker não sincroniza, mas as alterações a orçamentos e formulários **ficam em fila**
+  no CT200 (um registo por orçamento ou formulário, sem duplicar). Ao ativar, a fila é enviada de uma vez.
+  Orçamentos enviados antes de ativar o gateway não entram na fila: reenvie-os ou altere-os.
+- Os links `/p/#<token>` só são dados ao cliente quando o gateway está ativo **e** o processo da API consegue ler a
+  credencial de sincronização no arranque; caso contrário continua o link da rede interna `/v/<token>`.
+- Uma corrida de sincronização pára ao fim de 45 s e fica registada como parcial; o resto fica para a seguinte.
+- Envios falhados repetem com espera de 30 s a duplicar (máx. 1 h); ao fim de 48 tentativas ficam como "mortos" e
+  voltam à fila na primeira corrida bem-sucedida depois de falhas. Linhas recolhidas que falham localmente 10 vezes
+  ficam no Supabase, são ignoradas e contam no estado.
+
 ## Ficheiros
 
 - `migrations/0001_exchange.sql`: tabelas, permissões, políticas RLS e a função de limpeza.

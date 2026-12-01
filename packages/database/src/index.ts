@@ -51,6 +51,10 @@ export {
   readGatewayStateRow,
 } from "./gateway/local-gateway-repository.js";
 export {
+  createGatewayConversionSweep,
+  type GatewayConversionSweep,
+} from "./quotes/gateway-conversion-sweep.js";
+export {
   createSupabaseSyncRepository,
   type SupabaseSyncRepository,
 } from "./gateway/supabase-sync-repository.js";

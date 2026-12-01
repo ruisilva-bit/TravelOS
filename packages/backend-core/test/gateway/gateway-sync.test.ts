@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  GATEWAY_PULL_MAX_FAILURES,
   GATEWAY_PUSH_MAX_ATTEMPTS,
   GatewayPermanentError,
   gatewayPushDelaySeconds,
@@ -123,6 +124,8 @@ interface FakeLocalOptions {
   readonly queue?: GatewayPushJob[];
   readonly quoteRows?: Record<string, readonly QuotePushRow[]>;
   readonly formRows?: Record<string, FormPushRow | null>;
+  /** Makes importSubmission and applyEvent fail with a local (retryable) error. */
+  readonly failLocally?: boolean;
 }
 
 /** A fake local store that is idempotent by remoteId, like the import and event functions. */
@@ -141,9 +144,21 @@ const fakeLocal = (options: FakeLocalOptions = {}) => {
   const completed: string[] = [];
   const formIds = options.formIds ?? { contacto: FORM_ID };
   const queue = options.queue ?? [];
+  const pullFailures = new Map<string, number>();
   const local: GatewayLocalPort = {
     findFormIdBySlug: async (slug) => formIds[slug] ?? null,
+    recordPullFailure: async (kind, ref) => {
+      const key = `${kind}:${ref}`;
+      const attempts = (pullFailures.get(key) ?? 0) + 1;
+      pullFailures.set(key, attempts);
+      if (attempts >= GATEWAY_PULL_MAX_FAILURES) {
+        deadLetters.push({ kind, ref, errorKind: "LOCAL_FAILURES" });
+        return true;
+      }
+      return false;
+    },
     importSubmission: async (submission) => {
+      if (options.failLocally === true) throw new Error("deadlock detected");
       imports.push(submission);
       if (submission.remoteId.length !== 36) throw new IntakeSubmissionError();
       if (submission.version !== 1) throw new IntakeFormVersionNotFoundError();
@@ -164,6 +179,7 @@ const fakeLocal = (options: FakeLocalOptions = {}) => {
       }
     },
     applyEvent: async (event) => {
+      if (options.failLocally === true) throw new Error("deadlock detected");
       if (handledEvents.has(event.id)) return "DUPLICATE";
       const outcome = options.eventOutcome ?? "ACCEPTED";
       handledEvents.set(event.id, outcome);
@@ -378,10 +394,10 @@ describe("gateway sync push", () => {
     expect(calls).toEqual([]);
   });
 
-  it("retries a failed push with exponential backoff and dead-letters after 8 attempts", async () => {
+  it("retries a failed push with exponential backoff and dead-letters after 48 attempts", async () => {
     const quoteId = "66666666-6666-4666-8666-666666666666";
     const { remote } = fakeRemote({ failWrites: true });
-    expect(GATEWAY_PUSH_MAX_ATTEMPTS).toBe(8);
+    expect(GATEWAY_PUSH_MAX_ATTEMPTS).toBe(48);
     expect([0, 1, 2, 3, 4, 5, 6, 7].map(gatewayPushDelaySeconds)).toEqual([
       30, 60, 120, 240, 480, 960, 1920, 3600,
     ]);
@@ -401,7 +417,7 @@ describe("gateway sync push", () => {
     ]);
 
     const last = fakeLocal({
-      queue: [job({ attempts: 7 })],
+      queue: [job({ attempts: 47 })],
       quoteRows: { [quoteId]: [quoteRow()] },
     });
     const dead = await runGatewaySync({ remote, local: last.local }, 1_000);
@@ -438,6 +454,86 @@ describe("gateway sync push", () => {
     expect(() => publicFormDefinition("pedido", 1, { title: "sem campos" })).toThrow(
       GatewayPermanentError,
     );
+  });
+});
+
+describe("gateway sync resilience", () => {
+  it("dead-letters a row that keeps failing locally after 10 failures, keeps it remote and then skips it", async () => {
+    const { remote, rows } = fakeRemote({ rows: [REMOTE_ROW] });
+    const { local, deadLetters } = fakeLocal({ failLocally: true });
+
+    for (let run = 1; run < GATEWAY_PULL_MAX_FAILURES; run += 1) {
+      const result = await runGatewaySync({ remote, local }, run);
+      expect(result).toMatchObject({ errors: 1, deadLetters: 0 });
+    }
+    const last = await runGatewaySync({ remote, local }, 100);
+    expect(last).toMatchObject({ errors: 0, deadLetters: 1 });
+    expect(rows).toHaveLength(1);
+    expect(deadLetters).toEqual([
+      { kind: "SUBMISSION", ref: REMOTE_ROW.id, errorKind: "LOCAL_FAILURES" },
+    ]);
+    const after = await runGatewaySync({ remote, local }, 101);
+    expect(after).toMatchObject({ errors: 0, deadLetters: 0 });
+  });
+
+  it("stops at the time cap, records PARTIAL and handles the rest on the next run", async () => {
+    const { local, runs, leads } = fakeLocal();
+    let clock = 0;
+    // Each item takes 20 s of the fake wall clock.
+    const slowLocal: GatewayLocalPort = {
+      ...local,
+      importSubmission: async (submission) => {
+        clock += 20_000;
+        return local.importSubmission(submission);
+      },
+    };
+    const more = [
+      { ...REMOTE_ROW, id: "22222222-2222-4222-8222-222222222224" },
+      { ...REMOTE_ROW, id: "22222222-2222-4222-8222-222222222225" },
+      { ...REMOTE_ROW, id: "22222222-2222-4222-8222-222222222226" },
+    ];
+    const fresh = fakeRemote({ rows: more });
+    clock = 0;
+    const second = await runGatewaySync({ remote: fresh.remote, local: slowLocal }, 2, {
+      maxRunMs: 30_000,
+      clock: () => clock,
+    });
+    expect(second).toMatchObject({ pulledSubmissions: 2, partial: true, errors: 0 });
+    expect(runs.at(-1)).toMatchObject({ outcome: "PARTIAL", errorKind: null });
+    expect(fresh.rows).toHaveLength(1);
+    clock = 0;
+    const third = await runGatewaySync({ remote: fresh.remote, local: slowLocal }, 3, {
+      maxRunMs: 30_000,
+      clock: () => clock,
+    });
+    expect(third).toMatchObject({ pulledSubmissions: 1, partial: false });
+    expect(leads.size).toBe(3);
+  });
+
+  it("refuses a nested key outside the customer contract at push time", () => {
+    const base = quoteRow().payload as Record<string, unknown>;
+    const nested = quoteRow({
+      payload: {
+        ...base,
+        flights: [{ direction: "OUTBOUND", netSupplierMinor: "123" }],
+      },
+    });
+    expect(() => planQuotePush([nested], 0)).toThrow(GatewayPermanentError);
+    const deep = quoteRow({
+      payload: {
+        ...base,
+        totals: { pvpFinal: { minorUnits: "1", currency: "EUR", scale: 2, margin: "9" } },
+      },
+    });
+    expect(() => planQuotePush([deep], 0)).toThrow(GatewayPermanentError);
+    const ok = quoteRow({
+      payload: {
+        ...base,
+        flights: [{ direction: "OUTBOUND", carrier: "TP" }],
+        excluded: ["Seguro"],
+      },
+    });
+    expect(planQuotePush([ok], 0)[0]).toMatchObject({ type: "PUT_DOCUMENT" });
   });
 });
 

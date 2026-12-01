@@ -13,6 +13,7 @@ import {
   type StaffRequestFormOperations,
 } from "../../packages/backend-core/src/index.js";
 import {
+  createGatewayConversionSweep,
   createPostgresGatewayLocal,
   createPostgresPersistence,
   createPostgresRequestFormRepository,
@@ -593,9 +594,9 @@ describe.sequential("gateway events, push queue and status (0011)", () => {
     expect(gone.rowCount).toBe(0);
   });
 
-  it("retries a failing push with backoff and dead-letters it after 8 attempts, counted in status", async () => {
+  it("retries a failing push with backoff, dead-letters it after 48 attempts, and re-queues it once the website is back", async () => {
     const leadId = await seedLead("Cliente Falha");
-    await sendPoisonedQuote(leadId);
+    const { token } = await sendPoisonedQuote(leadId);
     const local = createPostgresGatewayLocal(localPersistence);
     const before = (await readGatewayStateRow(adminPersistence))?.deadLetterCount ?? 0;
     const broken: GatewayRemotePort = {
@@ -612,7 +613,8 @@ describe.sequential("gateway events, push queue and status (0011)", () => {
     expect(immediate.errors).toBe(0);
     expect((await readGatewayStateRow(adminPersistence))?.pendingPush).toBeGreaterThan(0);
 
-    for (let attempt = 0; attempt < 10; attempt += 1) {
+    // The first run was attempt 1; 47 more make 48 (a run after that would count as a success and re-queue).
+    for (let attempt = 0; attempt < 47; attempt += 1) {
       now += 2 * 3_600_000;
       await runGatewaySync({ remote: broken, local }, now);
     }
@@ -622,7 +624,96 @@ describe.sequential("gateway events, push queue and status (0011)", () => {
     const [dead] = await queryAsOwner<{ lastErrorKind: string; attempts: number }>(
       `SELECT "lastErrorKind", attempts FROM job_runtime.gateway_push WHERE state = 'DEAD'`,
     );
-    expect(dead).toEqual({ lastErrorKind: "REMOTE_UNAVAILABLE", attempts: 8 });
+    expect(dead).toEqual({ lastErrorKind: "REMOTE_UNAVAILABLE", attempts: 48 });
+    expect(await remoteDocumentCount(token)).toBe(0);
+
+    // The website is back: the first good run records a success after failures and puts the push back.
+    now += 2 * 3_600_000;
+    await runGatewaySync({ remote, local }, now);
+    now += 2 * 3_600_000;
+    await runGatewaySync({ remote, local }, now);
+    expect(await remoteDocumentCount(token)).toBe(1);
+    expect((await readGatewayStateRow(adminPersistence))?.deadLetterCount).toBe(before);
+  });
+
+  it("a push overwrites the remote accepted flag with the local truth", async () => {
+    const leadId = await seedLead("Cliente Recusado");
+    const { token, quoteId } = await sendPoisonedQuote(leadId);
+    const local = createPostgresGatewayLocal(localPersistence);
+    await runGatewaySync({ remote, local }, nextNow());
+    // The website recorded an accept click that the CT200 then refused locally (nothing accepted locally).
+    await supabase.query(
+      `UPDATE public_documents SET accepted_at = now() WHERE token_hash = decode($1, 'hex')`,
+      [hashHex(token)],
+    );
+    await queryAsOwner(
+      `SELECT job_runtime.enqueue_gateway_push('QUOTE', ${sqlLiteral(agencyId as string)}::uuid, '${quoteId}'::uuid)`,
+    );
+    await runGatewaySync({ remote, local }, nextNow());
+    const row = await supabase.query<{ accepted_at: Date | null }>(
+      `SELECT accepted_at FROM public_documents WHERE token_hash = decode($1, 'hex')`,
+      [hashHex(token)],
+    );
+    expect(row.rows[0]?.accepted_at).toBeNull();
+  });
+
+  it("a website accept gets its trip from the admin sweep, and the card moves on", async () => {
+    const leadId = await seedLead("Cliente Viagem");
+    const { token, quoteId } = await sendPoisonedQuote(leadId);
+    const local = createPostgresGatewayLocal(localPersistence);
+    await insertEvent(token, "ACCEPT", {}, new Date().toISOString());
+    await runGatewaySync({ remote, local }, nextNow());
+    expect(await stageNameOf(leadId)).toBe("Aceite");
+
+    const logs: unknown[] = [];
+    const sweep = createGatewayConversionSweep(adminPersistence, (record) => logs.push(record));
+    expect(await sweep.run()).toBeGreaterThanOrEqual(1);
+    const [trip] = await queryAsOwner<{ tripId: string | null }>(
+      `SELECT "convertedTripId"::text AS "tripId" FROM sales.quote WHERE id = '${quoteId}'::uuid`,
+    );
+    expect(trip?.tripId).not.toBeNull();
+    expect(await stageNameOf(leadId)).toBe("Aguarda pagamento e documentos");
+    // Nothing left to do for it.
+    expect(await sweep.run()).toBe(0);
+  });
+
+  it("a conversion that keeps failing is given up after 5 tries, logs only a kind, and is counted", async () => {
+    const leadId = await seedLead("Cliente Sem Datas");
+    const { token, quoteId } = await sendPoisonedQuote(leadId);
+    const local = createPostgresGatewayLocal(localPersistence);
+    await insertEvent(token, "ACCEPT", {}, new Date().toISOString());
+    await runGatewaySync({ remote, local }, nextNow());
+    await queryAsOwner(
+      `UPDATE sales.quote SET "startDate" = NULL, "endDate" = NULL WHERE id = '${quoteId}'::uuid`,
+    );
+    const before = (await readGatewayStateRow(adminPersistence))?.deadLetterCount ?? 0;
+
+    const logs: unknown[] = [];
+    const sweep = createGatewayConversionSweep(adminPersistence, (record) => logs.push(record));
+    for (let attempt = 0; attempt < 7; attempt += 1) await sweep.run();
+    const mine = logs.filter(
+      (record) => (record as { errorCode?: string }).errorCode === "DATES_REQUIRED",
+    );
+    expect(mine).toHaveLength(5);
+    expect(mine.at(-1)).toMatchObject({ outcome: "GAVE_UP" });
+    expect(JSON.stringify(logs)).not.toContain("Cliente Sem Datas");
+    expect((await readGatewayStateRow(adminPersistence))?.deadLetterCount).toBe(before + 1);
+    expect(await stageNameOf(leadId)).toBe("Aceite");
+  });
+
+  it("dead-letters a pulled row after 10 local failures and then skips it", async () => {
+    const local = createPostgresGatewayLocal(localPersistence);
+    const ref = createUuidV7();
+    for (let attempt = 1; attempt < 10; attempt += 1) {
+      expect(await local.recordPullFailure("SUBMISSION", ref)).toBe(false);
+    }
+    expect(await local.recordPullFailure("SUBMISSION", ref)).toBe(true);
+    expect(await local.deadLetterRefs("SUBMISSION")).toContain(ref);
+    // Remote listing ignores it, and a malformed ref in the list cannot break the uuid[] cast.
+    await insertRemoteSubmission(ref, FORM_SLUG);
+    const listed = await remote.listSubmissions(50, [ref, "not-a-uuid"]);
+    expect(listed.map((row) => row.id)).not.toContain(ref);
+    await supabase.query(`DELETE FROM form_submissions WHERE id = $1::uuid`, [ref]);
   });
 
   it("purges the website on request, and the worker has no table privilege on the job tables", async () => {
