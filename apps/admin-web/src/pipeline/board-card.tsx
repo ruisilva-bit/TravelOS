@@ -86,6 +86,15 @@ export function BoardCardView({
           ))}
         </ul>
       )}
+      {card.tags.includes("POSSIBLE_DUPLICATE") ? (
+        <a
+          className="pb-card__review"
+          href={`#/leads/${encodeURIComponent(card.leadId)}`}
+          draggable={false}
+        >
+          Rever duplicado
+        </a>
+      ) : null}
       <label className="pb-card__move">
         <span className="sr-only">{`Mover ${card.customerName} para`}</span>
         <select

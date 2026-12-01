@@ -6,7 +6,6 @@ import {
   StatusPill,
   Table,
   Tabs,
-  ToastProvider,
   useToast,
 } from "@travelos/design-system";
 import type { StatusTone, TableColumn } from "@travelos/design-system";
@@ -15,6 +14,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AdminApiError, getAdminCustomer } from "./api.js";
 import type { AdminCustomerDetailV1Response } from "@travelos/contracts/admin";
 import { crmErrorMessage, isAuthenticationRequired } from "./crm-shared.js";
+import { CustomerDuplicates } from "./customer-duplicates.js";
 import { CustomerEditDialog } from "./customer-edit-dialog.js";
 import { CustomerPeople } from "./customer-people.js";
 import { EntityQuotes } from "./entity-quotes.js";
@@ -96,14 +96,17 @@ function CustomerRecordBody({
   customer,
   onChanged,
   onReplace,
+  onMerged,
   onAuthenticationRequired,
 }: {
   readonly customer: Customer;
   readonly onChanged: () => void;
   readonly onReplace: (customer: Customer) => void;
+  readonly onMerged: (kept: Customer) => void;
   readonly onAuthenticationRequired: () => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const merged = customer.mergedIntoCustomerId !== null;
   const { notify } = useToast();
   const reach = [customer.email, customer.phone].filter((value): value is string => !!value);
 
@@ -113,8 +116,26 @@ function CustomerRecordBody({
         back={{ href: "#/clientes", label: "← Voltar aos clientes" }}
         title={customer.displayName}
         description={reach.length > 0 ? reach.join(" · ") : "Sem contactos registados."}
-        actions={<Button onClick={() => setEditing(true)}>Editar cliente</Button>}
+        actions={
+          merged ? undefined : <Button onClick={() => setEditing(true)}>Editar cliente</Button>
+        }
       />
+      {customer.mergedIntoCustomerId === null ? null : (
+        <div className="merge-notice merge-notice--info" role="status">
+          <p>Este cliente foi fundido com outro.</p>
+          <a href={`#/clientes/${encodeURIComponent(customer.mergedIntoCustomerId)}`}>
+            Abrir cliente atual
+          </a>
+        </div>
+      )}
+      {customer.mergedIntoCustomerId === null ? (
+        <CustomerDuplicates
+          customer={customer}
+          onChanged={onChanged}
+          onMerged={onMerged}
+          onAuthenticationRequired={onAuthenticationRequired}
+        />
+      ) : null}
       <p className="crm-meta">
         Criado em <time dateTime={customer.createdAt}>{formatDate(customer.createdAt)}</time> ·
         Atualizado em{" "}
@@ -129,6 +150,7 @@ function CustomerRecordBody({
             panel: (
               <CustomerPeople
                 customerId={customer.id}
+                readOnly={merged}
                 people={customer.people}
                 canViewSensitive={customer.canViewSensitive}
                 onChanged={() => {
@@ -182,8 +204,12 @@ function CustomerRecordBody({
               <EntityQuotes
                 customerId={customer.id}
                 leads={customer.leads.map((lead) => ({ id: lead.id, name: lead.name }))}
-                canCreate={customer.leads.length > 0}
-                blockedReason="Crie primeiro uma lead para este cliente."
+                canCreate={!merged && customer.leads.length > 0}
+                blockedReason={
+                  merged
+                    ? "Este cliente foi fundido com outro."
+                    : "Crie primeiro uma lead para este cliente."
+                }
                 onAuthenticationRequired={onAuthenticationRequired}
               />
             ),
@@ -197,7 +223,11 @@ function CustomerRecordBody({
               <EmptyState
                 title="Sem notas"
                 description="Registe observações úteis sobre este cliente."
-                action={<Button onClick={() => setEditing(true)}>Editar cliente</Button>}
+                action={
+                  merged ? undefined : (
+                    <Button onClick={() => setEditing(true)}>Editar cliente</Button>
+                  )
+                }
               />
             ),
           },
@@ -293,13 +323,15 @@ export function CustomerRecord({
     );
   }
   return (
-    <ToastProvider>
-      <CustomerRecordBody
-        customer={state.customer}
-        onChanged={reload}
-        onReplace={(customer) => setState({ kind: "ready", customer })}
-        onAuthenticationRequired={onAuthenticationRequired}
-      />
-    </ToastProvider>
+    <CustomerRecordBody
+      customer={state.customer}
+      onChanged={reload}
+      onReplace={(customer) => setState({ kind: "ready", customer })}
+      onMerged={(kept) => {
+        if (kept.id === customerId) setState({ kind: "ready", customer: kept });
+        else window.location.hash = `#/clientes/${encodeURIComponent(kept.id)}`;
+      }}
+      onAuthenticationRequired={onAuthenticationRequired}
+    />
   );
 }

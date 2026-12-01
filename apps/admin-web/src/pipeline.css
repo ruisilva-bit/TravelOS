@@ -335,3 +335,8 @@
     width: 100%;
   }
 }
+
+.pb-card__review {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}

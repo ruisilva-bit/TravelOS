@@ -16,12 +16,15 @@ type Dialogs =
 
 export function CustomerPeople({
   customerId,
+  readOnly = false,
   people,
   canViewSensitive,
   onChanged,
   onAuthenticationRequired,
 }: {
   readonly customerId: string;
+  /** A merged customer is read-only history. */
+  readonly readOnly?: boolean;
   readonly people: readonly CustomerPerson[];
   /** Server-decided: an authorised viewer sees the sensitive inputs even when they are empty. */
   readonly canViewSensitive: boolean;
@@ -99,36 +102,42 @@ export function CustomerPeople({
         );
       },
     },
-    {
-      key: "actions",
-      header: <span className="sr-only">Ações</span>,
-      align: "right",
-      cell: (person) => (
-        <span className="crm-row-actions">
-          <Button
-            variant="ghost"
-            aria-label={`Editar ${person.givenName} ${person.familyName}`}
-            onClick={() => setDialog({ kind: "edit", person })}
-          >
-            Editar
-          </Button>
-          <Button
-            variant="ghost"
-            aria-label={`Papéis de ${person.givenName} ${person.familyName}`}
-            onClick={() => setDialog({ kind: "roles", person })}
-          >
-            Papéis
-          </Button>
-        </span>
-      ),
-    },
+    ...(readOnly
+      ? []
+      : [
+          {
+            key: "actions",
+            header: <span className="sr-only">Ações</span>,
+            align: "right" as const,
+            cell: (person: CustomerPerson) => (
+              <span className="crm-row-actions">
+                <Button
+                  variant="ghost"
+                  aria-label={`Editar ${person.givenName} ${person.familyName}`}
+                  onClick={() => setDialog({ kind: "edit", person })}
+                >
+                  Editar
+                </Button>
+                <Button
+                  variant="ghost"
+                  aria-label={`Papéis de ${person.givenName} ${person.familyName}`}
+                  onClick={() => setDialog({ kind: "roles", person })}
+                >
+                  Papéis
+                </Button>
+              </span>
+            ),
+          },
+        ]),
   ];
 
   return (
     <>
-      <div className="crm-tab-actions">
-        <Button onClick={() => setDialog({ kind: "add" })}>Adicionar pessoa</Button>
-      </div>
+      {readOnly ? null : (
+        <div className="crm-tab-actions">
+          <Button onClick={() => setDialog({ kind: "add" })}>Adicionar pessoa</Button>
+        </div>
+      )}
       <Table
         caption="Pessoas do cliente"
         columns={columns}
@@ -138,7 +147,11 @@ export function CustomerPeople({
           <EmptyState
             title="Sem pessoas"
             description="Adicione a pessoa de contacto deste cliente."
-            action={<Button onClick={() => setDialog({ kind: "add" })}>Adicionar pessoa</Button>}
+            action={
+              readOnly ? undefined : (
+                <Button onClick={() => setDialog({ kind: "add" })}>Adicionar pessoa</Button>
+              )
+            }
           />
         }
       />

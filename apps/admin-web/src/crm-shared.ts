@@ -52,6 +52,7 @@ export const isRetryableFailure = (error: unknown): boolean =>
 
 export const crmErrorMessage = (error: unknown): string => {
   if (!(error instanceof AdminApiError)) return "Ocorreu um erro. Tente novamente.";
+  if (error.reason === "ALREADY_MERGED") return "Este cliente foi fundido com outro.";
   switch (error.code) {
     case "AUTHENTICATION_REQUIRED":
       return error.message;
