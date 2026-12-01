@@ -19,9 +19,12 @@ O servidor CT200 nunca fica exposto; fala com o Supabase só pelo utilizador de 
    - `PUBLIC_SITE_ORIGIN`: origem exata das páginas públicas, por exemplo `https://propostas.<dominio-da-agencia>`.
    O `SUPABASE_DB_URL` já existe automaticamente.
 5. **Publicar as cinco funções** com a CLI, sem verificação de JWT (o site não tem login):
-   `submit-form`, `public-action`, `upload`, `download`, `page-data`. Por exemplo:
+   `submit-form`, `public-action`, `upload`, `download`, `page-data`, `form-definition`. Por exemplo:
    `supabase functions deploy submit-form --no-verify-jwt`.
-6. **Testar à mão**: um formulário de teste deve devolver 201; um token inválido deve devolver 404.
+6. **Verificar o IP do cliente**: `clientIp` usa o cabeçalho `cf-connecting-ip` (Cloudflare). Se o
+   tráfego não passar pela Cloudflare, usa o último salto de `X-Forwarded-For`. Confirmar no deploy qual
+   dos dois chega às funções; o limite de pedidos depende disso.
+7. **Testar à mão**: um formulário de teste deve devolver 201; um token inválido deve devolver 404.
 
 ## Regras que o CT200 tem de cumprir (Tarefa 9)
 
@@ -33,6 +36,10 @@ O servidor CT200 nunca fica exposto; fala com o Supabase só pelo utilizador de 
 ## Ficheiros
 
 - `migrations/0001_exchange.sql`: tabelas, permissões, políticas RLS e a função de limpeza.
+- Limites: formulário 64 KB, ações 256 KB, uploads 10 MB por ficheiro e 30 MB por link (20 ficheiros
+  e 20 eventos por link; a partir daí 429). Corpos sem `Content-Length` no upload dão 411.
+- Privilégios de `service_role`: só os que as funções usam (ver comentário no SQL). `travelos_sync` tem
+  limite de 5 ligações e não pode criar objetos no esquema `public`.
 - `functions/_shared/`: lógica pura em TypeScript (testada em Node com Vitest).
 - `functions/<nome>/index.ts`: entradas Deno finas. Não são verificadas pelo `pnpm check`.
 - `functions/_shared/form-answers.ts`: cópia byte a byte de `validateAnswers`; o teste

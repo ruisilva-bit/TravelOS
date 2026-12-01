@@ -1,8 +1,13 @@
 // POST /submit-form: a website form answer. Order: Turnstile, rate limit, definition, validation, insert.
 import type { ExchangeDeps } from "./deps.ts";
 import { type FormAnswerDefinition, validateAnswers } from "./form-answers.ts";
-import { clientIp, isRecord, jsonResponse, MAX_JSON_BYTES, readJson } from "./http.ts";
-import { isOverSubmissionLimit, SUBMISSIONS_PER_WINDOW, windowStart } from "./rate-limit.ts";
+import { clientIp, isRecord, jsonResponse, MAX_SUBMIT_BYTES, rateKey, readJson } from "./http.ts";
+import {
+  isOverSubmissionLimit,
+  RATE_BUCKET,
+  SUBMISSIONS_PER_WINDOW,
+  windowStart,
+} from "./rate-limit.ts";
 
 const SLUG_PATTERN = /^[a-z0-9-]{1,80}$/u;
 
@@ -29,7 +34,7 @@ export const handleSubmitForm = async (req: Request, deps: ExchangeDeps): Promis
   const ctx = { siteOrigin: deps.siteOrigin };
   if (req.method !== "POST") return jsonResponse(ctx, 405, { error: "method_not_allowed" });
 
-  const parsed = await readJson(req, MAX_JSON_BYTES);
+  const parsed = await readJson(req, MAX_SUBMIT_BYTES);
   if (!parsed.ok) {
     return jsonResponse(ctx, parsed.reason === "too_large" ? 413 : 400, { error: parsed.reason });
   }
@@ -42,8 +47,8 @@ export const handleSubmitForm = async (req: Request, deps: ExchangeDeps): Promis
   }
 
   const now = deps.now();
-  const ipHash = await deps.crypto.hmacSha256Hex(deps.ipHashKey, ip);
-  const recent = await deps.db.countSubmissionsSince(ipHash, windowStart(now));
+  const ipHash = await deps.crypto.hmacSha256Hex(deps.ipHashKey, rateKey(ip));
+  const recent = await deps.db.countRateEvents(ipHash, RATE_BUCKET, windowStart(now));
   if (isOverSubmissionLimit(recent)) {
     return jsonResponse(
       ctx,
@@ -58,7 +63,7 @@ export const handleSubmitForm = async (req: Request, deps: ExchangeDeps): Promis
   const stored = await deps.db.getFormDefinition(body.slug);
   if (stored === null) return jsonResponse(ctx, 404, { error: "form_not_found" });
   const definition = asFormDefinition(stored.definition);
-  if (definition === null) return jsonResponse(ctx, 500, { error: "form_definition_invalid" });
+  if (definition === null) throw new Error("form_definition_invalid");
 
   const result = validateAnswers(definition, body.answers);
   if (!result.ok)
@@ -72,5 +77,6 @@ export const handleSubmitForm = async (req: Request, deps: ExchangeDeps): Promis
     ipHash,
     createdAt: now,
   });
+  await deps.db.recordRateEvent(ipHash, RATE_BUCKET, now);
   return jsonResponse(ctx, 201, { ok: true });
 };

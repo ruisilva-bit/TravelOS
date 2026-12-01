@@ -62,3 +62,20 @@ describe("Turnstile verification", () => {
     expect(sent.get("remoteip")).toBe("203.0.113.7");
   });
 });
+
+describe("Turnstile timeout", () => {
+  it("treats a siteverify call that never answers as a failure", async () => {
+    const hangs = ((_input: string | URL | Request, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () =>
+          reject(new DOMException("aborted", "AbortError")),
+        );
+      })) as typeof fetch;
+    const verify = createTurnstileVerifier({
+      secret: "synthetic-secret",
+      fetch: hangs,
+      timeoutMs: 20,
+    });
+    await expect(verify("token-a", "203.0.113.7")).resolves.toBe(false);
+  });
+});

@@ -4,7 +4,7 @@
 --
 -- Run once on a new Supabase project as the postgres owner. It also runs on the disposable PostgreSQL
 -- used by tests/supabase. No passwords live in this file: the owner sets the travelos_sync password
--- after this runs (see supabase/README.md). Applied migrations are never edited; add 0002_... instead.
+-- after this runs (see supabase/README.md). Unapplied anywhere yet, so this file may still be edited.
 
 -- Roles. anon, authenticated and service_role already exist on Supabase; travelos_sync is ours.
 DO $$
@@ -24,6 +24,9 @@ BEGIN
 END
 $$;
 
+-- The CT200 login gets at most 5 connections and no CREATE right on the public schema.
+ALTER ROLE travelos_sync CONNECTION LIMIT 5;
+REVOKE CREATE ON SCHEMA public FROM travelos_sync;
 GRANT USAGE ON SCHEMA public TO service_role, travelos_sync;
 
 -- Published definitions of the configurable forms (written by the CT200).
@@ -34,7 +37,7 @@ CREATE TABLE form_definitions (
   published_at timestamptz NOT NULL DEFAULT now()
 );
 
--- Website form submissions, kept only until the CT200 collects them. ip_hash is HMAC(IP, secret salt).
+-- Website form submissions, kept only until the CT200 collects them. ip_hash is HMAC(IP key, secret salt).
 CREATE TABLE form_submissions (
   id uuid PRIMARY KEY,
   slug text NOT NULL CHECK (slug ~ '^[a-z0-9-]{1,80}$'),
@@ -43,7 +46,15 @@ CREATE TABLE form_submissions (
   ip_hash text NOT NULL CHECK (ip_hash ~ '^[0-9a-f]{64}$'),
   created_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX form_submissions_ip_hash_created_at ON form_submissions (ip_hash, created_at);
+
+-- Rate-limit ledger: one row per accepted submission. It is not removed by the CT200 collection, so the
+-- limit keeps working after submissions are collected. Purged after one day by purge_stale_exchange.
+CREATE TABLE rate_events (
+  ip_hash text NOT NULL CHECK (ip_hash ~ '^[0-9a-f]{64}$'),
+  bucket text NOT NULL CHECK (bucket IN ('submit-form')),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX rate_events_lookup ON rate_events (ip_hash, bucket, created_at);
 
 -- Public proposal and trip-document pages. Only the SHA-256 of the link token is stored.
 CREATE TABLE public_documents (
@@ -91,19 +102,35 @@ CREATE INDEX published_files_token_hash ON published_files (token_hash);
 
 ALTER TABLE form_definitions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE form_submissions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rate_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public_documents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE upload_blobs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE published_files ENABLE ROW LEVEL SECURITY;
 
--- anon and authenticated get nothing: the website and the public pages reach the tables only through
--- Edge Functions. Revoke explicitly, because Supabase default privileges grant full rights on new tables.
-REVOKE ALL ON form_definitions, form_submissions, public_documents, public_events, upload_blobs, published_files
-  FROM PUBLIC, anon, authenticated;
+-- anon and authenticated get nothing. The website reaches the tables only through Edge Functions. Revoke
+-- explicitly, because Supabase default privileges grant full rights on new tables.
+REVOKE ALL ON form_definitions, form_submissions, rate_events, public_documents, public_events,
+  upload_blobs, published_files FROM PUBLIC, anon, authenticated;
+-- Supabase default privileges also give service_role ALL; it is granted only what each function needs below.
+REVOKE ALL ON form_definitions, form_submissions, rate_events, public_documents, public_events,
+  upload_blobs, published_files FROM service_role;
 
--- service_role is used only inside the Edge Functions (its secret stays in Supabase secrets).
-GRANT SELECT, INSERT, UPDATE, DELETE ON form_definitions, form_submissions, public_documents, public_events,
-  upload_blobs, published_files TO service_role;
+-- service_role (Edge Functions only; its key stays in Supabase secrets). Least privilege, per function:
+--   form_definitions  SELECT  form-definition, submit-form (definition lookup)
+--   form_submissions  INSERT  submit-form (stores accepted submissions; no read, no delete)
+--   rate_events       SELECT, INSERT  submit-form (rate limit count and record)
+--   public_documents  SELECT, UPDATE  page-data, public-action, upload, download; UPDATE only for ACCEPT
+--   public_events     SELECT, INSERT  public-action (per-token cap count and insert)
+--   upload_blobs      SELECT, INSERT  upload (per-token count, byte total and insert)
+--   published_files   SELECT  download
+GRANT SELECT ON form_definitions TO service_role;
+GRANT INSERT ON form_submissions TO service_role;
+GRANT SELECT, INSERT ON rate_events TO service_role;
+GRANT SELECT, UPDATE ON public_documents TO service_role;
+GRANT SELECT, INSERT ON public_events TO service_role;
+GRANT SELECT, INSERT ON upload_blobs TO service_role;
+GRANT SELECT ON published_files TO service_role;
 
 -- travelos_sync (CT200): collects submissions, events and uploads, then deletes them; publishes definitions,
 -- documents and files. SELECT on the push tables is needed because UPDATE and DELETE filter on a column.
@@ -130,28 +157,67 @@ CREATE POLICY travelos_sync_insert ON published_files FOR INSERT TO travelos_syn
 CREATE POLICY travelos_sync_update ON published_files FOR UPDATE TO travelos_sync USING (true) WITH CHECK (true);
 CREATE POLICY travelos_sync_delete ON published_files FOR DELETE TO travelos_sync USING (true);
 
--- Purge of uncollected rows older than 30 days. Called by the CT200 sync (Task 9) and tested in tests/supabase.
+-- Purge, run by the CT200 sync (Task 9). SECURITY DEFINER so that travelos_sync needs no table rights on the
+-- rate ledger; only travelos_sync may execute it. It removes:
+--   * uncollected uploads, submissions and events older than 30 days;
+--   * documents whose link expired or was revoked more than 30 days ago, with their files, uploads and events
+--     (backstop for a sync that stopped publishing);
+--   * rate-limit rows older than one day.
 CREATE OR REPLACE FUNCTION purge_stale_exchange(p_now timestamptz)
 RETURNS jsonb
 LANGUAGE plpgsql
+SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_cutoff timestamptz := p_now - interval '30 days';
-  v_uploads integer;
-  v_submissions integer;
-  v_events integer;
+  v_n integer;
+  v_uploads integer := 0;
+  v_submissions integer := 0;
+  v_events integer := 0;
+  v_documents integer := 0;
+  v_files integer := 0;
+  v_rate integer := 0;
 BEGIN
+  -- Backstop first: children of stale documents, then the documents themselves.
+  DELETE FROM upload_blobs WHERE token_hash IN (
+    SELECT token_hash FROM public_documents WHERE expires_at < v_cutoff OR revoked_at < v_cutoff);
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  v_uploads := v_uploads + v_n;
+  DELETE FROM public_events WHERE token_hash IN (
+    SELECT token_hash FROM public_documents WHERE expires_at < v_cutoff OR revoked_at < v_cutoff);
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  v_events := v_events + v_n;
+  DELETE FROM published_files WHERE token_hash IN (
+    SELECT token_hash FROM public_documents WHERE expires_at < v_cutoff OR revoked_at < v_cutoff);
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  v_files := v_files + v_n;
+  DELETE FROM public_documents WHERE expires_at < v_cutoff OR revoked_at < v_cutoff;
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  v_documents := v_documents + v_n;
+
+  -- Uncollected rows older than 30 days.
   DELETE FROM upload_blobs WHERE created_at < v_cutoff;
-  GET DIAGNOSTICS v_uploads = ROW_COUNT;
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  v_uploads := v_uploads + v_n;
   DELETE FROM form_submissions WHERE created_at < v_cutoff;
-  GET DIAGNOSTICS v_submissions = ROW_COUNT;
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  v_submissions := v_submissions + v_n;
   DELETE FROM public_events WHERE created_at < v_cutoff;
-  GET DIAGNOSTICS v_events = ROW_COUNT;
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  v_events := v_events + v_n;
+
+  -- Rate-limit ledger rows older than one day.
+  DELETE FROM rate_events WHERE created_at < p_now - interval '1 day';
+  GET DIAGNOSTICS v_rate = ROW_COUNT;
+
   RETURN jsonb_build_object(
     'upload_blobs', v_uploads,
     'form_submissions', v_submissions,
-    'public_events', v_events
+    'public_events', v_events,
+    'public_documents', v_documents,
+    'published_files', v_files,
+    'rate_events', v_rate
   );
 END;
 $$;

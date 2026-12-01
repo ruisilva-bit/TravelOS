@@ -1,13 +1,23 @@
 // POST /upload?token=...&traveller=N&filename=...  (raw file bytes as the body, Turnstile in x-turnstile-token).
+// Order: method, Content-Length, query, Turnstile, token, document, caps, then the body is read.
 // The file type comes from the leading bytes only; the file name and any declared type are ignored for that.
 import type { ExchangeDeps } from "./deps.ts";
-import { clientIp, jsonResponse, notFoundResponse, readBody, refusedResponse } from "./http.ts";
 import { isOpenQuote } from "./document-state.ts";
+import {
+  clientIp,
+  jsonResponse,
+  MAX_UPLOAD_BYTES,
+  notFoundResponse,
+  readCappedBody,
+  refusedResponse,
+  tooManyResponse,
+} from "./http.ts";
 import { hashToken, isWellFormedToken } from "./token.ts";
 
-export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 export const MAX_TOKEN_BYTES = 30 * 1024 * 1024;
 export const MAX_TRAVELLER_INDEX = 19;
+/** At most this many uploaded files per link. */
+export const MAX_UPLOADS_PER_TOKEN = 20;
 
 export type UploadMime = "application/pdf" | "image/jpeg" | "image/png" | "image/heic";
 
@@ -30,10 +40,10 @@ export const detectUploadMime = (bytes: Uint8Array): UploadMime | null => {
   return null;
 };
 
-/** A display name only: no directories, no control characters, 1 to 255 characters. */
+/** A display name only: no directories, no NUL or control characters, 1 to 255 characters. */
 export const cleanFilename = (raw: string | null): string | null => {
   if (raw === null) return null;
-  const base = raw.split(/[\\/]/u).pop()?.trim() ?? "";
+  const base = (raw.split(String.fromCharCode(0)).join("").split(/[\\/]/u).pop() ?? "").trim();
   const hasControl = [...base].some(
     (character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
   );
@@ -45,10 +55,13 @@ export const handleUpload = async (req: Request, deps: ExchangeDeps): Promise<Re
   const ctx = { siteOrigin: deps.siteOrigin };
   if (req.method !== "POST") return jsonResponse(ctx, 405, { error: "method_not_allowed" });
 
-  const body = await readBody(req, MAX_FILE_BYTES);
-  if (!body.ok)
-    return jsonResponse(ctx, 413, { error: "file_too_large", maxBytes: MAX_FILE_BYTES });
-  if (body.bytes.byteLength === 0) return jsonResponse(ctx, 400, { error: "empty_file" });
+  const declared = req.headers.get("content-length");
+  if (declared === null || !/^\d+$/u.test(declared.trim())) {
+    return jsonResponse(ctx, 411, { error: "length_required" });
+  }
+  if (Number(declared) > MAX_UPLOAD_BYTES) {
+    return jsonResponse(ctx, 413, { error: "file_too_large", maxBytes: MAX_UPLOAD_BYTES });
+  }
 
   const url = new URL(req.url);
   const token = url.searchParams.get("token") ?? "";
@@ -64,15 +77,25 @@ export const handleUpload = async (req: Request, deps: ExchangeDeps): Promise<Re
     return jsonResponse(ctx, 400, { error: "invalid_request" });
   }
 
-  const mime = detectUploadMime(body.bytes);
-  if (mime === null) return jsonResponse(ctx, 415, { error: "unsupported_file_type" });
-
   const now = deps.now();
   const tokenHash = await hashToken(deps.crypto, token);
   const doc = await deps.db.getDocument(tokenHash);
   if (doc === null || !isOpenQuote(doc, now) || doc.acceptedAt === null) {
     return refusedResponse(ctx);
   }
+  if ((await deps.db.countUploads(tokenHash)) >= MAX_UPLOADS_PER_TOKEN) return tooManyResponse(ctx);
+
+  // Only now is the body read, and never more than the cap.
+  const body = await readCappedBody(req, MAX_UPLOAD_BYTES, { requireLength: true });
+  if (!body.ok) {
+    return body.reason === "length_required"
+      ? jsonResponse(ctx, 411, { error: "length_required" })
+      : jsonResponse(ctx, 413, { error: "file_too_large", maxBytes: MAX_UPLOAD_BYTES });
+  }
+  if (body.bytes.byteLength === 0) return jsonResponse(ctx, 400, { error: "empty_file" });
+
+  const mime = detectUploadMime(body.bytes);
+  if (mime === null) return jsonResponse(ctx, 415, { error: "unsupported_file_type" });
 
   const used = await deps.db.getUploadedBytes(tokenHash);
   if (used + body.bytes.byteLength > MAX_TOKEN_BYTES) {

@@ -55,8 +55,11 @@ export interface PublishedFileRecord {
 
 export interface ExchangeDb {
   getFormDefinition(slug: string): Promise<FormDefinitionRecord | null>;
-  countSubmissionsSince(ipHash: string, since: Date): Promise<number>;
+  countRateEvents(ipHash: string, bucket: string, since: Date): Promise<number>;
+  recordRateEvent(ipHash: string, bucket: string, createdAt: Date): Promise<void>;
   insertSubmission(row: SubmissionRecord): Promise<void>;
+  countEvents(tokenHash: Uint8Array): Promise<number>;
+  countUploads(tokenHash: Uint8Array): Promise<number>;
   getDocument(tokenHash: Uint8Array): Promise<DocumentRecord | null>;
   /**
    * Stores the event in one statement. ACCEPT also sets accepted_at, and every kind is refused unless the

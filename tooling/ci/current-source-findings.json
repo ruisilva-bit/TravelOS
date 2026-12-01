@@ -654,6 +654,20 @@
       "rationale": "Test fixture/assertion uses placeholder or generated identity/credential; source context shows no production secret or real-person data."
     },
     {
+      "path": "supabase/functions/_shared/runtime.ts",
+      "rule": "high-entropy-secret-assignment",
+      "lineSha256": "f65d046077a6078d4aa4e7651d2e7246a04635053c2ce1d81095275c5dcb2af4",
+      "category": "NON_LITERAL_FIELD_OR_GENERATED_SECRET",
+      "rationale": "Credential-handling field fed by requireEnv from a Supabase secret; no embedded secret value."
+    },
+    {
+      "path": "supabase/functions/_shared/runtime.ts",
+      "rule": "secret-assignment",
+      "lineSha256": "f65d046077a6078d4aa4e7651d2e7246a04635053c2ce1d81095275c5dcb2af4",
+      "category": "NON_LITERAL_FIELD_OR_GENERATED_SECRET",
+      "rationale": "Credential-handling field fed by requireEnv from a Supabase secret; no embedded secret value."
+    },
+    {
       "path": "tests/integration/agency-profile.test.ts",
       "rule": "email-address",
       "lineSha256": "10ca96af83fbc45f1ad497216a550b770b84310402e7e9aa612656c4a414ab3c",
@@ -820,6 +834,27 @@
       "lineSha256": "94aeda0c095446a0d38dbcbc670811a9923be30a4878e70d45540d85934510c2",
       "category": "SYNTHETIC_TEST_FIXTURE",
       "rationale": "Test fixture/assertion uses placeholder or generated identity/credential; source context shows no production secret or real-person data."
+    },
+    {
+      "path": "tests/supabase/exchange.test.ts",
+      "rule": "email-address",
+      "lineSha256": "758e69016a5f54f67ef9ec0ac1129ca93ff32c13dcf79042aba1ccef6883a37b",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a reserved example address; no real-person data."
+    },
+    {
+      "path": "tests/supabase/exchange.test.ts",
+      "rule": "email-address",
+      "lineSha256": "c5550e037e23537ede98845194d82f48b6a7b88fb9c89d2d16a0f2827af133c7",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a reserved example address; no real-person data."
+    },
+    {
+      "path": "tests/supabase/functions/turnstile.test.ts",
+      "rule": "secret-assignment",
+      "lineSha256": "ff909a1ab0f9e02541718e4f0a2ffe07085b6ae3a58888752f9174a8324b00c1",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Unit-test placeholder value (synthetic-*), not a credential."
     },
     {
       "path": "tooling/ci/test-scan-current-source.mjs",

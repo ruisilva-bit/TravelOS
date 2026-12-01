@@ -7,15 +7,18 @@ import {
   clientIp,
   isRecord,
   jsonResponse,
-  MAX_JSON_BYTES,
+  MAX_ACTION_BYTES,
   readJson,
   refusedResponse,
+  tooManyResponse,
 } from "./http.ts";
 import { hashToken, isWellFormedToken } from "./token.ts";
 import { isIsoDate } from "./dates.ts";
 
 export const MAX_TRAVELLERS = 20;
 export const MAX_CHANGE_REQUEST_LENGTH = 2000;
+/** At most this many client events (of any kind) per link. */
+export const MAX_EVENTS_PER_TOKEN = 20;
 
 export interface Traveller {
   readonly name: string;
@@ -90,7 +93,7 @@ export const handlePublicAction = async (req: Request, deps: ExchangeDeps): Prom
   const ctx = { siteOrigin: deps.siteOrigin };
   if (req.method !== "POST") return jsonResponse(ctx, 405, { error: "method_not_allowed" });
 
-  const parsed = await readJson(req, MAX_JSON_BYTES);
+  const parsed = await readJson(req, MAX_ACTION_BYTES);
   if (!parsed.ok) {
     return jsonResponse(ctx, parsed.reason === "too_large" ? 413 : 400, { error: parsed.reason });
   }
@@ -116,6 +119,7 @@ export const handlePublicAction = async (req: Request, deps: ExchangeDeps): Prom
   if (doc === null || !isOpenQuote(doc, now)) return refusedResponse(ctx);
   const accepted = doc.acceptedAt !== null;
   if (action === "TRAVELLER_DATA" ? !accepted : accepted) return refusedResponse(ctx);
+  if ((await deps.db.countEvents(tokenHash)) >= MAX_EVENTS_PER_TOKEN) return tooManyResponse(ctx);
 
   const stored = await deps.db.insertEvent({
     id: deps.crypto.randomUuid(),

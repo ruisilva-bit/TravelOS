@@ -44,10 +44,34 @@ export const createExchangeDb = (query: SqlQuery): ExchangeDb => ({
         };
   },
 
-  async countSubmissionsSince(ipHash, since): Promise<number> {
+  async countRateEvents(ipHash, bucket, since): Promise<number> {
     const rows = await query(
-      `SELECT count(*)::int AS n FROM form_submissions WHERE ip_hash = $1::text AND created_at >= $2::timestamptz`,
-      [ipHash, since],
+      `SELECT count(*)::int AS n FROM rate_events
+       WHERE ip_hash = $1::text AND bucket = $2::text AND created_at >= $3::timestamptz`,
+      [ipHash, bucket, since],
+    );
+    return Number(rows[0]?.["n"] ?? 0);
+  },
+
+  async recordRateEvent(ipHash, bucket, createdAt): Promise<void> {
+    await query(
+      `INSERT INTO rate_events (ip_hash, bucket, created_at) VALUES ($1::text, $2::text, $3::timestamptz)`,
+      [ipHash, bucket, createdAt],
+    );
+  },
+
+  async countEvents(tokenHash): Promise<number> {
+    const rows = await query(
+      `SELECT count(*)::int AS n FROM public_events WHERE token_hash = $1::bytea`,
+      [tokenHash],
+    );
+    return Number(rows[0]?.["n"] ?? 0);
+  },
+
+  async countUploads(tokenHash): Promise<number> {
+    const rows = await query(
+      `SELECT count(*)::int AS n FROM upload_blobs WHERE token_hash = $1::bytea`,
+      [tokenHash],
     );
     return Number(rows[0]?.["n"] ?? 0);
   },

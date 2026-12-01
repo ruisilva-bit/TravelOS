@@ -1,4 +1,5 @@
 // Website submissions: at most 5 stored submissions per IP hash in any rolling hour.
+export const RATE_BUCKET = "submit-form";
 export const SUBMISSIONS_PER_WINDOW = 5;
 export const RATE_WINDOW_MS = 60 * 60 * 1000;
 

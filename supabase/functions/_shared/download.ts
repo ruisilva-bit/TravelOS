@@ -9,7 +9,11 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 /** ASCII-only fallback name plus the RFC 5987 UTF-8 name, so no header can be broken by the file name. */
 export const attachmentDisposition = (filename: string): string => {
   const fallback = filename.replace(/[^A-Za-z0-9._-]/gu, "_");
-  return `attachment; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
+  const encoded = encodeURIComponent(filename).replace(
+    /['()*]/gu,
+    (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
 };
 
 export const handleDownload = async (req: Request, deps: ExchangeDeps): Promise<Response> => {

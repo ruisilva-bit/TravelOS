@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,16 +9,24 @@ import type { ExchangeDeps } from "../../supabase/functions/_shared/deps.ts";
 import { webCrypto } from "../../supabase/functions/_shared/crypto.ts";
 import { createExchangeDb } from "../../supabase/functions/_shared/exchange-db.ts";
 import { handleDownload } from "../../supabase/functions/_shared/download.ts";
+import { handleFormDefinition } from "../../supabase/functions/_shared/form-definition.ts";
 import { handlePageData } from "../../supabase/functions/_shared/page-data.ts";
 import { handlePublicAction } from "../../supabase/functions/_shared/public-action.ts";
 import { handleSubmitForm } from "../../supabase/functions/_shared/submit-form.ts";
 import { hashToken } from "../../supabase/functions/_shared/token.ts";
-import { handleUpload, MAX_FILE_BYTES } from "../../supabase/functions/_shared/upload.ts";
+import { route } from "../../supabase/functions/_shared/runtime.ts";
+import {
+  handleUpload,
+  MAX_TOKEN_BYTES,
+  MAX_UPLOADS_PER_TOKEN,
+} from "../../supabase/functions/_shared/upload.ts";
+import { MAX_UPLOAD_BYTES as MAX_FILE_BYTES } from "../../supabase/functions/_shared/http.ts";
 
 // Runs the real SQL migration on a disposable PostgreSQL (tests/supabase is picked up by
 // tooling/database/run-postgres-integration.mjs). The Edge Function handlers run here against the real
 // tables, through the same SQL adapter the Deno entrypoints use, with the connection switched to the
-// emulated service_role. Fixture rows are written as the travelos_sync login role, as the CT200 would.
+// emulated service_role. Fixture rows are written as the travelos_sync login role, as the CT200 would,
+// except where a fixture must reach a table travelos_sync may not write (then the superuser is used).
 
 const repositoryRoot = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const DATABASE = "travelos_supabase_exchange";
@@ -35,6 +43,7 @@ const CONTACT_FORM = {
 const TABLES = [
   "form_definitions",
   "form_submissions",
+  "rate_events",
   "public_documents",
   "public_events",
   "upload_blobs",
@@ -68,11 +77,11 @@ const queryOf =
   async (text: string, params: readonly unknown[]): Promise<readonly Record<string, unknown>[]> =>
     (await client.query(text, [...params])).rows;
 
-const depsFor = (client: Client, now: () => Date = () => new Date()): ExchangeDeps => ({
+const depsFor = (client: Client): ExchangeDeps => ({
   db: createExchangeDb(queryOf(client)),
   crypto: webCrypto,
   turnstile: async (token) => token === CAPTCHA_OK,
-  now,
+  now: () => new Date(),
   siteOrigin: SITE_ORIGIN,
   ipHashKey: "synthetic-ip-salt",
 });
@@ -83,6 +92,20 @@ const jsonPost = (url: string, body: unknown, ip: string) =>
     headers: { "content-type": "application/json", "cf-connecting-ip": ip },
     body: JSON.stringify(body),
   });
+
+/** A POST whose body is streamed in chunks, so it carries no Content-Length. */
+const chunkedPost = (url: string, chunks: Uint8Array[], headers: Record<string, string>) =>
+  new Request(url, {
+    method: "POST",
+    headers,
+    body: new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(chunk);
+        controller.close();
+      },
+    }),
+    duplex: "half",
+  } as RequestInit);
 
 const snapshot = async (response: Response) => ({
   status: response.status,
@@ -135,10 +158,23 @@ const uploadRequest = (token: string, bytes: Uint8Array, filename = "passaporte.
     `${EXCHANGE}/upload?token=${token}&traveller=0&filename=${encodeURIComponent(filename)}`,
     {
       method: "POST",
-      headers: { "content-type": "application/octet-stream", "x-turnstile-token": CAPTCHA_OK },
+      headers: {
+        "content-type": "application/octet-stream",
+        "content-length": String(bytes.byteLength),
+        "x-turnstile-token": CAPTCHA_OK,
+      },
       body: bytes as BodyInit,
     },
   );
+
+const submitBody = (ip: string, name = "Cliente Teste") => ({
+  ip,
+  body: {
+    slug: "contacto",
+    answers: { name, email: "cliente@example.com" },
+    turnstileToken: CAPTCHA_OK,
+  },
+});
 
 beforeAll(async () => {
   const bootstrap = new Client({ ...connectionOptions(), database: "postgres" });
@@ -225,6 +261,41 @@ describe("Supabase exchange schema", () => {
     expect(Number(emulatedPublicRoles.rows[0]?.["n"])).toBe(0);
   });
 
+  it("service_role has only the privileges the functions use", async () => {
+    const expected = [
+      "form_definitions:SELECT",
+      "form_submissions:INSERT",
+      "published_files:SELECT",
+      "public_documents:SELECT",
+      "public_documents:UPDATE",
+      "public_events:INSERT",
+      "public_events:SELECT",
+      "rate_events:INSERT",
+      "rate_events:SELECT",
+      "upload_blobs:INSERT",
+      "upload_blobs:SELECT",
+    ];
+    const result = await admin.query(
+      `SELECT table_name, privilege_type FROM information_schema.role_table_grants
+       WHERE grantee = 'service_role' AND table_schema = 'public'`,
+    );
+    const actual = result.rows
+      .map((row) => `${String(row["table_name"])}:${String(row["privilege_type"])}`)
+      .sort();
+    expect(actual).toEqual(expected.sort());
+  });
+
+  it("the CT200 login is connection-limited and cannot create objects in public", async () => {
+    const role = await admin.query(
+      `SELECT rolconnlimit FROM pg_roles WHERE rolname = 'travelos_sync'`,
+    );
+    expect(role.rows[0]?.["rolconnlimit"]).toBe(5);
+    const create = await admin.query(
+      `SELECT has_schema_privilege('travelos_sync', 'public', 'CREATE') AS allowed`,
+    );
+    expect(create.rows[0]?.["allowed"]).toBe(false);
+  });
+
   it("purge_stale_exchange removes rows older than 30 days and only for travelos_sync", async () => {
     const hash = Buffer.from(await hashToken(webCrypto, newToken()));
     await admin.query(
@@ -245,18 +316,36 @@ describe("Supabase exchange schema", () => {
     expect(remaining.rows.map((row) => row["filename"])).toEqual(["recente.pdf"]);
   });
 
+  it("backstop purge removes documents expired or revoked over 30 days ago, with their children", async () => {
+    const token = newToken();
+    const longAgo = new Date(Date.now() - 40 * 24 * 3600 * 1000);
+    const hash = await insertDocument(token, { expiresAt: longAgo });
+    await admin.query(
+      `INSERT INTO published_files (id, token_hash, filename, mime, bytes)
+       VALUES (gen_random_uuid(), $1::bytea, 'old.pdf', 'application/pdf', $2::bytea)`,
+      [hash, Buffer.from(PDF_BYTES)],
+    );
+    await admin.query(
+      `INSERT INTO public_events (id, token_hash, kind, payload, clicked_at)
+       VALUES (gen_random_uuid(), $1::bytea, 'REQUEST_CHANGES', '{"text":"antigo"}', $2::timestamptz)`,
+      [hash, longAgo],
+    );
+    const purged = await sync.query(`SELECT purge_stale_exchange(now()) AS counts`);
+    expect(purged.rows[0]?.["counts"]).toMatchObject({ public_documents: 1, published_files: 1 });
+    const left = await admin.query(
+      `SELECT (SELECT count(*) FROM public_documents WHERE token_hash = $1::bytea)::int AS docs,
+              (SELECT count(*) FROM published_files WHERE token_hash = $1::bytea)::int AS files,
+              (SELECT count(*) FROM public_events WHERE token_hash = $1::bytea)::int AS events`,
+      [hash],
+    );
+    expect(left.rows[0]).toEqual({ docs: 0, files: 0, events: 0 });
+  });
+
   it("submit-form stores a valid submission with an HMAC ip_hash and no raw IP", async () => {
     const before = await countRows("form_submissions");
+    const { ip, body } = submitBody("203.0.113.20");
     const response = await handleSubmitForm(
-      jsonPost(
-        `${EXCHANGE}/submit-form`,
-        {
-          slug: "contacto",
-          answers: { name: "Cliente Teste", email: "cliente@example.com" },
-          turnstileToken: CAPTCHA_OK,
-        },
-        "203.0.113.20",
-      ),
+      jsonPost(`${EXCHANGE}/submit-form`, body, ip),
       serviceDeps,
     );
     expect(response.status).toBe(201);
@@ -266,6 +355,19 @@ describe("Supabase exchange schema", () => {
     );
     expect(String(stored.rows[0]?.["ip_hash"])).toMatch(/^[0-9a-f]{64}$/u);
     expect(JSON.stringify(stored.rows[0])).not.toContain("203.0.113.20");
+  });
+
+  it("NUL characters in answers are stripped and stored, never a 500", async () => {
+    const { ip, body } = submitBody("203.0.113.23", "Cliente\u0000Teste");
+    const response = await handleSubmitForm(
+      jsonPost(`${EXCHANGE}/submit-form`, body, ip),
+      serviceDeps,
+    );
+    expect(response.status).toBe(201);
+    const stored = await admin.query(
+      `SELECT answers->>'name' AS name FROM form_submissions ORDER BY created_at DESC LIMIT 1`,
+    );
+    expect(stored.rows[0]?.["name"]).toBe("ClienteTeste");
   });
 
   it("Turnstile failure → 400 nothing stored", async () => {
@@ -286,17 +388,29 @@ describe("Supabase exchange schema", () => {
     expect(await countRows("form_submissions")).toBe(before);
   });
 
-  it("rate limit 6th request → 429", async () => {
+  it("submit body over the cap without Content-Length → 413 and nothing stored", async () => {
+    const before = await countRows("form_submissions");
+    const filler = new Uint8Array(64 * 1024 + 1).fill(0x61);
+    const response = await handleSubmitForm(
+      chunkedPost(`${EXCHANGE}/submit-form`, [filler], {
+        "content-type": "application/json",
+        "cf-connecting-ip": "203.0.113.24",
+      }),
+      serviceDeps,
+    );
+    expect(response.status).toBe(413);
+    expect(await countRows("form_submissions")).toBe(before);
+  });
+
+  it("rate limit 6th request → 429, and it survives collection of the submissions", async () => {
     const ip = "203.0.113.22";
-    const body = {
-      slug: "contacto",
-      answers: { name: "Cliente Teste", email: "cliente@example.com" },
-      turnstileToken: CAPTCHA_OK,
-    };
+    const { body } = submitBody(ip);
     for (let attempt = 1; attempt <= 5; attempt += 1) {
       const ok = await handleSubmitForm(jsonPost(`${EXCHANGE}/submit-form`, body, ip), serviceDeps);
       expect(ok.status).toBe(201);
     }
+    // The CT200 collects and deletes the stored submissions; the ledger must still count them.
+    await sync.query(`DELETE FROM form_submissions`);
     const limited = await handleSubmitForm(
       jsonPost(`${EXCHANGE}/submit-form`, body, ip),
       serviceDeps,
@@ -336,20 +450,46 @@ describe("Supabase exchange schema", () => {
     expect(await snapshot(await pageFor(purged))).toEqual(unknown);
   });
 
+  it("download of a revoked or expired link is the same constant 404 as an unknown one", async () => {
+    const revoked = newToken();
+    const expired = newToken();
+    const hashRevoked = await insertDocument(revoked, { kind: "TRIP_DOCS", revokedAt: new Date() });
+    const hashExpired = await insertDocument(expired, {
+      kind: "TRIP_DOCS",
+      expiresAt: new Date(Date.now() - 3600_000),
+    });
+    const fileRevoked = randomUUID();
+    const fileExpired = randomUUID();
+    await admin.query(
+      `INSERT INTO published_files (id, token_hash, filename, mime, bytes) VALUES ($1::uuid, $2::bytea, 'voucher.pdf', 'application/pdf', $3::bytea)`,
+      [fileRevoked, hashRevoked, Buffer.from(PDF_BYTES)],
+    );
+    await admin.query(
+      `INSERT INTO published_files (id, token_hash, filename, mime, bytes) VALUES ($1::uuid, $2::bytea, 'voucher.pdf', 'application/pdf', $3::bytea)`,
+      [fileExpired, hashExpired, Buffer.from(PDF_BYTES)],
+    );
+    const download = (token: string, file: string) =>
+      handleDownload(new Request(`${EXCHANGE}/download?token=${token}&file=${file}`), serviceDeps);
+    const unknown = await snapshot(await download(newToken(), randomUUID()));
+    expect(unknown.status).toBe(404);
+    expect(await snapshot(await download(revoked, fileRevoked))).toEqual(unknown);
+    expect(await snapshot(await download(expired, fileExpired))).toEqual(unknown);
+  });
+
   it("accept event records clicked_at", async () => {
     const token = newToken();
     await insertDocument(token);
     const before = Date.now();
-    const accept = () =>
+    const accept = (deps: ExchangeDeps, ip: string, value: string) =>
       handlePublicAction(
         jsonPost(
           `${EXCHANGE}/public-action`,
-          { token, action: "ACCEPT", turnstileToken: CAPTCHA_OK },
-          "203.0.113.30",
+          { token: value, action: "ACCEPT", turnstileToken: CAPTCHA_OK },
+          ip,
         ),
-        serviceDeps,
+        deps,
       );
-    const first = await accept();
+    const first = await accept(serviceDeps, "203.0.113.30", token);
     expect(first.status).toBe(200);
     const after = Date.now();
 
@@ -363,20 +503,61 @@ describe("Supabase exchange schema", () => {
     expect(clickedAt).toBeGreaterThanOrEqual(before - 1000);
     expect(clickedAt).toBeLessThanOrEqual(after + 1000);
 
-    const second = await snapshot(await accept());
+    const second = await snapshot(await accept(serviceDeps, "203.0.113.31", token));
     expect(second.status).toBe(409);
-    const unknown = await snapshot(
-      await handlePublicAction(
-        jsonPost(
-          `${EXCHANGE}/public-action`,
-          { token: newToken(), action: "ACCEPT", turnstileToken: CAPTCHA_OK },
-          "203.0.113.31",
-        ),
-        serviceDeps,
-      ),
-    );
+    const unknown = await snapshot(await accept(serviceDeps, "203.0.113.31", newToken()));
     expect(second.body).toBe(unknown.body);
     expect(second.headers).toEqual(unknown.headers);
+  });
+
+  it("concurrent double ACCEPT → exactly one 200", async () => {
+    const token = newToken();
+    await insertDocument(token);
+    const otherService = await connectAs("service_role");
+    const accept = (deps: ExchangeDeps, ip: string) =>
+      handlePublicAction(
+        jsonPost(
+          `${EXCHANGE}/public-action`,
+          { token, action: "ACCEPT", turnstileToken: CAPTCHA_OK },
+          ip,
+        ),
+        deps,
+      );
+    const results = await Promise.all([
+      accept(serviceDeps, "203.0.113.40"),
+      accept(depsFor(otherService), "203.0.113.41"),
+    ]);
+    expect(results.map((response) => response.status).sort()).toEqual([200, 409]);
+    const events = await admin.query(
+      `SELECT count(*)::int AS n FROM public_events WHERE token_hash = $1::bytea AND kind = 'ACCEPT'`,
+      [Buffer.from(await hashToken(webCrypto, token))],
+    );
+    expect(Number(events.rows[0]?.["n"])).toBe(1);
+  });
+
+  it("per-token event cap: the 21st event → 429 constant body", async () => {
+    const token = newToken();
+    await insertDocument(token);
+    const event = () =>
+      handlePublicAction(
+        jsonPost(
+          `${EXCHANGE}/public-action`,
+          {
+            token,
+            action: "REQUEST_CHANGES",
+            payload: { text: "Mudar o hotel" },
+            turnstileToken: CAPTCHA_OK,
+          },
+          "203.0.113.50",
+        ),
+        serviceDeps,
+      );
+    for (let attempt = 1; attempt <= 20; attempt += 1) {
+      expect((await event()).status).toBe(200);
+    }
+    const capped = await snapshot(await event());
+    expect(capped.status).toBe(429);
+    expect(capped.body).toBe(JSON.stringify({ error: "too_many_requests" }));
   });
 
   it("accepted proposal takes traveller data, and a superseded one refuses changes", async () => {
@@ -420,7 +601,7 @@ describe("Supabase exchange schema", () => {
     expect(refused.status).toBe(409);
   });
 
-  it("rejects oversize and fake type", async () => {
+  it("upload: oversize, chunked without length, and fake type are refused and nothing is stored", async () => {
     const token = newToken();
     await insertDocument(token, { acceptedAt: new Date() });
     const before = await countRows("upload_blobs");
@@ -429,6 +610,16 @@ describe("Supabase exchange schema", () => {
     oversize.set(new TextEncoder().encode("%PDF-"), 0);
     const tooBig = await handleUpload(uploadRequest(token, oversize), serviceDeps);
     expect(tooBig.status).toBe(413);
+
+    const chunked = await handleUpload(
+      chunkedPost(
+        `${EXCHANGE}/upload?token=${token}&traveller=0&filename=a.pdf`,
+        [new Uint8Array(1024).fill(0x25)],
+        { "x-turnstile-token": CAPTCHA_OK },
+      ),
+      serviceDeps,
+    );
+    expect(chunked.status).toBe(411);
 
     const fake = await handleUpload(
       uploadRequest(token, new TextEncoder().encode("not really a PDF"), "fake.pdf"),
@@ -445,26 +636,79 @@ describe("Supabase exchange schema", () => {
     expect(stored.rows[0]?.["mime"]).toBe("application/pdf");
   });
 
-  it("download returns a published file as an attachment only for a live token", async () => {
+  it("per-token 30 MB cap: the fourth 10 MB file → 413", async () => {
+    const token = newToken();
+    await insertDocument(token, { acceptedAt: new Date() });
+    const big = new Uint8Array(MAX_FILE_BYTES);
+    big.set(new TextEncoder().encode("%PDF-"), 0);
+    for (let index = 0; index < MAX_TOKEN_BYTES / MAX_FILE_BYTES; index += 1) {
+      expect((await handleUpload(uploadRequest(token, big), serviceDeps)).status).toBe(201);
+    }
+    const over = await handleUpload(uploadRequest(token, big), serviceDeps);
+    expect(over.status).toBe(413);
+  });
+
+  it("per-token upload cap: the 21st upload → 429", async () => {
+    const token = newToken();
+    await insertDocument(token, { acceptedAt: new Date() });
+    for (let index = 0; index < MAX_UPLOADS_PER_TOKEN; index += 1) {
+      expect((await handleUpload(uploadRequest(token, PDF_BYTES), serviceDeps)).status).toBe(201);
+    }
+    const capped = await handleUpload(uploadRequest(token, PDF_BYTES), serviceDeps);
+    expect(capped.status).toBe(429);
+    expect(await capped.text()).toBe(JSON.stringify({ error: "too_many_requests" }));
+  });
+
+  it("download returns a published file as an attachment, RFC 5987 encoded", async () => {
     const token = newToken();
     const hash = await insertDocument(token, { kind: "TRIP_DOCS" });
     const fileId = "0195a6a0-0000-7000-8000-000000000001";
-    await sync.query(
-      `INSERT INTO published_files (id, token_hash, filename, mime, bytes) VALUES ($1::uuid, $2::bytea, 'voucher.pdf', 'application/pdf', $3::bytea)`,
-      [fileId, hash, Buffer.from(PDF_BYTES)],
+    await admin.query(
+      `INSERT INTO published_files (id, token_hash, filename, mime, bytes) VALUES ($1::uuid, $2::bytea, $3::text, 'application/pdf', $4::bytea)`,
+      [fileId, hash, "voucher (João)'*.pdf", Buffer.from(PDF_BYTES)],
     );
     const response = await handleDownload(
       new Request(`${EXCHANGE}/download?token=${token}&file=${fileId}`),
       serviceDeps,
     );
     expect(response.status).toBe(200);
-    expect(response.headers.get("content-disposition")?.startsWith("attachment;")).toBe(true);
+    const disposition = response.headers.get("content-disposition") ?? "";
+    expect(disposition.startsWith("attachment;")).toBe(true);
+    expect(disposition).toContain("%28Jo%C3%A3o%29%27%2A.pdf");
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(PDF_BYTES);
+  });
 
-    const wrongFile = await handleDownload(
-      new Request(`${EXCHANGE}/download?token=${token}&file=0195a6a0-0000-7000-8000-000000000999`),
+  it("form-definition returns the published form publicly cacheable, unknown slug → constant 404", async () => {
+    const ok = await handleFormDefinition(
+      new Request(`${EXCHANGE}/form-definition?slug=contacto`),
       serviceDeps,
     );
-    expect(wrongFile.status).toBe(404);
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get("cache-control")).toBe("public, max-age=60");
+    expect(((await ok.json()) as { definition: unknown }).definition).toEqual(CONTACT_FORM);
+    const unknown = await snapshot(
+      await handleFormDefinition(
+        new Request(`${EXCHANGE}/form-definition?slug=nao-existe`),
+        serviceDeps,
+      ),
+    );
+    expect(unknown.status).toBe(404);
+    const malformed = await snapshot(
+      await handleFormDefinition(
+        new Request(`${EXCHANGE}/form-definition?slug=..%2Fx`),
+        serviceDeps,
+      ),
+    );
+    expect(malformed).toEqual(unknown);
+  });
+
+  it("CORS preflight answers 204 with the site origin and a 600 s max-age", async () => {
+    const response = await route(
+      serviceDeps,
+      handleFormDefinition,
+    )(new Request(`${EXCHANGE}/form-definition`, { method: "OPTIONS" }));
+    expect(response.status).toBe(204);
+    expect(response.headers.get("access-control-allow-origin")).toBe(SITE_ORIGIN);
+    expect(response.headers.get("access-control-max-age")).toBe("600");
   });
 });

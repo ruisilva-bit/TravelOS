@@ -3,7 +3,7 @@
 import { webCrypto } from "./crypto.ts";
 import type { ExchangeDeps } from "./deps.ts";
 import { createExchangeDb, type SqlQuery } from "./exchange-db.ts";
-import { preflightResponse } from "./http.ts";
+import { internalErrorResponse, preflightResponse } from "./http.ts";
 import { createTurnstileVerifier } from "./turnstile.ts";
 
 export type EnvLookup = (name: string) => string | undefined;
@@ -32,10 +32,19 @@ export const createRuntimeDeps = (options: {
   ipHashKey: requireEnv(options.env, "IP_HASH_SALT"),
 });
 
-/** Answers the CORS preflight, then hands every other request to the handler. */
+/**
+ * Answers the CORS preflight, then hands every other request to the handler. Any exception becomes the
+ * constant 500 body; only the error class is logged, never the request, the token or the message.
+ */
 export const route =
   (deps: ExchangeDeps, handler: ExchangeHandler) =>
-  (req: Request): Promise<Response> =>
-    req.method === "OPTIONS"
-      ? Promise.resolve(preflightResponse({ siteOrigin: deps.siteOrigin }))
-      : handler(req, deps);
+  async (req: Request): Promise<Response> => {
+    const ctx = { siteOrigin: deps.siteOrigin };
+    if (req.method === "OPTIONS") return preflightResponse(ctx);
+    try {
+      return await handler(req, deps);
+    } catch (error) {
+      console.error("exchange_handler_failed", error instanceof Error ? error.name : "unknown");
+      return internalErrorResponse(ctx);
+    }
+  };
