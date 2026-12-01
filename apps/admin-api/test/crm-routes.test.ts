@@ -917,6 +917,12 @@ describe("Admin CRM routes", () => {
         customerId,
         candidateId,
       );
+      const extra = await harness.invoke(
+        "POST /api/admin/customers/:customerId/duplicates/:candidateId/dismiss",
+        { params: { customerId, candidateId: candidateId }, body: { extra: true } },
+      );
+      expect(extra.statusCode).toBe(400);
+      expect(operations.dismissDuplicate).toHaveBeenCalledTimes(1);
       operations.dismissDuplicate.mockRejectedValueOnce(new CrmNotFoundError());
       expect(
         (

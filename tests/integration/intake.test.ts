@@ -355,4 +355,48 @@ describe.sequential("website request import hardening (Task 6 fixes)", () => {
       await worker.end();
     }
   });
+
+  it("a merged Customer is never a match candidate: a request with its email creates a new Customer", async () => {
+    const archivedId = createUuidV7();
+    await seedCustomer(archivedId, "Eva", "Antiga", "eva.antiga@synthetic.test", null);
+    await owner.query(
+      `UPDATE crm.customer SET "mergedIntoCustomerId" = $1, "mergedAt" = now() WHERE id = $2`,
+      [ANA_CUSTOMER, archivedId],
+    );
+    const result = await intake.importSubmission(
+      submission("site-eva-1", {
+        name: "Eva Antiga",
+        email: "eva.antiga@synthetic.test",
+        consent: true,
+        destino: "Sintra",
+        adultos: 1,
+      }),
+    );
+    expect(result.created).toBe(true);
+    const [lead] = await leadByRemoteId("site-eva-1");
+    expect(lead?.customerId).not.toBe(archivedId);
+    expect(lead?.tags).toEqual([]);
+  });
+
+  it("the worker role cannot execute the customer merge or the duplicate dismissal", async () => {
+    const worker = await clientFor("travelos_worker", databaseName);
+    try {
+      await expect(
+        worker.query(`SELECT crm.merge_customers($1::uuid, $2::uuid, $3::uuid, NULL, NULL)`, [
+          ANA_CUSTOMER,
+          BRUNO_CUSTOMER,
+          agencyId,
+        ]),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(
+        worker.query(`SELECT crm.dismiss_duplicate($1::uuid, $2::uuid, $3::uuid)`, [
+          agencyId,
+          ANA_CUSTOMER,
+          BRUNO_CUSTOMER,
+        ]),
+      ).rejects.toMatchObject({ code: "42501" });
+    } finally {
+      await worker.end();
+    }
+  });
 });

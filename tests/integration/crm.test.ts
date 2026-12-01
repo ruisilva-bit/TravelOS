@@ -1253,4 +1253,102 @@ describe.sequential("CRM customer merge and possible duplicates", () => {
       StaffAuthorizationError,
     );
   });
+
+  it("promotes the merged primary contact when the kept Customer has none, even when that person is a primary traveller", async () => {
+    const keepId = await insertCustomerRow("Familia Sem Primario Keep");
+    const mergeId = await insertCustomerRow("Familia Sem Primario Merge");
+    const keepPrimary = await insertPersonRow("Sem", "Keep");
+    await linkPerson(keepId, keepPrimary, "PRIMARY_CONTACT", true);
+    // Only the owner can leave a Customer without a primary contact, so the test sets that state directly.
+    await db().query(`UPDATE crm.customer_person SET "isPrimary" = false WHERE "customerId" = $1`, [
+      keepId,
+    ]);
+    const mergePrimary = await insertPersonRow("Sem", "Merge");
+    await linkPerson(mergeId, mergePrimary, "PRIMARY_CONTACT", true);
+    const tripId = await insertTripWithPrimaryTraveller(mergePrimary);
+
+    const detail = await crmOperations!.mergeCustomers(editor(), asOpaqueId(keepId), {
+      mergeCustomerId: asOpaqueId(mergeId),
+    });
+
+    expect(primaryOf(detail).id).toBe(mergePrimary);
+    expect(detail.people.find((person) => person.id === keepPrimary)?.isPrimary).toBe(false);
+    const traveller = await db().query(
+      `SELECT count(*)::integer AS count FROM trip_ops.trip_traveller WHERE "tripId" = $1 AND "personId" = $2`,
+      [tripId, mergePrimary],
+    );
+    expect(traveller.rows[0]).toEqual({ count: 1 });
+  });
+
+  it("refuses every write to a merged Customer with ALREADY_MERGED, and the database guards cover Leads and Quotes", async () => {
+    const keepId = await insertCustomerRow("Familia Arquivo Keep");
+    const mergeId = await insertCustomerRow("Familia Arquivo Merge");
+    await linkPerson(keepId, await insertPersonRow("Arquivo", "Keep"), "PRIMARY_CONTACT", true);
+    await linkPerson(mergeId, await insertPersonRow("Arquivo", "Merge"), "PRIMARY_CONTACT", true);
+    const keepPersonId = (
+      await db().query<{ personId: string }>(
+        `SELECT "personId"::text AS "personId" FROM crm.customer_person WHERE "customerId" = $1`,
+        [keepId],
+      )
+    ).rows[0]!.personId;
+    const keepLead = await insertLeadRow({ customerId: keepId });
+    await crmOperations!.mergeCustomers(editor(), asOpaqueId(keepId), {
+      mergeCustomerId: asOpaqueId(mergeId),
+    });
+    const lockVersion = (
+      await db().query<{ lockVersion: string }>(
+        `SELECT "lockVersion"::text AS "lockVersion" FROM crm.customer WHERE id = $1`,
+        [mergeId],
+      )
+    ).rows[0]!.lockVersion;
+
+    const refused = await expectError(
+      crmOperations!.updateCustomer(editor(), asOpaqueId(mergeId), {
+        expectedLockVersion: BigInt(lockVersion),
+        customer: { displayName: "Familia Arquivo", email: null, phone: null, notes: null },
+      }),
+      CrmMergeRejectedError,
+    );
+    expect(refused).toMatchObject({ code: "ALREADY_MERGED" });
+    const addRefused = await expectError(
+      crmOperations!.addPerson(editor(), asOpaqueId(mergeId), {
+        person: {
+          givenName: "Novo",
+          familyName: "Pessoa",
+          email: null,
+          phone: null,
+          nationality: null,
+          notes: null,
+        },
+        roles: ["TRAVELLER"],
+      }),
+      CrmMergeRejectedError,
+    );
+    expect(addRefused).toMatchObject({ code: "ALREADY_MERGED" });
+    const rolesRefused = await expectError(
+      crmOperations!.setPersonRoles(editor(), asOpaqueId(mergeId), asOpaqueId(keepPersonId), {
+        roles: ["TRAVELLER"],
+        isPrimary: false,
+      }),
+      CrmMergeRejectedError,
+    );
+    expect(rolesRefused).toMatchObject({ code: "ALREADY_MERGED" });
+
+    expect(await constraintOf(() => insertLeadRow({ customerId: mergeId }))).toBe(
+      "customer_already_merged",
+    );
+    expect(
+      await constraintOf(() =>
+        db().query(
+          `UPDATE sales.lead SET "customerId" = $1, "lockVersion" = "lockVersion" + 1 WHERE id = $2`,
+          [mergeId, keepLead],
+        ),
+      ),
+    ).toBe("customer_already_merged");
+    expect(
+      await constraintOf(() =>
+        insertQuoteRow({ customerId: mergeId, leadId: keepLead, number: "ORC-2026-0902" }),
+      ),
+    ).toBe("customer_already_merged");
+  });
 });

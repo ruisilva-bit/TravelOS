@@ -14,6 +14,7 @@ import {
   AdminCustomerDetailV1ResponseSchema,
   AdminCustomerListV1QuerySchema,
   AdminCustomerListV1ResponseSchema,
+  AdminCustomerDuplicateDismissV1RequestSchema,
   AdminCustomerMergeV1RequestSchema,
   AdminCustomerRolesV1RequestSchema,
   AdminCustomerSummaryV1ResponseSchema,
@@ -395,7 +396,8 @@ export const registerAdminCrmRoutes = (
         async () => {
           const customerId = idFrom(request.params?.customerId);
           const candidateId = idFrom(request.params?.candidateId);
-          if (customerId === null || candidateId === null) {
+          const parsed = AdminCustomerDuplicateDismissV1RequestSchema.safeParse(request.body ?? {});
+          if (customerId === null || candidateId === null || !parsed.success) {
             badRequest(response);
             return;
           }

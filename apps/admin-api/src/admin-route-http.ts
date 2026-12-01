@@ -202,6 +202,13 @@ export const runHandler = (
       badRequest(response);
       return;
     }
+    // Writes to a merged Customer (Leads, Quotes, links) fail in the database guards of migration 0010.
+    if (
+      (error as { readonly constraint?: unknown } | null)?.constraint === "customer_already_merged"
+    ) {
+      send(response, 409, { error: "ALREADY_MERGED" });
+      return;
+    }
     next(error);
   });
 };

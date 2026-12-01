@@ -378,6 +378,13 @@ const mapCrmError = (error: unknown): unknown => {
     const code = (error as { readonly code?: unknown }).code;
     if (code === "40001") return new OptimisticConflictError();
     if (code === "22023") return new InputValidationError(error.message);
+    // Raised by the merged-Customer guards of migration 0010 (any write to an archived Customer).
+    if (
+      code === "55000" &&
+      (error as { readonly constraint?: unknown }).constraint === "customer_already_merged"
+    ) {
+      return new CrmMergeRejectedError("ALREADY_MERGED");
+    }
   }
   return error;
 };

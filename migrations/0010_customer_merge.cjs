@@ -102,11 +102,12 @@ exports.up = (pgm) => {
                "lockVersion" = lead."lockVersion" + 1,
                "updatedAt" = date_trunc('milliseconds', clock_timestamp())
          WHERE lead."agencyId" = p_agency_id
-           AND lead."customerId" = ANY(p_customer_ids)
+           AND COALESCE(lead."customerId", lead."qualifiedCustomerId") = ANY(p_customer_ids)
            AND 'POSSIBLE_DUPLICATE' = ANY(lead.tags)
            AND NOT EXISTS (
              SELECT 1 FROM crm.customer_duplicate_candidate AS candidate
-              WHERE candidate."agencyId" = lead."agencyId" AND candidate."customerId" = lead."customerId"
+              WHERE candidate."agencyId" = lead."agencyId"
+                AND candidate."customerId" = COALESCE(lead."customerId", lead."qualifiedCustomerId")
            );
       END
       $$;
@@ -282,6 +283,120 @@ exports.up = (pgm) => {
     GRANT EXECUTE ON FUNCTION crm.dismiss_duplicate(uuid, uuid, uuid) TO travelos_admin_runtime;
     COMMENT ON FUNCTION crm.merge_customers(uuid, uuid, uuid, bigint, bigint) IS 'Moves a Customer''s links, Leads and Quotes to the kept Customer and archives the merged one, in one transaction.';
     COMMENT ON FUNCTION crm.dismiss_duplicate(uuid, uuid, uuid) IS 'Resolves one possible duplicate as kept separate (Manter separado).';
+  `);
+
+  // 4. A merged Customer is read-only. Triggers guard every write path at once (customer, its links, Leads and
+  //    Quotes that name it), so no caller can bypass the rule. The error carries the constraint name
+  //    customer_already_merged, which the application maps to 409 ALREADY_MERGED.
+  pgm.sql(String.raw`
+    CREATE FUNCTION crm.reject_merged_customer_update() RETURNS trigger
+      LANGUAGE plpgsql
+      SET search_path TO 'pg_catalog'
+      AS $$
+      BEGIN
+        IF OLD."mergedIntoCustomerId" IS NOT NULL THEN
+          RAISE EXCEPTION 'A merged Customer is read-only'
+            USING ERRCODE = '55000', CONSTRAINT = 'customer_already_merged';
+        END IF;
+        RETURN NEW;
+      END
+      $$;
+    CREATE TRIGGER customer_merged_readonly_trigger BEFORE UPDATE ON crm.customer FOR EACH ROW EXECUTE FUNCTION crm.reject_merged_customer_update();
+
+    CREATE FUNCTION crm.customer_is_merged(p_agency_id uuid, p_customer_id uuid) RETURNS boolean
+      LANGUAGE sql STABLE SECURITY DEFINER
+      SET search_path TO 'pg_catalog'
+      AS $$
+        SELECT EXISTS (
+          SELECT 1 FROM crm.customer AS customer
+           WHERE customer."agencyId" = p_agency_id AND customer.id = p_customer_id
+             AND customer."mergedIntoCustomerId" IS NOT NULL
+        )
+      $$;
+
+    CREATE FUNCTION crm.reject_merged_customer_link_write() RETURNS trigger
+      LANGUAGE plpgsql SECURITY DEFINER
+      SET search_path TO 'pg_catalog'
+      AS $$
+      BEGIN
+        IF TG_OP <> 'INSERT' AND crm.customer_is_merged(OLD."agencyId", OLD."customerId") THEN
+          RAISE EXCEPTION 'A merged Customer is read-only'
+            USING ERRCODE = '55000', CONSTRAINT = 'customer_already_merged';
+        END IF;
+        IF TG_OP <> 'DELETE' AND crm.customer_is_merged(NEW."agencyId", NEW."customerId") THEN
+          RAISE EXCEPTION 'A merged Customer is read-only'
+            USING ERRCODE = '55000', CONSTRAINT = 'customer_already_merged';
+        END IF;
+        IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+        RETURN NEW;
+      END
+      $$;
+    CREATE TRIGGER customer_person_merged_readonly_trigger BEFORE INSERT OR UPDATE OR DELETE ON crm.customer_person
+      FOR EACH ROW EXECUTE FUNCTION crm.reject_merged_customer_link_write();
+
+    CREATE FUNCTION sales.reject_merged_quote_customer() RETURNS trigger
+      LANGUAGE plpgsql SECURITY DEFINER
+      SET search_path TO 'pg_catalog'
+      AS $$
+      BEGIN
+        IF crm.customer_is_merged(NEW."agencyId", NEW."customerId") THEN
+          RAISE EXCEPTION 'A merged Customer is read-only'
+            USING ERRCODE = '55000', CONSTRAINT = 'customer_already_merged';
+        END IF;
+        RETURN NEW;
+      END
+      $$;
+    CREATE FUNCTION sales.reject_merged_lead_customer() RETURNS trigger
+      LANGUAGE plpgsql SECURITY DEFINER
+      SET search_path TO 'pg_catalog'
+      AS $$
+      BEGIN
+        IF crm.customer_is_merged(NEW."agencyId", NEW."customerId")
+           OR crm.customer_is_merged(NEW."agencyId", NEW."qualifiedCustomerId") THEN
+          RAISE EXCEPTION 'A merged Customer is read-only'
+            USING ERRCODE = '55000', CONSTRAINT = 'customer_already_merged';
+        END IF;
+        RETURN NEW;
+      END
+      $$;
+    CREATE TRIGGER quote_customer_merged_guard_trigger BEFORE INSERT OR UPDATE OF "customerId" ON sales.quote
+      FOR EACH ROW EXECUTE FUNCTION sales.reject_merged_quote_customer();
+    CREATE TRIGGER lead_customer_merged_guard_trigger BEFORE INSERT OR UPDATE OF "customerId", "qualifiedCustomerId" ON sales.lead
+      FOR EACH ROW EXECUTE FUNCTION sales.reject_merged_lead_customer();
+
+    REVOKE ALL ON FUNCTION crm.customer_is_merged(uuid, uuid) FROM PUBLIC;
+    REVOKE ALL ON FUNCTION crm.reject_merged_customer_update() FROM PUBLIC;
+    REVOKE ALL ON FUNCTION crm.reject_merged_customer_link_write() FROM PUBLIC;
+    REVOKE ALL ON FUNCTION sales.reject_merged_quote_customer() FROM PUBLIC;
+    REVOKE ALL ON FUNCTION sales.reject_merged_lead_customer() FROM PUBLIC;
+  `);
+
+  // 5. Possible-duplicate lookup skips merged Customers. Redefined here because the archive column is added in this
+  //    migration and SQL functions are validated when created; the body otherwise matches 0009.
+  pgm.sql(String.raw`
+    CREATE OR REPLACE FUNCTION job_runtime.find_intake_candidates(p_agency_id uuid, p_email text, p_phone text)
+      RETURNS TABLE ("customerId" uuid, "personId" uuid, surname text, email text, phone text,
+                     "isPrimaryContact" boolean, "customerCreatedAt" timestamp with time zone)
+      LANGUAGE sql SECURITY DEFINER
+      SET search_path TO 'pg_catalog'
+      AS $$
+        SELECT customer.id, person.id, person."familyName", person.email, person.phone,
+               (link.role = 'PRIMARY_CONTACT' AND link."isPrimary"), customer."createdAt"
+          FROM crm.person AS person
+          JOIN crm.customer_person AS link
+            ON link."personId" = person.id AND link."agencyId" = person."agencyId"
+          JOIN crm.customer AS customer
+            ON customer.id = link."customerId" AND customer."agencyId" = link."agencyId"
+         WHERE person."agencyId" = p_agency_id
+           AND customer."mergedIntoCustomerId" IS NULL
+           AND (p_email IS NOT NULL OR p_phone IS NOT NULL)
+           AND (
+             (p_email IS NOT NULL AND lower(btrim(person.email)) = p_email)
+             OR (p_phone IS NOT NULL AND person.phone IS NOT NULL
+                 AND right(regexp_replace(person.phone, '[^0-9]', '', 'g'), 6)
+                     = right(regexp_replace(p_phone, '[^0-9]', '', 'g'), 6))
+           )
+      $$;
   `);
 };
 
