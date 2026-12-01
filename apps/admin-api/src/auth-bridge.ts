@@ -17,6 +17,7 @@ import type { StaffShareLinkOperations } from "@travelos/backend-core";
 import type { StaffInvitationOperations } from "@travelos/backend-core";
 import type {
   StaffAgencyProfileOperations,
+  StaffRequestFormOperations,
   StaffCrmOperations,
   StaffQuoteOperations,
   StaffPipelineOperations,
@@ -84,6 +85,7 @@ export interface AdminAuthBridgeOptions {
   readonly quoteOperations?: StaffQuoteOperations;
   readonly pipelineOperations?: StaffPipelineOperations;
   readonly agencyProfileOperations?: StaffAgencyProfileOperations;
+  readonly formOperations?: StaffRequestFormOperations;
   readonly staffInvitationOperations?: StaffInvitationOperations;
   readonly staffInvitationRateLimiter?: StaffInvitationRateLimiter;
 }
@@ -298,6 +300,7 @@ export const registerAdminAuthBridge = (
       ...(options.agencyProfileOperations === undefined
         ? {}
         : { agencyProfileOperations: options.agencyProfileOperations }),
+      ...(options.formOperations === undefined ? {} : { formOperations: options.formOperations }),
     });
   }
 };

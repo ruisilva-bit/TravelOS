@@ -25,6 +25,7 @@ import {
   type StaffQuoteOperations,
   type StaffPipelineOperations,
   type StaffAgencyProfileOperations,
+  type StaffRequestFormOperations,
   QuoteNotFoundError,
   QuoteStaleError,
   QuoteRuleError,
@@ -80,6 +81,7 @@ export interface AdminRouteOptions {
   readonly quoteOperations?: StaffQuoteOperations;
   readonly pipelineOperations?: StaffPipelineOperations;
   readonly agencyProfileOperations?: StaffAgencyProfileOperations;
+  readonly formOperations?: StaffRequestFormOperations;
 }
 
 /** Admin route policy: URL, Host, Authorization, X-Forwarded-Host and (when required) Origin. */

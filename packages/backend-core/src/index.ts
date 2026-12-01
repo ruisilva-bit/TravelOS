@@ -439,6 +439,21 @@ export {
   type StaffAgencyProfileOperations,
   type StaffAgencyProfileOperationsDependencies,
 } from "./modules/agency-profile/application/staff-agency-profile-operations.js";
+export * from "./modules/forms/domain/request-form.js";
+export {
+  createStaffRequestFormOperations,
+  REQUEST_FORM_PERMISSION_REQUIREMENTS,
+  RequestFormNotFoundError,
+  RequestFormNotPublishedError,
+  RequestFormSlugTakenError,
+  type RequestFormCreateOutcome,
+  type RequestFormPublishOutcome,
+  type RequestFormRepository,
+  type RequestFormUnpublishOutcome,
+  type RequestFormWriteOutcome,
+  type StaffRequestFormOperations,
+  type StaffRequestFormOperationsDependencies,
+} from "./modules/forms/application/staff-form-operations.js";
 
 export {
   ACCOMMODATION_CHECK_IN_TIME,

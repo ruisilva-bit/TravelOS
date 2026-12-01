@@ -9,6 +9,7 @@ import {
 import {
   createPublicShareOperations,
   createStaffAgencyProfileOperations,
+  createStaffRequestFormOperations,
   createStaffInvitationOperations,
   type TripSnapshotV1,
 } from "@travelos/backend-core";
@@ -21,6 +22,7 @@ import {
   createPostgresPublicQuoteOperations,
   createPostgresStaffQuoteOperations,
   createPostgresAgencyProfileRepository,
+  createPostgresRequestFormRepository,
   createPostgresPublicShareReader,
   createPostgresStaffShareLinkOperations,
   createPostgresStaffTripPreviewOperations,
@@ -142,6 +144,11 @@ const createAdminAuthOptions = async (
       authorizationRepository: staffAccessRepository,
       sessionResolver,
     });
+    const formOperations = createStaffRequestFormOperations({
+      repository: createPostgresRequestFormRepository(persistence),
+      authorizationRepository: staffAccessRepository,
+      sessionResolver,
+    });
     const quoteOperations = createPostgresStaffQuoteOperations(persistence, {
       sessionResolver,
       shareTokens: shareTokenCrypto,
@@ -189,6 +196,7 @@ const createAdminAuthOptions = async (
           leadOperations,
           crmOperations,
           agencyProfileOperations,
+          formOperations,
           quoteOperations,
           pipelineOperations,
           staffInvitationOperations,

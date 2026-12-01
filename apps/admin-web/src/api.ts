@@ -102,6 +102,17 @@ import {
   AdminPipelineBoardV1ResponseSchema,
   AdminPipelineEventSchema,
   AdminPipelineIdV1ResponseSchema,
+  AdminRequestFormCreateV1RequestSchema,
+  AdminRequestFormDraftUpdateV1RequestSchema,
+  AdminRequestFormIdV1ResponseSchema,
+  AdminRequestFormLockV1RequestSchema,
+  AdminRequestFormV1ResponseSchema,
+  AdminRequestFormsV1ResponseSchema,
+  type AdminRequestFormCreateV1Request,
+  type AdminRequestFormDraftUpdateV1Request,
+  type AdminRequestFormLockV1Request,
+  type AdminRequestFormV1Response,
+  type AdminRequestFormsV1Response,
   AdminPipelineLostReasonUpsertV1RequestSchema,
   AdminPipelineLostReasonsV1ResponseSchema,
   AdminPipelineLostV1RequestSchema,
@@ -1064,6 +1075,97 @@ export const archiveAdminLostReason = (reasonId: string): Promise<{ readonly ok:
       {},
       noBody,
       AdminPipelineOkV1ResponseSchema,
+    );
+  } catch (error) {
+    return Promise.reject(error);
+  }
+};
+
+const REQUEST_FORMS_BASE = "/api/admin/forms";
+
+const requestFormIdPath = (formId: string, resource = ""): string => {
+  const parsedId = AdminOpaqueIdSchema.safeParse(formId);
+  if (!parsedId.success) throw new AdminApiError("INVALID_REQUEST");
+  return `${REQUEST_FORMS_BASE}/${encodeURIComponent(parsedId.data)}${resource}`;
+};
+
+/** Request forms (Pedidos): every form with its title, acceptance and latest version. */
+export const adminListRequestForms = (): Promise<AdminRequestFormsV1Response> =>
+  getJson(REQUEST_FORMS_BASE, AdminRequestFormsV1ResponseSchema);
+
+/** Creates a form with the standard draft. Resolves with the new form id. */
+export const adminCreateRequestForm = (
+  input: AdminRequestFormCreateV1Request,
+): Promise<{ readonly formId: string }> => {
+  try {
+    return sendJson(
+      REQUEST_FORMS_BASE,
+      "POST",
+      input,
+      AdminRequestFormCreateV1RequestSchema,
+      AdminRequestFormIdV1ResponseSchema,
+    );
+  } catch (error) {
+    return Promise.reject(error);
+  }
+};
+
+export const adminGetRequestForm = (formId: string): Promise<AdminRequestFormV1Response> => {
+  try {
+    return getJson(requestFormIdPath(formId), AdminRequestFormV1ResponseSchema);
+  } catch (error) {
+    return Promise.reject(error);
+  }
+};
+
+/** Saves the draft. A STALE reply means someone else saved first: reload the form and merge. */
+export const adminSaveRequestFormDraft = (
+  formId: string,
+  input: AdminRequestFormDraftUpdateV1Request,
+): Promise<AdminRequestFormV1Response> => {
+  try {
+    return sendJson(
+      requestFormIdPath(formId, "/draft"),
+      "PUT",
+      input,
+      AdminRequestFormDraftUpdateV1RequestSchema,
+      AdminRequestFormV1ResponseSchema,
+    );
+  } catch (error) {
+    return Promise.reject(error);
+  }
+};
+
+/** Publishes the saved draft as the next immutable version. */
+export const adminPublishRequestForm = (
+  formId: string,
+  input: AdminRequestFormLockV1Request,
+): Promise<AdminRequestFormV1Response> => {
+  try {
+    return sendJson(
+      requestFormIdPath(formId, "/publish"),
+      "POST",
+      input,
+      AdminRequestFormLockV1RequestSchema,
+      AdminRequestFormV1ResponseSchema,
+    );
+  } catch (error) {
+    return Promise.reject(error);
+  }
+};
+
+/** Stops accepting submissions. Published versions are kept. */
+export const adminUnpublishRequestForm = (
+  formId: string,
+  input: AdminRequestFormLockV1Request,
+): Promise<AdminRequestFormV1Response> => {
+  try {
+    return sendJson(
+      requestFormIdPath(formId, "/unpublish"),
+      "POST",
+      input,
+      AdminRequestFormLockV1RequestSchema,
+      AdminRequestFormV1ResponseSchema,
     );
   } catch (error) {
     return Promise.reject(error);
