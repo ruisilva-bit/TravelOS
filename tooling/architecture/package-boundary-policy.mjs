@@ -49,6 +49,7 @@ export const architecturePolicy = {
         "@travelos/contracts/admin",
         "@travelos/design-system",
         "@travelos/design-system/*",
+        "@travelos/form-widget",
       ],
       external: ["better-auth", "react", "react-dom"],
       development: ["@tailwindcss/vite", "@vitejs/plugin-react", "vite"],
@@ -141,6 +142,17 @@ export const architecturePolicy = {
       external: ["react", "react-dom"],
       builtins: [],
       exports: [".", "./styles.css"],
+    }),
+    // The request form renderer shared by the admin preview and the website widget (a plain browser
+    // bundle built later). It has no dependencies on purpose: the widget loads on the customer's site.
+    unit({
+      packageName: "@travelos/form-widget",
+      root: "packages/form-widget",
+      layer: "browser-form-renderer",
+      workspace: [],
+      external: [],
+      builtins: [],
+      exports: ["."],
     }),
     unit({
       packageName: "@travelos/observability",

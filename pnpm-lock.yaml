@@ -195,6 +195,9 @@ importers:
       '@travelos/design-system':
         specifier: workspace:*
         version: link:../../packages/design-system
+      '@travelos/form-widget':
+        specifier: workspace:*
+        version: link:../../packages/form-widget
       better-auth:
         specifier: 1.6.27
         version: 1.6.27(pg@8.23.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(vitest@4.1.10)
@@ -282,6 +285,8 @@ importers:
       react-dom:
         specifier: 19.2.8
         version: 19.2.8(react@19.2.8)
+
+  packages/form-widget: {}
 
   packages/migrator:
     dependencies:

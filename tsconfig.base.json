@@ -12,7 +12,8 @@
       "@travelos/config": ["./packages/config/src/index.ts"],
       "@travelos/observability": ["./packages/observability/src/index.ts"],
       "@travelos/database": ["./packages/database/src/index.ts"],
-      "@travelos/design-system": ["./packages/design-system/src/index.ts"]
+      "@travelos/design-system": ["./packages/design-system/src/index.ts"],
+      "@travelos/form-widget": ["./packages/form-widget/src/index.ts"]
     },
     "strict": true,
     "noUncheckedIndexedAccess": true,

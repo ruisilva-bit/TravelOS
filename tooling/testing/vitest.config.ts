@@ -28,6 +28,10 @@ export default defineConfig({
         find: "@travelos/design-system",
         replacement: source("packages/design-system/src/index.ts"),
       },
+      {
+        find: "@travelos/form-widget",
+        replacement: source("packages/form-widget/src/index.ts"),
+      },
       // Exact-match aliases so unit tests resolve workspace source without a prior build.
       {
         find: /^@travelos\/auth-adapters$/u,

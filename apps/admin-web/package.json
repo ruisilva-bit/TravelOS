@@ -9,6 +9,7 @@
   "dependencies": {
     "@travelos/contracts": "workspace:*",
     "@travelos/design-system": "workspace:*",
+    "@travelos/form-widget": "workspace:*",
     "better-auth": "1.6.27",
     "react": "19.2.8",
     "react-dom": "19.2.8"

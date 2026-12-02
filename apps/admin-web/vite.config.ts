@@ -15,6 +15,12 @@ export default defineConfig({
         ),
       },
       {
+        find: "@travelos/form-widget",
+        replacement: fileURLToPath(
+          new URL("../../packages/form-widget/src/index.ts", import.meta.url),
+        ),
+      },
+      {
         find: "@travelos/design-system",
         replacement: fileURLToPath(
           new URL("../../packages/design-system/src/index.ts", import.meta.url),
