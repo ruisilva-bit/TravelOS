@@ -16,6 +16,7 @@
     "@travelos/contracts": "workspace:*",
     "@travelos/database": "workspace:*",
     "@travelos/observability": "workspace:*",
+    "@travelos/proposal-renderer": "workspace:*",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2"
   }

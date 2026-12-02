@@ -24,7 +24,7 @@ module.exports = {
       severity: "error",
       from: { path: "^packages/backend-core/src/" },
       to: {
-        path: "^(?:packages/(?:database|auth-adapters|design-system|form-widget|observability)|apps/)",
+        path: "^(?:packages/(?:database|auth-adapters|design-system|form-widget|proposal-renderer|observability)|apps/)",
       },
     },
     {

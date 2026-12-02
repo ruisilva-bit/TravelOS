@@ -66,6 +66,7 @@ export const architecturePolicy = {
         "@travelos/contracts/share",
         "@travelos/database",
         "@travelos/observability",
+        "@travelos/proposal-renderer",
       ],
       external: [
         "@nestjs/common",
@@ -150,6 +151,17 @@ export const architecturePolicy = {
       root: "packages/form-widget",
       layer: "browser-form-renderer",
       workspace: [],
+      external: [],
+      builtins: [],
+      exports: ["."],
+    }),
+    // The customer proposal page as pure HTML text (no Node or DOM APIs), shared by the staff-network page
+    // in admin-api and the public site. It only needs the proposal contract's type.
+    unit({
+      packageName: "@travelos/proposal-renderer",
+      root: "packages/proposal-renderer",
+      layer: "customer-page-renderer",
+      workspace: ["@travelos/contracts/share"],
       external: [],
       builtins: [],
       exports: ["."],

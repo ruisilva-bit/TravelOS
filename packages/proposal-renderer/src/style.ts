@@ -99,7 +99,8 @@ section.sec{padding:3.2rem 0 0}
 .inex li::before{position:absolute;left:0;top:.35rem;width:1.3rem;height:1.3rem;border-radius:50%;display:grid;place-items:center;font-size:.78rem;font-weight:700;line-height:1}
 .inex .yes li::before{content:"\\2713";background:#dcefe4;color:#1d5a40}
 .inex .no li::before{content:"\\2715";background:#f6dfd7;color:#8a3519}
-.cond{padding:1.3rem}
+.cond{padding:1.3rem;margin-top:1rem}
+.cond h3{font-size:1.3rem;margin-bottom:.6rem}
 .cond ul{margin:0;padding-left:1.2rem;color:var(--text)}
 .cond li{margin:.4rem 0}
 .accept{background:linear-gradient(160deg,var(--ink) 0%,var(--ink2) 100%);color:#f4ecdd;border-radius:24px;padding:1.8rem 1.4rem;display:grid;gap:1.4rem}

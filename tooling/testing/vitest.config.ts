@@ -32,6 +32,10 @@ export default defineConfig({
         find: "@travelos/form-widget",
         replacement: source("packages/form-widget/src/index.ts"),
       },
+      {
+        find: "@travelos/proposal-renderer",
+        replacement: source("packages/proposal-renderer/src/index.ts"),
+      },
       // Exact-match aliases so unit tests resolve workspace source without a prior build.
       {
         find: /^@travelos\/auth-adapters$/u,

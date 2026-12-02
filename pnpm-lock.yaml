@@ -180,6 +180,9 @@ importers:
       '@travelos/observability':
         specifier: workspace:*
         version: link:../../packages/observability
+      '@travelos/proposal-renderer':
+        specifier: workspace:*
+        version: link:../../packages/proposal-renderer
       reflect-metadata:
         specifier: 0.2.2
         version: 0.2.2
@@ -298,6 +301,12 @@ importers:
         version: 8.23.0
 
   packages/observability: {}
+
+  packages/proposal-renderer:
+    dependencies:
+      '@travelos/contracts':
+        specifier: workspace:*
+        version: link:../contracts
 
   packages/test-support: {}
 

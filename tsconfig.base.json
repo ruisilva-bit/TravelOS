@@ -13,7 +13,8 @@
       "@travelos/observability": ["./packages/observability/src/index.ts"],
       "@travelos/database": ["./packages/database/src/index.ts"],
       "@travelos/design-system": ["./packages/design-system/src/index.ts"],
-      "@travelos/form-widget": ["./packages/form-widget/src/index.ts"]
+      "@travelos/form-widget": ["./packages/form-widget/src/index.ts"],
+      "@travelos/proposal-renderer": ["./packages/proposal-renderer/src/index.ts"]
     },
     "strict": true,
     "noUncheckedIndexedAccess": true,
