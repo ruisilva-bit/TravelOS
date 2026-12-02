@@ -79,6 +79,7 @@ const makeOperations = (): {
   [Key in keyof StaffPipelineOperations]: ReturnType<typeof vi.fn>;
 } => ({
   listBoard: vi.fn(),
+  getLeadInfo: vi.fn(),
   listStages: vi.fn(),
   listAutomations: vi.fn(),
   moveCard: vi.fn(),

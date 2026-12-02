@@ -4,6 +4,7 @@ import { ToastProvider } from "@travelos/design-system";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { PermissionsProvider } from "../src/permissions.js";
 import { MockQuoteApi } from "./quote-fixtures.js";
 import { AgencySettingsView } from "../src/next-steps/agency-settings-view.js";
 import { NextSteps } from "../src/next-steps/next-steps.js";
@@ -43,6 +44,35 @@ const sawCall = (method: string, path: string): boolean =>
   calls.some((call) => call.method === method && call.path === path);
 
 const noAuth = vi.fn();
+
+const pipelineInfo = (overrides: Record<string, unknown> = {}) => ({
+  stageId: id(20),
+  stageName: "Aceite",
+  stageColor: "#1b6c80",
+  stageType: "GANHO",
+  depositReceivedAt: null,
+  tags: [],
+  intakeChannel: "WEBSITE",
+  destination: null,
+  travelStartDate: null,
+  travelEndDate: null,
+  adultCount: null,
+  childCount: null,
+  formAnswers: null,
+  ...overrides,
+});
+const nextSteps = (
+  pipeline: ReturnType<typeof pipelineInfo> | null = null,
+  onChanged: () => void = vi.fn(),
+) => (
+  <NextSteps
+    leadId={LEAD}
+    pipeline={pipeline as never}
+    qualified
+    onChanged={onChanged}
+    onAuthenticationRequired={noAuth}
+  />
+);
 
 beforeEach(() => {
   calls.length = 0;
@@ -94,76 +124,79 @@ const wonLead = (path: string): Response | undefined => {
 const quote = (state: string) => new MockQuoteApi({ state }).quote;
 
 describe("Próximos passos", () => {
-  it("stays hidden when the lead is not won", async () => {
-    serve((call) => {
-      if (call.path === "/api/admin/pipeline/board") {
-        return json({
-          stages: [
-            {
-              id: id(20),
-              name: "Novo",
-              color: "#1b6c80",
-              type: "NOVO",
-              position: 1,
-              archived: false,
-              cards: [],
-            },
-          ],
-        });
-      }
-      return json({ items: [] });
-    });
-    render(<NextSteps leadId={LEAD} qualified onAuthenticationRequired={noAuth} />);
-    await waitFor(() => expect(sawCall("GET", "/api/admin/pipeline/board")).toBe(true));
+  it("stays hidden when the stage is earlier and no quote was accepted", async () => {
+    serve(() => json({ items: [] }));
+    render(nextSteps(pipelineInfo({ stageType: "NOVO" })));
+    await waitFor(() => expect(sawCall("GET", `/api/admin/leads/${LEAD}/quotes`)).toBe(true));
     expect(screen.queryByText("Próximos passos")).not.toBeInTheDocument();
   });
 
-  it("shows for a GANHO stage and toggles the deposit both ways", async () => {
+  it("offers a retry when the accepted-quote lookup fails", async () => {
+    let fail = true;
     serve((call) => {
-      if (call.path === "/api/admin/pipeline/board") {
-        return json({
-          stages: [
-            {
-              id: id(20),
-              name: "Ganho",
-              color: "#1b6c80",
-              type: "GANHO",
-              position: 1,
-              archived: false,
-              cards: [
-                {
-                  leadId: LEAD,
-                  customerName: "M",
-                  destination: null,
-                  startDate: null,
-                  endDate: null,
-                  valueMinor: null,
-                  valueCurrencyCode: null,
-                  daysInStage: 0,
-                  tags: [],
-                  lockVersion: "1",
-                },
-              ],
-            },
-          ],
-        });
+      if (call.path.endsWith("/quotes")) {
+        return fail ? json({}, 500) : json({ items: [quote("ACCEPTED")] });
       }
-      if (call.path.endsWith("/quotes")) return json({ items: [] });
+      if (call.path.endsWith("/travellers")) return json(travellers([]));
+      return undefined;
+    });
+    render(nextSteps(pipelineInfo({ stageType: "NOVO" })));
+    expect(
+      await screen.findByText("Não foi possível verificar se a proposta foi aceite."),
+    ).toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
+    expect(await screen.findByText("Próximos passos")).toBeInTheDocument();
+  });
+
+  it("uses the server deposit state and date, and asks for a refetch after each toggle", async () => {
+    serve((call) => {
       if (call.path.endsWith("/travellers")) return json(travellers([]));
       if (call.path.includes("deposit-")) return json({ ok: true });
       return undefined;
     });
-    render(<NextSteps leadId={LEAD} qualified onAuthenticationRequired={noAuth} />);
-    const toggle = await screen.findByRole("checkbox", { name: "Sinal recebido" });
-    fireEvent.click(toggle);
+    const onChanged = vi.fn();
+    const view = render(nextSteps(pipelineInfo(), onChanged));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Sinal recebido" }));
     await waitFor(() =>
       expect(sawCall("POST", `/api/admin/leads/${LEAD}/deposit-received`)).toBe(true),
     );
-    await screen.findByText(/Marcado em/u);
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    view.rerender(
+      nextSteps(pipelineInfo({ depositReceivedAt: "2026-11-28T09:00:00.000Z" }), onChanged),
+    );
+    expect(screen.getByRole("checkbox", { name: "Sinal recebido" })).toBeChecked();
+    expect(screen.getByText("Marcado em 28/11/2026.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: "Sinal recebido" }));
     await waitFor(() =>
       expect(sawCall("POST", `/api/admin/leads/${LEAD}/deposit-not-received`)).toBe(true),
     );
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2));
+  });
+
+  it("hides the traveller documents up front without traveller.view_sensitive", async () => {
+    serve(() => json({ items: [] }));
+    render(
+      <PermissionsProvider permissions={["sales.view"]}>
+        {nextSteps(pipelineInfo())}
+      </PermissionsProvider>,
+    );
+    expect(await screen.findByText("Sem permissão para ver documentos.")).toBeInTheDocument();
+    expect(calls.some((call) => call.path.endsWith("/travellers"))).toBe(false);
+  });
+
+  it("revokes the thumbnail blob URL when the checklist goes away", async () => {
+    const revoke = vi.fn();
+    Object.defineProperty(URL, "revokeObjectURL", { value: revoke, configurable: true });
+    serve((call) => {
+      if (call.path.endsWith("/travellers")) return json(travellers([meta()]));
+      if (call.path.includes("/documents/")) return new Response(new Blob(["x"]), { status: 200 });
+      return undefined;
+    });
+    const view = render(nextSteps(pipelineInfo()));
+    await screen.findByAltText("Pré-visualização de passaporte.png");
+    view.unmount();
+    expect(revoke).toHaveBeenCalledWith("blob:thumb");
   });
 
   it("lists travellers with thumbnails and downloads, pending ones included", async () => {
@@ -181,7 +214,7 @@ describe("Próximos passos", () => {
       if (call.path.includes("/documents/")) return new Response(new Blob(["x"]), { status: 200 });
       return undefined;
     });
-    render(<NextSteps leadId={LEAD} qualified onAuthenticationRequired={noAuth} />);
+    render(nextSteps());
     expect(await screen.findByText("Marta Quintela")).toBeInTheDocument();
     expect(screen.getByText("✓ Dados completos")).toBeInTheDocument();
     expect(screen.getByText("Viajante 2")).toBeInTheDocument();
@@ -199,7 +232,7 @@ describe("Próximos passos", () => {
       if (call.path.endsWith("/travellers")) return json({ error: "ACCESS_DENIED" }, 403);
       return undefined;
     });
-    render(<NextSteps leadId={LEAD} qualified onAuthenticationRequired={noAuth} />);
+    render(nextSteps());
     expect(await screen.findByText("Sem permissão para ver documentos.")).toBeInTheDocument();
   });
 
@@ -231,7 +264,7 @@ describe("Próximos passos", () => {
       }
       return undefined;
     });
-    render(<NextSteps leadId={LEAD} qualified onAuthenticationRequired={noAuth} />);
+    render(nextSteps());
     fireEvent.click(await screen.findByRole("button", { name: "Mensagem para o cliente" }));
     const dialog = await screen.findByRole("dialog");
     expect(
@@ -259,7 +292,7 @@ describe("Próximos passos", () => {
       if (call.path.endsWith("/messages/acceptance")) return json({ error: "FORBIDDEN" }, 403);
       return undefined;
     });
-    render(<NextSteps leadId={LEAD} qualified onAuthenticationRequired={noAuth} />);
+    render(nextSteps());
     fireEvent.click(await screen.findByRole("button", { name: "Mensagem para o cliente" }));
     expect(
       await screen.findByText("Não tem permissão para preparar a mensagem ao cliente."),
@@ -462,7 +495,9 @@ describe("Reservas da viagem", () => {
     expect(within(dialog).getByText("No máximo 60 caracteres.")).toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText("Localizador"), { target: { value: "OK1" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirmar reserva" }));
-    expect((await screen.findAllByText(/alterada por outra pessoa/u)).length).toBeGreaterThan(0);
+    // The error shows once, inside the dialog, which stays open.
+    expect(await within(dialog).findByText(/alterada por outra pessoa/u)).toBeInTheDocument();
+    expect(screen.getAllByText(/alterada por outra pessoa/u)).toHaveLength(1);
   });
 });
 
@@ -594,5 +629,140 @@ describe("Definições da agência", () => {
     render(<AgencySettingsView onAuthenticationRequired={noAuth} />);
     expect(await screen.findByText("Desativada")).toBeInTheDocument();
     expect(screen.getByText("Ainda nenhuma")).toBeInTheDocument();
+  });
+});
+
+describe("Demasiados links", () => {
+  const MESSAGE =
+    "Há demasiados links ativos para este cliente. Revogue links antigos antes de criar outro.";
+
+  it("explains TOO_MANY_LINKS when preparing the acceptance message", async () => {
+    serve((call) => {
+      if (call.path.endsWith("/travellers")) return json(travellers([]));
+      if (call.path.endsWith("/messages/acceptance")) return json({ error: "TOO_MANY_LINKS" }, 409);
+      return undefined;
+    });
+    render(nextSteps(pipelineInfo()));
+    fireEvent.click(await screen.findByRole("button", { name: "Mensagem para o cliente" }));
+    expect(await screen.findByText(MESSAGE)).toBeInTheDocument();
+  });
+
+  it("explains TOO_MANY_LINKS when publishing the trip documents", async () => {
+    serve((call) => {
+      if (call.method === "GET")
+        return json({ documents: [meta()], activeLinks: 0, published: false });
+      return json({ error: "TOO_MANY_LINKS" }, 409);
+    });
+    renderDocs();
+    fireEvent.click(await screen.findByRole("button", { name: "Publicar documentação" }));
+    expect(await screen.findByText(MESSAGE)).toBeInTheDocument();
+  });
+});
+
+describe("Pontos de acessibilidade e permissões", () => {
+  it("moves focus into the confirm dialog and keeps Confirmar disabled while the localizador is empty", async () => {
+    serve(() => json({}));
+    renderReservations([reservation()]);
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar" }));
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    expect(within(dialog).getByRole("button", { name: "Confirmar reserva" })).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText("Localizador"), { target: { value: "AB1" } });
+    expect(within(dialog).getByRole("button", { name: "Confirmar reserva" })).toBeEnabled();
+    fireEvent.change(within(dialog).getByLabelText("Localizador"), {
+      target: { value: "x".repeat(61) },
+    });
+    expect(within(dialog).getByRole("button", { name: "Confirmar reserva" })).toBeDisabled();
+  });
+
+  it("follows new reservations passed in as props", () => {
+    serve(() => json({}));
+    const view = render(
+      <ToastProvider>
+        <TripReservations
+          tripId={TRIP}
+          reservations={[reservation()] as never}
+          onAuthenticationRequired={noAuth}
+        />
+      </ToastProvider>,
+    );
+    expect(screen.getByText("Hotel Sol")).toBeInTheDocument();
+    view.rerender(
+      <ToastProvider>
+        <TripReservations
+          tripId={TRIP}
+          reservations={[reservation({ supplierName: "Hotel Mar" })] as never}
+          onAuthenticationRequired={noAuth}
+        />
+      </ToastProvider>,
+    );
+    expect(screen.getByText("Hotel Mar")).toBeInTheDocument();
+  });
+
+  it("moves focus into the publish dialog and closes the link-only dialog", async () => {
+    serve((call) => {
+      if (call.method === "GET")
+        return json({ documents: [meta()], activeLinks: 0, published: false });
+      return json({
+        url: "https://site.test/d/x",
+        expiresAt: "2027-06-01T00:00:00.000Z",
+        message: null,
+      });
+    });
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: vi.fn().mockResolvedValue(undefined) },
+      configurable: true,
+    });
+    renderDocs();
+    fireEvent.click(await screen.findByRole("button", { name: "Publicar documentação" }));
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Copiar link" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("ignores a drop while an upload is running", async () => {
+    let release: () => void = () => undefined;
+    let posts = 0;
+    fetchMock.mockImplementation((_input: unknown, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "POST") {
+        posts += 1;
+        return new Promise((resolve) => {
+          release = () => resolve(json(meta(), 201));
+        });
+      }
+      return Promise.resolve(json({ documents: [], activeLinks: 0, published: false }));
+    });
+    const { container } = renderDocs();
+    await screen.findByText("Ainda não há documentos carregados.");
+    fireEvent.change(screen.getByLabelText("Carregar documentos"), {
+      target: { files: [new File(["x"], "a.pdf", { type: "application/pdf" })] },
+    });
+    await waitFor(() => expect(posts).toBe(1));
+    const zone = container.querySelector(".ns-drop") as HTMLElement;
+    fireEvent.drop(zone, {
+      dataTransfer: { files: [new File(["y"], "b.pdf", { type: "application/pdf" })] },
+    });
+    expect(posts).toBe(1);
+    release();
+    await waitFor(() => expect(screen.getByLabelText("Carregar documentos")).toBeInTheDocument());
+  });
+
+  it("renders the settings read-only on first load without agency.manage_settings", async () => {
+    serve((call) => {
+      if (call.path === "/api/admin/agency/profile") return json(profile());
+      if (call.path === "/api/admin/gateway/status") return json(statusBody({ deadLetters: 2 }));
+      return undefined;
+    });
+    render(
+      <PermissionsProvider permissions={["agency.view"]}>
+        <AgencySettingsView onAuthenticationRequired={noAuth} />
+      </PermissionsProvider>,
+    );
+    const name = await screen.findByLabelText("Nome");
+    expect(name).toHaveAttribute("readonly");
+    expect(screen.queryByRole("button", { name: "Guardar" })).not.toBeInTheDocument();
+    await screen.findByText("Ativa");
+    expect(screen.queryByRole("button", { name: "Tentar de novo" })).not.toBeInTheDocument();
   });
 });

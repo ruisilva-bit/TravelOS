@@ -8,6 +8,7 @@ import {
   StaffAuthorizationError,
   type Lead,
   type StaffLeadOperations,
+  type StaffPipelineOperations,
   type StaffTripOperations,
 } from "@travelos/backend-core";
 import type { AuthSurfacePolicy } from "@travelos/auth-adapters";
@@ -61,7 +62,10 @@ const makeOperations = (): { [Key in keyof StaffLeadOperations]: ReturnType<type
 
 type Handler = Parameters<AdminExpressApplication["get"]>[1];
 
-const makeHarness = (leadOperations: StaffLeadOperations | undefined) => {
+const makeHarness = (
+  leadOperations: StaffLeadOperations | undefined,
+  pipelineOperations?: StaffPipelineOperations,
+) => {
   const handlers = new Map<string, Handler>();
   const application: AdminExpressApplication = {
     get: (path, handler) => handlers.set(`GET ${path}`, handler),
@@ -73,6 +77,7 @@ const makeHarness = (leadOperations: StaffLeadOperations | undefined) => {
     policy,
     tripOperations: {} as StaffTripOperations,
     ...(leadOperations === undefined ? {} : { leadOperations }),
+    ...(pipelineOperations === undefined ? {} : { pipelineOperations }),
   });
   const invoke = async (
     key: string,
@@ -352,6 +357,45 @@ describe("Admin Lead routes", () => {
           })
         ).statusCode,
       ).toBe(400);
+    });
+
+    it("adds stage, deposit and intake data when the pipeline is readable, null otherwise", async () => {
+      const operations = makeOperations();
+      operations.getLead.mockResolvedValue(lead());
+      const info = {
+        stageId: "00000000-0000-7000-8000-000000000040",
+        stageName: "Aceite",
+        stageType: "GANHO",
+        stageColor: "#1b6c80",
+        depositReceivedAt: "2026-11-28T09:00:00.000Z",
+        tags: ["REVIEW"],
+        intakeChannel: "WEBSITE",
+        destination: "Açores",
+        travelStartDate: "2027-06-10",
+        travelEndDate: "2027-06-17",
+        adultCount: 2,
+        childCount: 1,
+        formAnswers: { formTitle: "Pedido", questions: [{ label: "Destino", value: "Açores" }] },
+      };
+      const getLeadInfo = vi.fn().mockResolvedValue(info);
+      const harness = makeHarness(
+        operations as unknown as StaffLeadOperations,
+        {
+          getLeadInfo,
+        } as unknown as StaffPipelineOperations,
+      );
+      const ok = await harness.invoke("GET /api/admin/leads/:leadId", {
+        headers: sessionHeaders(),
+      });
+      expect(getLeadInfo).toHaveBeenCalledWith("session=opaque", leadId);
+      expect((ok.body as { pipeline: unknown }).pipeline).toEqual(info);
+
+      getLeadInfo.mockRejectedValue(new StaffAuthorizationError("FORBIDDEN"));
+      const denied = await harness.invoke("GET /api/admin/leads/:leadId", {
+        headers: sessionHeaders(),
+      });
+      expect(denied.statusCode).toBe(200);
+      expect((denied.body as { pipeline: unknown }).pipeline).toBeNull();
     });
 
     it("returns 404 for a Lead that does not exist in the session Agency (no cross-Agency oracle)", async () => {

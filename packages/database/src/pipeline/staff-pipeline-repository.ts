@@ -12,6 +12,7 @@ import {
   type PipelineAutomationView,
   type PipelineBoard,
   type PipelineBoardLead,
+  type PipelineLeadInfo,
   type PipelineLostReasonView,
   type PipelineRepository,
   type PipelineStageView,
@@ -113,6 +114,55 @@ interface BoardLeadRow {
   readonly daysInStage: number;
 }
 
+interface LeadInfoRow {
+  readonly stageId: string;
+  readonly stageName: string;
+  readonly stageType: PipelineStageView["type"];
+  readonly stageColor: string;
+  readonly depositReceivedAt: Date | null;
+  readonly tags: string[];
+  readonly intakeChannel: string;
+  readonly destination: string | null;
+  readonly travelStartDate: string | null;
+  readonly travelEndDate: string | null;
+  readonly adultCount: number | null;
+  readonly childCount: number | null;
+  readonly formAnswers: unknown;
+}
+
+const answerText = (value: unknown): string | null => {
+  if (typeof value === "string") return value.trim() === "" ? null : value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) {
+    const parts = value.map(answerText).filter((part): part is string => part !== null);
+    return parts.length === 0 ? null : parts.join(", ");
+  }
+  if (typeof value === "object" && value !== null) {
+    const range = value as { start?: unknown; end?: unknown };
+    if (typeof range.start === "string" && typeof range.end === "string") {
+      return `${range.start} – ${range.end}`;
+    }
+  }
+  return null;
+};
+
+/** Website form answers (label and display text only). Anything unexpected is skipped, never thrown. */
+const toFormAnswers = (raw: unknown): PipelineLeadInfo["formAnswers"] => {
+  if (typeof raw !== "object" || raw === null) return null;
+  const form = raw as { formTitle?: unknown; questions?: unknown };
+  if (!Array.isArray(form.questions)) return null;
+  const questions = form.questions.flatMap((entry: unknown) => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const { label, value } = entry as { label?: unknown; value?: unknown };
+    const text = answerText(value);
+    return typeof label === "string" && text !== null ? [{ label, value: text }] : [];
+  });
+  return {
+    formTitle: typeof form.formTitle === "string" ? form.formTitle : null,
+    questions,
+  };
+};
+
 const toStageView = (stage: StageRow): PipelineStageView => ({
   id: asOpaqueId(stage.id),
   name: stage.name,
@@ -183,7 +233,9 @@ export const createPostgresPipelineRepository = (
                        lead."stageId"::text AS "stageId", lead.tags, lead."lockVersion"::text AS "lockVersion",
                        lead."stageChangedAt", lead."depositReceivedAt", lead."lostReasonId"::text AS "lostReasonId",
                        lead."intakeChannel",
-                       latest.destination, latest."startDate", latest."endDate",
+                       COALESCE(latest.destination, lead.destination) AS destination,
+                       COALESCE(latest."startDate", to_char(lead."travelStartDate", 'YYYY-MM-DD')) AS "startDate",
+                       COALESCE(latest."endDate", to_char(lead."travelEndDate", 'YYYY-MM-DD')) AS "endDate",
                        latest."valueMinor"::text AS "valueMinor", latest."currencyCode" AS "valueCurrencyCode",
                        GREATEST(((now() AT TIME ZONE 'Europe/Lisbon')::date
                          - (lead."stageChangedAt" AT TIME ZONE 'Europe/Lisbon')::date), 0)::integer AS "daysInStage"
@@ -240,6 +292,41 @@ export const createPostgresPipelineRepository = (
             daysInStage: lead.daysInStage,
           })),
           lostReasons,
+        };
+      });
+    },
+
+    async getLeadInfo(agencyId, leadId, authorization) {
+      return inTransaction(agencyId, authorization, PERMISSIONS.VIEW, async (database) => {
+        const row = (
+          await sql<LeadInfoRow>`
+            SELECT stage.id::text AS "stageId", stage.name AS "stageName", stage.type AS "stageType",
+                   stage.color AS "stageColor", lead."depositReceivedAt", lead.tags, lead."intakeChannel",
+                   lead.destination,
+                   to_char(lead."travelStartDate", 'YYYY-MM-DD') AS "travelStartDate",
+                   to_char(lead."travelEndDate", 'YYYY-MM-DD') AS "travelEndDate",
+                   lead."adultCount", lead."childCount", lead."formAnswers"
+              FROM sales.lead AS lead
+              JOIN sales.pipeline_stage AS stage
+                ON stage.id = lead."stageId" AND stage."agencyId" = lead."agencyId"
+             WHERE lead."agencyId" = ${agencyId}::uuid AND lead.id = ${leadId}::uuid
+          `.execute(database)
+        ).rows[0];
+        if (row === undefined) return null;
+        return {
+          stageId: asOpaqueId(row.stageId),
+          stageName: row.stageName,
+          stageType: row.stageType,
+          stageColor: row.stageColor,
+          depositReceivedAt: iso(row.depositReceivedAt),
+          tags: row.tags,
+          intakeChannel: row.intakeChannel,
+          destination: row.destination,
+          travelStartDate: row.travelStartDate,
+          travelEndDate: row.travelEndDate,
+          adultCount: row.adultCount,
+          childCount: row.childCount,
+          formAnswers: toFormAnswers(row.formAnswers),
         };
       });
     },

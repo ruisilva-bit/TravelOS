@@ -56,7 +56,13 @@ const respondWith = (handler: (call: RecordedCall) => Response | Promise<Respons
     calls.push(call);
     // The lead page also lists its quotes; that section has its own tests.
     if (call.path.endsWith("/quotes")) return jsonResponse({ items: [] });
-    return handler(call);
+    const response = await handler(call);
+    // The page read also carries the stage and intake data; these tests have none.
+    if (call.method === "GET" && /^\/api\/admin\/leads\/[^/?]+$/u.test(call.path) && response.ok) {
+      const body = (await response.json()) as Record<string, unknown>;
+      return jsonResponse({ pipeline: null, ...body });
+    }
+    return response;
   });
 };
 
@@ -313,7 +319,7 @@ describe("Admin Lead detail", () => {
     expect(screen.getByText(customerId)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Qualificar" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Guardar alterações" })).not.toBeInTheDocument();
-    expect(screen.getByText(/já não pode ser alterado/u)).toBeInTheDocument();
+    expect(screen.getByText(/já não podem ser editados/u)).toBeInTheDocument();
   });
 
   it("omits the display name when left blank and links an existing Customer by id", async () => {
@@ -430,7 +436,7 @@ describe("Admin Lead detail", () => {
     expect(screen.getByLabelText("Nome próprio do contacto")).toHaveValue("Marta Editada");
     expect(callsTo("PATCH", detailPath)).toHaveLength(1);
 
-    fireEvent.click(within(alert).getByRole("button", { name: "Recarregar lead" }));
+    fireEvent.click(within(alert).getByRole("button", { name: "Recarregar pedido" }));
     expect(
       await screen.findByRole("heading", { name: "Marta Outra Quintela", level: 1 }),
     ).toBeInTheDocument();
@@ -452,8 +458,10 @@ describe("Admin Lead detail", () => {
   it("renders not-found and denied states without leaking identifiers", async () => {
     respondWith(() => new Response(null, { status: 404 }));
     renderDetail();
-    expect(await screen.findByRole("heading", { name: "Lead não encontrado" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "← Voltar aos leads" })).toHaveAttribute(
+    expect(
+      await screen.findByRole("heading", { name: "Pedido não encontrado" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "← Voltar aos pedidos" })).toHaveAttribute(
       "href",
       "#/leads",
     );
@@ -480,5 +488,40 @@ describe("Admin Lead detail", () => {
     expect(await screen.findByText("Desqualificada")).toBeInTheDocument();
     expect(screen.queryByLabelText("Nome próprio do contacto")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Qualificar" })).not.toBeInTheDocument();
+  });
+});
+
+describe("Admin Lead detail pipeline data", () => {
+  const pipeline = {
+    stageId: "019b0101-0000-7000-8000-000000000050",
+    stageName: "Em trabalho",
+    stageColor: "#1b6c80",
+    stageType: "EM_TRABALHO",
+    depositReceivedAt: null,
+    tags: [],
+    intakeChannel: "WEBSITE",
+    destination: "Açores",
+    travelStartDate: "2027-06-10",
+    travelEndDate: "2027-06-17",
+    adultCount: 2,
+    childCount: 1,
+    formAnswers: {
+      formTitle: "Pedido de viagem",
+      questions: [{ label: "Tipo de alojamento", value: "Hotel" }],
+    },
+  };
+
+  it("shows the stage as the status, the intake data and the website answers", async () => {
+    respondWith(() => jsonResponse({ ...lead({ state: "QUALIFIED" }), pipeline }));
+    renderDetail();
+    expect(await screen.findByText("Em trabalho")).toBeInTheDocument();
+    expect(screen.queryByText("Qualificada")).not.toBeInTheDocument();
+    expect(screen.getByText("Açores")).toBeInTheDocument();
+    expect(screen.getByText("2 adultos, 1 criança")).toBeInTheDocument();
+    expect(screen.getByText("Site")).toBeInTheDocument();
+    expect(screen.getByText("Tipo de alojamento")).toBeInTheDocument();
+    expect(screen.getByText("Hotel")).toBeInTheDocument();
+    expect(screen.queryByText(/já não pode/u)).not.toBeInTheDocument();
+    expect(screen.queryByText(/já não podem ser editados/u)).not.toBeInTheDocument();
   });
 });

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { AdminApiError, getAdminGatewayStatus, retryAdminGatewayDeadLetters } from "../api.js";
 import type { getAdminGatewayStatus as GetStatus } from "../api.js";
+import { useHasPermission } from "../permissions.js";
 import { formatDateTimeMedium } from "../format.js";
 
 type Status = Awaited<ReturnType<typeof GetStatus>>;
@@ -28,6 +29,7 @@ export function GatewayStatusCard({
   const [status, setStatus] = useState<Status | null>(null);
   const [state, setState] = useState<"loading" | "denied" | "error" | "ready">("loading");
   const [busy, setBusy] = useState(false);
+  const canRetry = useHasPermission("agency.manage_settings");
 
   const load = useCallback(async (): Promise<void> => {
     try {
@@ -127,7 +129,7 @@ export function GatewayStatusCard({
               {`Há ${String(status.pendingUploads)} carregamentos de clientes à espera no site há mais de 25 dias. O site apaga-os aos 30 dias.`}
             </StateMessage>
           ) : null}
-          {status.deadLetters > 0 ? (
+          {status.deadLetters > 0 && canRetry !== false ? (
             <div className="admin-form__actions">
               <Button variant="secondary" loading={busy} onClick={() => void retry()}>
                 Tentar de novo

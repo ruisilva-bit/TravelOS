@@ -13,6 +13,7 @@ import type { FormEvent } from "react";
 
 import { AdminApiError, getAdminAgencyProfile, updateAdminAgencyProfile } from "../api.js";
 import type { getAdminAgencyProfile as GetProfile } from "../api.js";
+import { useHasPermission } from "../permissions.js";
 import { GatewayStatusCard } from "./gateway-status-card.js";
 import { compactIban, ibanProblem } from "./iban.js";
 
@@ -58,7 +59,9 @@ function AgencyForm({
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [readOnly, setReadOnly] = useState(false);
+  const canEdit = useHasPermission("agency.manage_settings");
+  const [deniedBySave, setDeniedBySave] = useState(false);
+  const readOnly = canEdit === false || deniedBySave;
   const [touched, setTouched] = useState(false);
   const set = (key: keyof typeof values) => (value: string) =>
     setValues((current) => ({ ...current, [key]: value }));
@@ -87,7 +90,8 @@ function AgencyForm({
       if (failure instanceof AdminApiError && failure.code === "AUTHENTICATION_REQUIRED") {
         onAuthenticationRequired();
       }
-      if (failure instanceof AdminApiError && failure.code === "ACCESS_DENIED") setReadOnly(true);
+      if (failure instanceof AdminApiError && failure.code === "ACCESS_DENIED")
+        setDeniedBySave(true);
       setError(saveError(failure));
     } finally {
       setBusy(false);
@@ -113,7 +117,11 @@ function AgencyForm({
           {error}
         </StateMessage>
       )}
-      {readOnly ? <StateMessage>Só pode consultar estes dados.</StateMessage> : null}
+      {readOnly ? (
+        <StateMessage>
+          Só pode consultar estes dados: não tem permissão para os alterar.
+        </StateMessage>
+      ) : null}
       <div className="admin-form__grid">
         <TextField
           label="Nome"

@@ -56,7 +56,7 @@ function StatePill({
 const leadColumns: readonly TableColumn<Customer["leads"][number]>[] = [
   {
     key: "name",
-    header: "Lead",
+    header: "Pedido",
     cell: (lead) => (
       <a className="ds-table__link" href={`#/leads/${encodeURIComponent(lead.id)}`}>
         {lead.name}
@@ -163,17 +163,17 @@ function CustomerRecordBody({
           },
           {
             id: "leads",
-            label: `Leads (${customer.leads.length})`,
+            label: `Pedidos (${customer.leads.length})`,
             panel: (
               <Table
-                caption="Leads do cliente"
+                caption="Pedidos do cliente"
                 columns={leadColumns}
                 rows={customer.leads}
                 getRowKey={(lead) => lead.id}
                 empty={
                   <EmptyState
-                    title="Sem leads"
-                    description="Este cliente ainda não tem leads associadas."
+                    title="Sem pedidos"
+                    description="Este cliente ainda não tem pedidos associados."
                   />
                 }
               />
@@ -208,7 +208,7 @@ function CustomerRecordBody({
                 blockedReason={
                   merged
                     ? "Este cliente foi fundido com outro."
-                    : "Crie primeiro uma lead para este cliente."
+                    : "Crie primeiro um pedido para este cliente."
                 }
                 onAuthenticationRequired={onAuthenticationRequired}
               />

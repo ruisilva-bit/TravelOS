@@ -120,6 +120,43 @@ export const AdminLeadV1ResponseSchema = z
   })
   .strict();
 
+/** Pipeline, intake and deposit data of one Lead (the Lead page only; lists stay lean). */
+export const AdminLeadPipelineV1Schema = z
+  .object({
+    stageId: AdminOpaqueIdSchema,
+    stageName: z.string(),
+    stageType: z.enum([
+      "NOVO",
+      "EM_TRABALHO",
+      "A_ESPERA_CLIENTE",
+      "GANHO",
+      "PERDIDO",
+      "EM_OPERACAO",
+      "CONCLUIDO",
+    ]),
+    stageColor: z.string().regex(/^#[0-9a-fA-F]{6}$/u),
+    depositReceivedAt: z.iso.datetime({ offset: true }).nullable(),
+    tags: z.array(z.string()),
+    intakeChannel: z.string(),
+    destination: z.string().nullable(),
+    travelStartDate: z.string().nullable(),
+    travelEndDate: z.string().nullable(),
+    adultCount: z.number().int().nullable(),
+    childCount: z.number().int().nullable(),
+    formAnswers: z
+      .object({
+        formTitle: z.string().nullable(),
+        questions: z.array(z.object({ label: z.string(), value: z.string() }).strict()),
+      })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+
+export const AdminLeadDetailV1ResponseSchema = AdminLeadV1ResponseSchema.extend({
+  pipeline: AdminLeadPipelineV1Schema.nullable(),
+}).strict();
+
 export const AdminLeadListV1ResponseSchema = z
   .object({
     items: z.array(AdminLeadV1ResponseSchema).max(100),
@@ -132,5 +169,7 @@ export type AdminLeadUpdateV1Request = z.infer<typeof AdminLeadUpdateV1RequestSc
 export type AdminLeadQualifyV1Request = z.infer<typeof AdminLeadQualifyV1RequestSchema>;
 export type AdminLeadDisqualifyV1Request = z.infer<typeof AdminLeadDisqualifyV1RequestSchema>;
 export type AdminLeadListV1Query = z.infer<typeof AdminLeadListV1QuerySchema>;
+export type AdminLeadPipelineV1 = z.infer<typeof AdminLeadPipelineV1Schema>;
+export type AdminLeadDetailV1Response = z.infer<typeof AdminLeadDetailV1ResponseSchema>;
 export type AdminLeadV1Response = z.infer<typeof AdminLeadV1ResponseSchema>;
 export type AdminLeadListV1Response = z.infer<typeof AdminLeadListV1ResponseSchema>;

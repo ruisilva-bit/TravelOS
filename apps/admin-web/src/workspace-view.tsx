@@ -18,6 +18,7 @@ import { LeadsView } from "./leads-view.js";
 import { PipelineBoardView } from "./pipeline/board-view.js";
 import { StageSettingsView } from "./pipeline/stage-settings-view.js";
 import { QuotesView } from "./quotes-view.js";
+import { PermissionsProvider } from "./permissions.js";
 import { AgencySettingsView } from "./next-steps/agency-settings-view.js";
 import { TripDocuments } from "./next-steps/trip-documents.js";
 import { TripReservations } from "./next-steps/trip-reservations.js";
@@ -68,6 +69,8 @@ interface AdminWorkspaceViewProps {
   readonly customerId?: string | null;
   readonly quoteId?: string | null;
   readonly canInviteStaff: boolean;
+  /** Permission ids of the session; undefined when the server did not send them. */
+  readonly permissions?: readonly string[] | undefined;
   readonly trips: AdminTripsState;
   readonly workspace: AdminWorkspaceState;
   readonly onRetryTrips: () => void;
@@ -405,6 +408,7 @@ export function AdminWorkspaceView({
   customerId = null,
   quoteId = null,
   canInviteStaff,
+  permissions,
   trips,
   workspace,
   onRetryTrips,
@@ -463,96 +467,98 @@ export function AdminWorkspaceView({
         </>
       }
     >
-      {signOutError ? (
-        <StateMessage tone="error" role="alert">
-          {signOutError}
-        </StateMessage>
-      ) : null}
-      {page === "pipeline" ? (
-        <PipelineBoardView onAuthenticationRequired={onAuthenticationRequired} />
-      ) : page === "stage-settings" ? (
-        <StageSettingsView onAuthenticationRequired={onAuthenticationRequired} />
-      ) : page === "leads" || page === "lead-detail" ? (
-        <LeadsView
-          leadId={page === "lead-detail" ? leadId : null}
-          onAuthenticationRequired={onAuthenticationRequired}
-        />
-      ) : page === "detail" ? (
-        <TripDetail
-          state={workspace}
-          onRetry={onRetryWorkspace}
-          onWorkspaceUpdated={onWorkspaceUpdated}
-          onAuthenticationRequired={onAuthenticationRequired}
-        />
-      ) : page === "settings" ? (
-        <AgencySettingsView onAuthenticationRequired={onAuthenticationRequired} />
-      ) : page === "staff-invitations" ? (
-        <StaffInvitationsView onAuthenticationRequired={onAuthenticationRequired} />
-      ) : page === "customers" || page === "customer-detail" ? (
-        <CustomersView
-          customerId={page === "customer-detail" ? customerId : null}
-          onAuthenticationRequired={onAuthenticationRequired}
-        />
-      ) : page === "quotes" || page === "quote-detail" ? (
-        <QuotesView
-          quoteId={page === "quote-detail" ? quoteId : null}
-          onAuthenticationRequired={onAuthenticationRequired}
-        />
-      ) : page === "tasks" ? (
-        <>
-          <PageHeader title={headerContext} />
-          <EmptyState
-            title="Em breve"
-            description="Esta secção ainda está em preparação. Por agora, trabalhe a partir de Leads e Viagens."
-            action={
-              <ButtonLink variant="secondary" href="#/viagens">
-                Ver viagens
-              </ButtonLink>
-            }
+      <PermissionsProvider permissions={permissions}>
+        {signOutError ? (
+          <StateMessage tone="error" role="alert">
+            {signOutError}
+          </StateMessage>
+        ) : null}
+        {page === "pipeline" ? (
+          <PipelineBoardView onAuthenticationRequired={onAuthenticationRequired} />
+        ) : page === "stage-settings" ? (
+          <StageSettingsView onAuthenticationRequired={onAuthenticationRequired} />
+        ) : page === "leads" || page === "lead-detail" ? (
+          <LeadsView
+            leadId={page === "lead-detail" ? leadId : null}
+            onAuthenticationRequired={onAuthenticationRequired}
           />
-        </>
-      ) : (
-        <>
-          <PageHeader
-            title={page === "overview" ? "Hoje" : "Viagens"}
-            description={
-              page === "overview"
-                ? "Viagens recentes e o que a equipa tem em mãos."
-                : "Consulte as viagens disponíveis para a equipa."
-            }
-            actions={
-              page === "overview" ? (
+        ) : page === "detail" ? (
+          <TripDetail
+            state={workspace}
+            onRetry={onRetryWorkspace}
+            onWorkspaceUpdated={onWorkspaceUpdated}
+            onAuthenticationRequired={onAuthenticationRequired}
+          />
+        ) : page === "settings" ? (
+          <AgencySettingsView onAuthenticationRequired={onAuthenticationRequired} />
+        ) : page === "staff-invitations" ? (
+          <StaffInvitationsView onAuthenticationRequired={onAuthenticationRequired} />
+        ) : page === "customers" || page === "customer-detail" ? (
+          <CustomersView
+            customerId={page === "customer-detail" ? customerId : null}
+            onAuthenticationRequired={onAuthenticationRequired}
+          />
+        ) : page === "quotes" || page === "quote-detail" ? (
+          <QuotesView
+            quoteId={page === "quote-detail" ? quoteId : null}
+            onAuthenticationRequired={onAuthenticationRequired}
+          />
+        ) : page === "tasks" ? (
+          <>
+            <PageHeader title={headerContext} />
+            <EmptyState
+              title="Em breve"
+              description="Esta secção ainda está em preparação. Por agora, trabalhe a partir de Leads e Viagens."
+              action={
                 <ButtonLink variant="secondary" href="#/viagens">
                   Ver viagens
                 </ButtonLink>
-              ) : undefined
-            }
-          />
-          {page === "trips" ? (
-            <TripCreateForm
-              onCreated={onTripCreated}
-              onAuthenticationRequired={onAuthenticationRequired}
+              }
             />
-          ) : null}
-          {trips.kind === "denied" ? (
-            <TripsList state={trips} onRetry={onRetryTrips} onLoadMore={onLoadMore} showAll />
-          ) : (
-            <section aria-labelledby="admin-trips-heading" aria-busy={trips.kind === "loading"}>
-              <SectionHeading
-                id="admin-trips-heading"
-                title={page === "overview" ? "Viagens recentes" : "Todas as viagens"}
-                meta={trips.kind === "ready" ? `${trips.items.length} nesta página` : undefined}
+          </>
+        ) : (
+          <>
+            <PageHeader
+              title={page === "overview" ? "Hoje" : "Viagens"}
+              description={
+                page === "overview"
+                  ? "Viagens recentes e o que a equipa tem em mãos."
+                  : "Consulte as viagens disponíveis para a equipa."
+              }
+              actions={
+                page === "overview" ? (
+                  <ButtonLink variant="secondary" href="#/viagens">
+                    Ver viagens
+                  </ButtonLink>
+                ) : undefined
+              }
+            />
+            {page === "trips" ? (
+              <TripCreateForm
+                onCreated={onTripCreated}
+                onAuthenticationRequired={onAuthenticationRequired}
               />
-              <TripsList
-                state={trips}
-                onRetry={onRetryTrips}
-                onLoadMore={onLoadMore}
-                showAll={page === "trips"}
-              />
-            </section>
-          )}
-        </>
-      )}
+            ) : null}
+            {trips.kind === "denied" ? (
+              <TripsList state={trips} onRetry={onRetryTrips} onLoadMore={onLoadMore} showAll />
+            ) : (
+              <section aria-labelledby="admin-trips-heading" aria-busy={trips.kind === "loading"}>
+                <SectionHeading
+                  id="admin-trips-heading"
+                  title={page === "overview" ? "Viagens recentes" : "Todas as viagens"}
+                  meta={trips.kind === "ready" ? `${trips.items.length} nesta página` : undefined}
+                />
+                <TripsList
+                  state={trips}
+                  onRetry={onRetryTrips}
+                  onLoadMore={onLoadMore}
+                  showAll={page === "trips"}
+                />
+              </section>
+            )}
+          </>
+        )}
+      </PermissionsProvider>
     </WorkspaceFrame>
   );
 }

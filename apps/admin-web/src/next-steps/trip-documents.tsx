@@ -16,6 +16,7 @@ import type {
   publishAdminTripDocuments as Publish,
 } from "../api.js";
 import { formatDateTimeMedium } from "../format.js";
+import { TOO_MANY_LINKS_MESSAGE } from "./next-steps.js";
 import { ReadyMessageDialog } from "./ready-message-dialog.js";
 
 type Docs = Awaited<ReturnType<typeof GetDocs>>;
@@ -42,6 +43,7 @@ export const documentFileProblem = (file: {
 
 const failureMessage = (error: unknown): string => {
   if (error instanceof AdminApiError) {
+    if (error.reason === "TOO_MANY_LINKS") return TOO_MANY_LINKS_MESSAGE;
     if (error.reason === "GATEWAY_REQUIRED") return GATEWAY_REQUIRED_MESSAGE;
     if (error.reason === "NO_DOCUMENTS")
       return "Carregue pelo menos um documento antes de publicar.";
@@ -137,6 +139,7 @@ export function TripDocuments({
   const onDrop = (event: DragEvent<HTMLDivElement>): void => {
     event.preventDefault();
     setDragging(false);
+    if (busy) return;
     void upload(Array.from(event.dataTransfer.files));
   };
 
@@ -192,8 +195,8 @@ export function TripDocuments({
           {errors.length === 0 ? null : (
             <StateMessage tone="error" role="alert">
               <ul className="ns-errors">
-                {errors.map((text) => (
-                  <li key={text}>{text}</li>
+                {errors.map((text, index) => (
+                  <li key={`${String(index)}-${text}`}>{text}</li>
                 ))}
               </ul>
             </StateMessage>
@@ -313,7 +316,9 @@ export function TripDocuments({
           cancelLabel="Fechar"
           onClose={() => setPublished(null)}
           onConfirm={() => {
-            void navigator.clipboard.writeText(published.url).then(
+            const link = published.url;
+            setPublished(null);
+            void navigator.clipboard.writeText(link).then(
               () => notify("Link copiado.", "success"),
               () => notify("Não foi possível copiar o link.", "danger"),
             );

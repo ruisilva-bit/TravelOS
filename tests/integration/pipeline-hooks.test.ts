@@ -826,6 +826,64 @@ describe.sequential("pipeline board read model and quote dates", () => {
     });
   });
 
+  it("shows the Lead's own intake destination and dates on the card when it has no quote", async () => {
+    const lead = await seedBareLead("Rita", "Intake");
+    await queryAsOwner(
+      `UPDATE sales.lead SET destination = 'Madeira', "travelStartDate" = '2029-11-01', "travelEndDate" = '2029-11-09',
+              "lockVersion" = "lockVersion" + 1 WHERE id = '${lead}'::uuid`,
+    );
+    const board = await pipeline.listBoard(viewerCookie, noFilter);
+    expect(board.leads.find((item) => item.id === lead)).toMatchObject({
+      destination: "Madeira",
+      startDate: "2029-11-01",
+      endDate: "2029-11-09",
+    });
+    const found = await pipeline.listBoard(viewerCookie, { ...noFilter, search: "madeira" });
+    expect(found.leads.map((item) => item.id)).toContain(lead);
+  });
+
+  it("reads the Lead page data: stage, deposit, tags, intake fields and readable form answers", async () => {
+    const lead = await seedBareLead("Rita", "Pagina");
+    await queryAsOwner(
+      `UPDATE sales.lead SET destination = 'Açores', "travelStartDate" = '2029-12-01', "travelEndDate" = '2029-12-08',
+              "adultCount" = 2, "childCount" = 1, "intakeChannel" = 'WEBSITE', tags = ARRAY['REVIEW'],
+              "depositReceivedAt" = '2029-11-20T10:00:00Z',
+              "formAnswers" = '{"formTitle":"Pedido","questions":[{"key":"a","label":"Alojamento","type":"text","value":"Hotel"},{"key":"b","label":"Interesses","type":"multi","value":["Praia","Trilhos"]},{"key":"c","label":"Datas","type":"dates","value":{"start":"2029-12-01","end":"2029-12-08"}},{"key":"d","label":"Vazio","type":"text","value":""}]}'::jsonb,
+              "lockVersion" = "lockVersion" + 1
+        WHERE id = '${lead}'::uuid`,
+    );
+    const info = await pipeline.getLeadInfo(viewerCookie, asOpaqueId(lead));
+    expect(info).toMatchObject({
+      stageName: "Novo pedido",
+      stageType: "NOVO",
+      depositReceivedAt: "2029-11-20T10:00:00.000Z",
+      tags: ["REVIEW"],
+      intakeChannel: "WEBSITE",
+      destination: "Açores",
+      travelStartDate: "2029-12-01",
+      travelEndDate: "2029-12-08",
+      adultCount: 2,
+      childCount: 1,
+    });
+    expect(info.stageColor).toMatch(/^#[0-9a-fA-F]{6}$/u);
+    expect(info.formAnswers).toEqual({
+      formTitle: "Pedido",
+      questions: [
+        { label: "Alojamento", value: "Hotel" },
+        { label: "Interesses", value: "Praia, Trilhos" },
+        { label: "Datas", value: "2029-12-01 – 2029-12-08" },
+      ],
+    });
+    // Later board tests filter by the REVIEW tag: leave no trace.
+    await queryAsOwner(
+      `UPDATE sales.lead SET tags = '{}', "lockVersion" = "lockVersion" + 1 WHERE id = '${lead}'::uuid`,
+    );
+  });
+
+  it("refuses the Lead page data for an unknown Lead", async () => {
+    await expect(pipeline.getLeadInfo(viewerCookie, asOpaqueId(createUuidV7()))).rejects.toThrow();
+  });
+
   it("filters the board by customer or destination without regard to case, and by tag", async () => {
     const lead = await seedLead(await seedCustomer("Filtro Porto Viagens"));
     const quote = await quotes.createQuote(editorCookie, asOpaqueId(lead), {

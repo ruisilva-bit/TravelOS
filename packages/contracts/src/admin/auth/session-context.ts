@@ -12,6 +12,8 @@ export const AdminStaffSessionContextSchema = z
     recentMfaVerifiedAtEpochMs: z.number().int().nonnegative().nullable(),
     // UI hint only; every Staff API command still reauthorizes server-side.
     canInviteStaff: z.boolean().optional(),
+    // UI hint only: permission ids the session holds agency-wide, so the UI can render read-only states up front.
+    permissions: z.array(z.string().min(1).max(100)).max(200).optional(),
   })
   .strict();
 

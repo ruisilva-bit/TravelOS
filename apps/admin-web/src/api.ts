@@ -33,6 +33,7 @@ import {
   AdminLeadListV1ResponseSchema,
   AdminLeadQualifyV1RequestSchema,
   AdminLeadUpdateV1RequestSchema,
+  AdminLeadDetailV1ResponseSchema,
   AdminLeadV1ResponseSchema,
   AdminCreateShareLinkV1RequestSchema,
   AdminShareLinkCreatedV1ResponseSchema,
@@ -56,6 +57,7 @@ import {
   type AdminCustomerMergeV1Request,
   type AdminCustomerRolesV1Request,
   type AdminAgencyProfileV1Response,
+  type AdminLeadPipelineV1,
   type AdminAgencyProfileV1UpdateRequest,
   type AdminDocumentMetaV1,
   type AdminGatewayRetryV1Response,
@@ -487,12 +489,18 @@ export const listAdminLeads = (input: {
   return getJson(`/api/admin/leads?${query.toString()}`, AdminLeadListV1ResponseSchema);
 };
 
-export const getAdminLead = (leadId: string): Promise<AdminLeadV1Response> => {
-  try {
-    return getJson(leadResourcePath(leadId), AdminLeadV1ResponseSchema);
-  } catch (error) {
-    return Promise.reject(error);
-  }
+/** The Lead page read: the Lead plus its stage, deposit and intake data (null when the pipeline is not readable). */
+export const getAdminLead = async (
+  leadId: string,
+): Promise<{
+  readonly lead: AdminLeadV1Response;
+  readonly pipeline: AdminLeadPipelineV1 | null;
+}> => {
+  const { pipeline, ...lead } = await getJson(
+    leadResourcePath(leadId),
+    AdminLeadDetailV1ResponseSchema,
+  );
+  return { lead, pipeline };
 };
 
 export const createAdminLead = (

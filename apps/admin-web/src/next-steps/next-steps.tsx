@@ -5,13 +5,13 @@ import {
   StateMessage,
   ToastProvider,
 } from "@travelos/design-system";
+import type { AdminLeadPipelineV1 } from "@travelos/contracts/admin";
 import { useEffect, useState } from "react";
 
 import {
   AdminApiError,
   getAdminAcceptanceMessage,
   getAdminAgencyProfile,
-  getAdminPipelineBoard,
   listAdminLeadQuotes,
   markAdminLeadDepositNotReceived,
   markAdminLeadDepositReceived,
@@ -19,13 +19,18 @@ import {
 import { formatDate } from "../format.js";
 import { ReadyMessageDialog } from "./ready-message-dialog.js";
 import type { ReadyMessage } from "./ready-message-dialog.js";
-import { TravellerChecklist } from "./traveller-checklist.js";
+import { useHasPermission } from "../permissions.js";
+import { NO_DOCUMENT_PERMISSION, TravellerChecklist } from "./traveller-checklist.js";
+
+export const TOO_MANY_LINKS_MESSAGE =
+  "Há demasiados links ativos para este cliente. Revogue links antigos antes de criar outro.";
 
 export const NO_IBAN_HINT = "Adicione o IBAN da agência nas Definições para o incluir na mensagem.";
 
 const actionError = (error: unknown, denied: string): string => {
   if (error instanceof AdminApiError) {
     if (error.code === "ACCESS_DENIED") return denied;
+    if (error.reason === "TOO_MANY_LINKS") return TOO_MANY_LINKS_MESSAGE;
     if (error.code === "CONFLICT") {
       return error.reason === "NO_ACCEPTED_QUOTE"
         ? "Ainda não existe uma proposta aceite para este pedido."
@@ -36,50 +41,54 @@ const actionError = (error: unknown, denied: string): string => {
   return "Não foi possível concluir a operação. Tente novamente.";
 };
 
-/** Lead is a won deal when its pipeline stage is GANHO or EM_OPERACAO, or a quote was accepted. */
-const useIsWon = (leadId: string, enabled: boolean): boolean => {
-  const [won, setWon] = useState(false);
+/** Won deal: stage GANHO or EM_OPERACAO, or (stage unknown or earlier) a quote that was accepted. */
+const useIsWon = (
+  leadId: string,
+  stageType: string | undefined,
+  enabled: boolean,
+): { won: boolean; lookupFailed: boolean; retry: () => void } => {
+  const byStage = stageType === "GANHO" || stageType === "EM_OPERACAO";
+  const [accepted, setAccepted] = useState(false);
+  const [lookupFailed, setLookupFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || byStage) return;
     let current = true;
     void listAdminLeadQuotes(leadId).then(
       (page) => {
-        if (current && page.items.some((quote) => quote.state === "ACCEPTED")) setWon(true);
-      },
-      () => undefined,
-    );
-    void getAdminPipelineBoard().then(
-      (board) => {
         if (!current) return;
-        const stage = board.stages.find((item) =>
-          item.cards.some((card) => card.leadId === leadId),
-        );
-        if (stage?.type === "GANHO" || stage?.type === "EM_OPERACAO") setWon(true);
+        setLookupFailed(false);
+        setAccepted(page.items.some((quote) => quote.state === "ACCEPTED"));
       },
-      () => undefined,
+      () => current && setLookupFailed(true),
     );
     return () => {
       current = false;
     };
-  }, [leadId, enabled]);
-  return won;
+  }, [leadId, enabled, byStage, attempt]);
+  return {
+    won: byStage || accepted,
+    lookupFailed: !byStage && lookupFailed,
+    retry: () => setAttempt((value) => value + 1),
+  };
 };
 
 function NextStepsBody({
   leadId,
+  depositReceivedAt,
+  onChanged,
   onAuthenticationRequired,
 }: {
   readonly leadId: string;
+  readonly depositReceivedAt: string | null;
+  readonly onChanged: () => void;
   readonly onAuthenticationRequired: () => void;
 }) {
-  const [deposit, setDeposit] = useState<{ received: boolean; at: string | null }>({
-    received: false,
-    at: null,
-  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<ReadyMessage | null>(null);
   const [noIban, setNoIban] = useState(false);
+  const canSeeDocuments = useHasPermission("traveller.view_sensitive");
 
   const fail = (failure: unknown, denied: string): void => {
     if (failure instanceof AdminApiError && failure.code === "AUTHENTICATION_REQUIRED") {
@@ -94,7 +103,7 @@ function NextStepsBody({
     try {
       if (received) await markAdminLeadDepositReceived(leadId);
       else await markAdminLeadDepositNotReceived(leadId);
-      setDeposit({ received, at: received ? new Date().toISOString() : null });
+      onChanged();
     } catch (failure) {
       fail(failure, "Não tem permissão para marcar o sinal.");
     } finally {
@@ -130,11 +139,11 @@ function NextStepsBody({
         <CheckboxField
           label="Sinal recebido"
           hint={
-            deposit.received && deposit.at !== null
-              ? `Marcado em ${formatDate(deposit.at)}.`
+            depositReceivedAt !== null
+              ? `Marcado em ${formatDate(depositReceivedAt)}.`
               : "Marque quando o cliente pagar o sinal."
           }
-          checked={deposit.received}
+          checked={depositReceivedAt !== null}
           disabled={busy}
           onChange={(event) => void toggleDeposit(event.target.checked)}
         />
@@ -143,7 +152,11 @@ function NextStepsBody({
         </Button>
       </div>
       <h3 className="ns-subheading">Viajantes</h3>
-      <TravellerChecklist leadId={leadId} onAuthenticationRequired={onAuthenticationRequired} />
+      {canSeeDocuments === false ? (
+        <StateMessage>{NO_DOCUMENT_PERMISSION}</StateMessage>
+      ) : (
+        <TravellerChecklist leadId={leadId} onAuthenticationRequired={onAuthenticationRequired} />
+      )}
       {message === null ? null : (
         <ReadyMessageDialog
           title="Mensagem para o cliente"
@@ -157,23 +170,44 @@ function NextStepsBody({
   );
 }
 
-/** "Próximos passos" of a qualified lead once the customer accepted the proposal. */
+/** "Próximos passos" of a pedido once the customer accepted the proposal. */
 export function NextSteps({
   leadId,
+  pipeline,
   qualified,
+  onChanged,
   onAuthenticationRequired,
 }: {
   readonly leadId: string;
+  readonly pipeline: AdminLeadPipelineV1 | null;
   readonly qualified: boolean;
+  readonly onChanged: () => void;
   readonly onAuthenticationRequired: () => void;
 }) {
-  const won = useIsWon(leadId, qualified);
-  if (!won) return null;
+  const { won, lookupFailed, retry } = useIsWon(leadId, pipeline?.stageType, qualified);
+  if (!won) {
+    return lookupFailed ? (
+      <StateMessage
+        action={
+          <Button variant="ghost" onClick={retry}>
+            Tentar de novo
+          </Button>
+        }
+      >
+        Não foi possível verificar se a proposta foi aceite.
+      </StateMessage>
+    ) : null;
+  }
   return (
     <section className="ns-section" aria-labelledby="lead-next-steps-heading">
       <SectionHeading id="lead-next-steps-heading" title="Próximos passos" />
       <ToastProvider>
-        <NextStepsBody leadId={leadId} onAuthenticationRequired={onAuthenticationRequired} />
+        <NextStepsBody
+          leadId={leadId}
+          depositReceivedAt={pipeline?.depositReceivedAt ?? null}
+          onChanged={onChanged}
+          onAuthenticationRequired={onAuthenticationRequired}
+        />
       </ToastProvider>
     </section>
   );

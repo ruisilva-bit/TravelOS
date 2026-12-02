@@ -3,6 +3,7 @@ import {
   ADMIN_IDEMPOTENCY_KEY_HEADER,
   AdminIdempotencyKeySchema,
   AdminLeadCreateV1RequestSchema,
+  AdminLeadDetailV1ResponseSchema,
   AdminLeadDisqualifyV1RequestSchema,
   AdminLeadListV1QuerySchema,
   AdminLeadListV1ResponseSchema,
@@ -130,8 +131,21 @@ export const registerAdminLeadRoutes = (
           response.status(rejection).end();
           return;
         }
-        const lead = await leadOperations.getLead(headersFor(request).get("cookie"), leadId);
-        send(response, 200, mapLead(lead));
+        const cookie = headersFor(request).get("cookie");
+        const lead = await leadOperations.getLead(cookie, leadId);
+        // Stage, deposit and intake data need sales.view on the pipeline; without it the Lead still loads.
+        const pipeline =
+          options.pipelineOperations === undefined
+            ? null
+            : await options.pipelineOperations.getLeadInfo(cookie, leadId).catch(() => null);
+        send(
+          response,
+          200,
+          AdminLeadDetailV1ResponseSchema.parse({
+            ...mapLead(lead),
+            pipeline: pipeline === null ? null : { ...pipeline, formAnswers: pipeline.formAnswers },
+          }),
+        );
       },
       response,
       next,

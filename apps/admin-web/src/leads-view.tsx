@@ -16,7 +16,10 @@ import {
 } from "@travelos/design-system";
 import type { StatusTone, TableColumn } from "@travelos/design-system";
 
+import type { AdminLeadPipelineV1, AdminLeadV1Response } from "@travelos/contracts/admin";
+
 import { EntityQuotes } from "./entity-quotes.js";
+import { LeadIntake } from "./next-steps/lead-intake.js";
 import { NextSteps } from "./next-steps/next-steps.js";
 import {
   AdminApiError,
@@ -30,7 +33,8 @@ import {
 import { createIdempotencyKey } from "./trip-workflows.js";
 import { formatDateTimeMedium } from "./format.js";
 
-type AdminLead = Awaited<ReturnType<typeof getAdminLead>>;
+type AdminLead = AdminLeadV1Response;
+type LeadPipeline = AdminLeadPipelineV1 | null;
 type LeadState = AdminLead["state"];
 type LeadSource = AdminLead["source"];
 type DisqualificationReason = NonNullable<AdminLead["disqualificationReason"]>;
@@ -469,7 +473,7 @@ type LeadDetailState =
   | { readonly kind: "denied" }
   | { readonly kind: "not-found" }
   | { readonly kind: "error"; readonly message: string }
-  | { readonly kind: "ready"; readonly lead: AdminLead };
+  | { readonly kind: "ready"; readonly lead: AdminLead; readonly pipeline: LeadPipeline };
 
 type LeadPanel = "none" | "qualify" | "disqualify";
 type QualifyMode = "CREATE_CUSTOMER" | "LINK_CUSTOMER";
@@ -524,8 +528,8 @@ function LeadDetail({
     let current = true;
     setDetail({ kind: "loading" });
     void getAdminLead(leadId).then(
-      (lead) => {
-        if (current) setDetail({ kind: "ready", lead });
+      ({ lead, pipeline }) => {
+        if (current) setDetail({ kind: "ready", lead, pipeline });
       },
       (error: unknown) => {
         if (!current) return;
@@ -543,6 +547,16 @@ function LeadDetail({
       current = false;
     };
   }, [leadId, onAuthenticationRequired, reloadKey]);
+
+  /** Reads the Lead again without the loading screen (after the deposit or another change). */
+  const refresh = useCallback((): void => {
+    void getAdminLead(leadId).then(
+      ({ lead, pipeline }) => setDetail({ kind: "ready", lead, pipeline }),
+      (error: unknown) => {
+        if (isAuthenticationRequired(error)) onAuthenticationRequired();
+      },
+    );
+  }, [leadId, onAuthenticationRequired]);
 
   const reload = useCallback((): void => {
     setConflict(false);
@@ -567,7 +581,9 @@ function LeadDetail({
     try {
       const lead = await work();
       key.current = null;
-      setDetail({ kind: "ready", lead });
+      // The stage and tags can change with the command: read the page data again.
+      const fresh = await getAdminLead(leadId).catch(() => null);
+      setDetail({ kind: "ready", lead, pipeline: fresh?.pipeline ?? null });
       setPanel("none");
       setSuccess(successMessage);
     } catch (error) {
@@ -581,7 +597,7 @@ function LeadDetail({
   };
 
   if (detail.kind === "loading") {
-    return <StateMessage role="status">A carregar o lead…</StateMessage>;
+    return <StateMessage role="status">A carregar o pedido…</StateMessage>;
   }
   if (detail.kind === "denied") {
     return (
@@ -589,7 +605,7 @@ function LeadDetail({
         tone="error"
         headingLevel={1}
         title="Acesso não autorizado"
-        description="Não tem permissão para consultar este lead."
+        description="Não tem permissão para consultar este pedido."
       />
     );
   }
@@ -597,11 +613,11 @@ function LeadDetail({
     return (
       <EmptyState
         headingLevel={1}
-        title="Lead não encontrado"
-        description="Este lead não está disponível nesta agência."
+        title="Pedido não encontrado"
+        description="Este pedido não está disponível nesta agência."
         action={
           <ButtonLink variant="secondary" href="#/leads">
-            ← Voltar aos leads
+            ← Voltar aos pedidos
           </ButtonLink>
         }
       />
@@ -620,6 +636,7 @@ function LeadDetail({
   }
 
   const lead = detail.lead;
+  const pipeline = detail.pipeline;
   const isOpen = lead.state === "OPEN";
 
   const saveChanges = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
@@ -678,10 +695,21 @@ function LeadDetail({
   return (
     <>
       <PageHeader
-        back={{ href: "#/leads", label: "← Voltar aos leads" }}
+        back={{ href: "#/leads", label: "← Voltar aos pedidos" }}
         title={leadName(lead)}
-        description="Lead · os dados de contacto e a nota interna são visíveis apenas à equipa."
-        status={<LeadStatePill state={lead.state} />}
+        description="Pedido · os dados de contacto e a nota interna são visíveis apenas à equipa."
+        status={
+          pipeline === null ? (
+            <LeadStatePill state={lead.state} />
+          ) : (
+            <span
+              className="lead-stage-pill"
+              style={{ ["--stage-color" as string]: pipeline.stageColor }}
+            >
+              {pipeline.stageName}
+            </span>
+          )
+        }
       />
       {success ? (
         <StateMessage tone="success" role="status">
@@ -692,7 +720,7 @@ function LeadDetail({
         <StateMessage
           tone="error"
           role="alert"
-          action={<Button onClick={reload}>Recarregar lead</Button>}
+          action={<Button onClick={reload}>Recarregar pedido</Button>}
         >
           {LEAD_CONFLICT_MESSAGE}
         </StateMessage>
@@ -702,6 +730,7 @@ function LeadDetail({
           {feedback}
         </StateMessage>
       ) : null}
+      {pipeline === null ? null : <LeadIntake pipeline={pipeline} />}
       <LeadSummary lead={lead} />
       <section className="lead-quotes" aria-labelledby="lead-quotes-heading">
         <SectionHeading id="lead-quotes-heading" title="Orçamentos" />
@@ -714,7 +743,9 @@ function LeadDetail({
       </section>
       <NextSteps
         leadId={lead.id}
+        pipeline={pipeline}
         qualified={lead.state === "QUALIFIED"}
+        onChanged={refresh}
         onAuthenticationRequired={onAuthenticationRequired}
       />
       {isOpen ? (
@@ -867,11 +898,9 @@ function LeadDetail({
             </div>
           </form>
         </>
-      ) : (
-        <StateMessage>
-          Este lead está {stateLabel[lead.state].toLowerCase()} e já não pode ser alterado.
-        </StateMessage>
-      )}
+      ) : pipeline === null || pipeline.stageType === "NOVO" ? (
+        <StateMessage>Os dados de contacto deste pedido já não podem ser editados.</StateMessage>
+      ) : null}
     </>
   );
 }

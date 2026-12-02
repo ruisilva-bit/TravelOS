@@ -8,7 +8,7 @@ import {
   useToast,
 } from "@travelos/design-system";
 import type { StatusTone } from "@travelos/design-system";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { AdminApiError, confirmAdminReservation, unconfirmAdminReservation } from "../api.js";
 import type { getAdminTripWorkspace } from "../api.js";
@@ -64,6 +64,7 @@ export function TripReservations({
 }) {
   const { notify } = useToast();
   const [items, setItems] = useState<readonly Reservation[]>(reservations ?? []);
+  useEffect(() => setItems(reservations ?? []), [reservations]);
   const [confirming, setConfirming] = useState<Reservation | null>(null);
   const [undoing, setUndoing] = useState<Reservation | null>(null);
   const [reference, setReference] = useState("");
@@ -98,9 +99,7 @@ export function TripReservations({
       if (failure instanceof AdminApiError && failure.code === "AUTHENTICATION_REQUIRED") {
         onAuthenticationRequired();
       }
-      const text = errorText(failure);
-      setError(text);
-      notify(text, "danger");
+      setError(errorText(failure));
     } finally {
       setBusy(false);
     }
@@ -145,11 +144,6 @@ export function TripReservations({
   return (
     <section className="ns-section" aria-labelledby="trip-reservations-heading">
       <SectionHeading id="trip-reservations-heading" title="Reservas" />
-      {error === null ? null : (
-        <StateMessage tone="error" role="alert">
-          {error}
-        </StateMessage>
-      )}
       {items.length === 0 ? (
         <StateMessage>Esta viagem ainda não tem reservas a fornecedores.</StateMessage>
       ) : (
@@ -173,6 +167,7 @@ export function TripReservations({
                   disabled={busy}
                   onClick={() => {
                     setReference(reservation.supplierReference);
+                    setError(null);
                     setConfirming(reservation);
                   }}
                 >
@@ -180,7 +175,14 @@ export function TripReservations({
                 </Button>
               ) : null}
               {reservation.state === "CONFIRMED" ? (
-                <Button variant="ghost" disabled={busy} onClick={() => setUndoing(reservation)}>
+                <Button
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => {
+                    setError(null);
+                    setUndoing(reservation);
+                  }}
+                >
                   Anular confirmação
                 </Button>
               ) : null}
@@ -196,9 +198,15 @@ export function TripReservations({
         }
         confirmLabel="Confirmar reserva"
         busy={busy}
+        confirmDisabled={trimmed === "" || referenceError !== undefined}
         onClose={() => setConfirming(null)}
         onConfirm={() => void confirm()}
       >
+        {error === null ? null : (
+          <StateMessage tone="error" role="alert">
+            {error}
+          </StateMessage>
+        )}
         <TextField
           label="Localizador"
           value={reference}
@@ -218,7 +226,13 @@ export function TripReservations({
         busy={busy}
         onClose={() => setUndoing(null)}
         onConfirm={() => void undo()}
-      />
+      >
+        {error === null ? null : (
+          <StateMessage tone="error" role="alert">
+            {error}
+          </StateMessage>
+        )}
+      </Dialog>
     </section>
   );
 }

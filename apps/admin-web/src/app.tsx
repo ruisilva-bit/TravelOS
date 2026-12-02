@@ -516,6 +516,7 @@ export function AdminRoot() {
       customerId={route.kind === "customer-detail" ? route.customerId : null}
       quoteId={route.kind === "quote-detail" ? route.quoteId : null}
       canInviteStaff={staffContext?.canInviteStaff === true}
+      permissions={staffContext?.permissions}
       trips={trips}
       workspace={workspace}
       onRetryTrips={() => setTripsReloadKey((key) => key + 1)}

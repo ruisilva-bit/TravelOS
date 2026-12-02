@@ -145,6 +145,7 @@ describe("Admin Staff auth bridge", () => {
         authorizationEpoch: "7",
         recentMfaVerifiedAtEpochMs: expect.any(Number),
         canInviteStaff: false,
+        permissions: ["agency.view"],
       },
     });
     expect(options.staffAccessRepository.getStaffAuthorizationSnapshot).toHaveBeenCalledWith(

@@ -17,6 +17,8 @@ export interface DialogProps {
   /** Danger styles the confirm button red and focuses Cancel first. */
   readonly tone?: "default" | "danger";
   readonly busy?: boolean;
+  /** Keeps the confirm button disabled, for example while a required field is empty. */
+  readonly confirmDisabled?: boolean;
   readonly onConfirm: () => void;
   /** Called on Cancel, Esc and backdrop click. */
   readonly onClose: () => void;
@@ -32,6 +34,7 @@ export function Dialog({
   cancelLabel = "Cancelar",
   tone = "default",
   busy = false,
+  confirmDisabled = false,
   onConfirm,
   onClose,
 }: DialogProps) {
@@ -107,6 +110,7 @@ export function Dialog({
           <Button
             variant={tone === "danger" ? "danger" : "primary"}
             loading={busy}
+            disabled={confirmDisabled}
             onClick={onConfirm}
           >
             {confirmLabel}

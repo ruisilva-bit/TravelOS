@@ -7,6 +7,7 @@ import {
 } from "@travelos/auth-adapters";
 import {
   authorizeStaffRequest,
+  PERMISSION_REGISTRY,
   STAFF_INVITATION_RECENT_MFA_MAXIMUM_AGE_MS,
 } from "@travelos/backend-core";
 import type { StaffTripOperations } from "@travelos/backend-core";
@@ -238,6 +239,21 @@ const staffSessionContextHandler =
           nowEpochMs,
           recentMfaMaximumAgeMs: STAFF_INVITATION_RECENT_MFA_MAXIMUM_AGE_MS,
         });
+        const permissions = PERMISSION_REGISTRY.filter(
+          ({ id }) =>
+            authorizeStaffRequest({
+              session: proof,
+              snapshot,
+              permissionId: id,
+              target: {
+                agencyId: proof.agencyId,
+                organizationUnitAncestorIds: [],
+                requiredAccessLevel: "ALL",
+              },
+              nowEpochMs,
+              recentMfaMaximumAgeMs: null,
+            }).result === "ALLOW",
+        ).map(({ id }) => id);
         response.json(
           AdminStaffSessionContextSchema.parse({
             principalId: proof.staffPrincipalId,
@@ -245,6 +261,7 @@ const staffSessionContextHandler =
             authorizationEpoch: proof.authorizationEpoch.toString(),
             recentMfaVerifiedAtEpochMs: proof.recentMfaVerifiedAtEpochMs,
             canInviteStaff: invitationDecision.result === "ALLOW",
+            permissions,
           }),
         );
       })

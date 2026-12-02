@@ -76,6 +76,27 @@ export interface PipelineBoardLead {
   readonly daysInStage: number;
 }
 
+/** What the Lead page needs beyond the Lead itself: stage, deposit mark, tags and the intake form data. */
+export interface PipelineLeadInfo {
+  readonly stageId: OpaqueId;
+  readonly stageName: string;
+  readonly stageType: StageType;
+  readonly stageColor: string;
+  readonly depositReceivedAt: string | null;
+  readonly tags: readonly string[];
+  readonly intakeChannel: string;
+  readonly destination: string | null;
+  readonly travelStartDate: string | null;
+  readonly travelEndDate: string | null;
+  readonly adultCount: number | null;
+  readonly childCount: number | null;
+  /** Website form answers as label and display text; empty when the Lead did not come from a form. */
+  readonly formAnswers: {
+    readonly formTitle: string | null;
+    readonly questions: readonly { readonly label: string; readonly value: string }[];
+  } | null;
+}
+
 export interface PipelineAutomationView {
   readonly event: PipelineEvent;
   readonly stageId: OpaqueId | null;
@@ -113,6 +134,11 @@ export interface PipelineRepository {
     filter: PipelineBoardFilter,
     authorization: StaffAuthorizationOperationProof,
   ): Promise<PipelineBoard>;
+  getLeadInfo(
+    agencyId: OpaqueId,
+    leadId: OpaqueId,
+    authorization: StaffAuthorizationOperationProof,
+  ): Promise<PipelineLeadInfo | null>;
   listStages(
     agencyId: OpaqueId,
     authorization: StaffAuthorizationOperationProof,
@@ -181,6 +207,7 @@ export interface PipelineRepository {
 
 export interface StaffPipelineOperations {
   listBoard(cookieHeader: unknown, filter: PipelineBoardFilter): Promise<PipelineBoard>;
+  getLeadInfo(cookieHeader: unknown, leadId: OpaqueId): Promise<PipelineLeadInfo>;
   listStages(cookieHeader: unknown): Promise<readonly PipelineStageView[]>;
   listAutomations(cookieHeader: unknown): Promise<readonly PipelineAutomationView[]>;
   moveCard(
@@ -402,6 +429,23 @@ export const createStaffPipelineOperations = (
         { stageId, search, tag },
         authorization,
       );
+    },
+
+    async getLeadInfo(cookieHeader, leadId) {
+      const normalizedLeadId = requireId(leadId, "Lead");
+      const authorization = await authorizeOperation(
+        dependencies,
+        cookieHeader,
+        null,
+        PIPELINE_PERMISSION_REQUIREMENTS.VIEW,
+      );
+      const info = await dependencies.repository.getLeadInfo(
+        agencyOf(authorization),
+        normalizedLeadId,
+        authorization,
+      );
+      if (info === null) throw new LeadNotFoundError();
+      return info;
     },
 
     async listStages(cookieHeader) {

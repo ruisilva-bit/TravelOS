@@ -211,14 +211,14 @@ describe("customer record", () => {
     renderRecord();
     expect(await screen.findByRole("heading", { level: 1, name: "Marta Quintela" })).toBeVisible();
     const tabs = screen.getAllByRole("tab").map((tab) => tab.textContent);
-    expect(tabs).toEqual(["Pessoas (1)", "Leads (1)", "Viagens (1)", "Orçamentos", "Notas"]);
+    expect(tabs).toEqual(["Pessoas (1)", "Pedidos (1)", "Viagens (1)", "Orçamentos", "Notas"]);
 
     const people = screen.getByRole("table", { name: "Pessoas do cliente" });
     expect(within(people).getByText("Contacto principal")).toBeInTheDocument();
     expect(within(people).getByText("Pagador")).toBeInTheDocument();
     expect(within(people).getByText("Nasc. 09/03/1985")).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("tab", { name: "Leads (1)" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Pedidos (1)" }));
     expect(screen.getByRole("link", { name: "Açores em junho" })).toHaveAttribute(
       "href",
       `#/leads/${leadId}`,
