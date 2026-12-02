@@ -1,5 +1,6 @@
+export { countryOptions, type CountryOption } from "./countries.js";
 export { renderForm, renderFormPreview } from "./render.js";
-export { FONT_STACKS, onPrimary, styleVariables } from "./style.js";
+export { attachWidgetStyles, FONT_STACKS, onPrimary, styleVariables, WIDGET_CSS } from "./style.js";
 export { validateAnswers } from "./form-answers.js";
 export type {
   RenderDefinition,

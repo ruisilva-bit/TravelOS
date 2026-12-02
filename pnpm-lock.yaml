@@ -221,6 +221,22 @@ importers:
         specifier: 8.2.1
         version: 8.2.1(@types/node@24.13.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.12)(yaml@2.9.0)
 
+  apps/public-site:
+    dependencies:
+      '@travelos/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@travelos/form-widget':
+        specifier: workspace:*
+        version: link:../../packages/form-widget
+      '@travelos/proposal-renderer':
+        specifier: workspace:*
+        version: link:../../packages/proposal-renderer
+    devDependencies:
+      vite:
+        specifier: 8.2.1
+        version: 8.2.1(@types/node@24.13.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.12)(yaml@2.9.0)
+
   apps/worker:
     dependencies:
       '@travelos/backend-core':

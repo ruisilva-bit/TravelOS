@@ -20,6 +20,7 @@ const calls: Call[] = [];
 const fetchMock = vi.fn();
 let gatewayOrigin: string | null = null;
 let saveStatus = 200;
+let startPublished = false;
 
 const formBody = (overrides: Record<string, unknown> = {}) => ({
   formId: FORM,
@@ -60,6 +61,7 @@ beforeEach(() => {
   calls.length = 0;
   gatewayOrigin = null;
   saveStatus = 200;
+  startPublished = false;
   fetchMock.mockReset();
   fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => {
     const call: Call = {
@@ -69,7 +71,9 @@ beforeEach(() => {
     };
     calls.push(call);
     if (call.path === "/api/admin/gateway/status") return json(gatewayBody());
-    if (call.path === `/api/admin/forms/${FORM}` && call.method === "GET") return json(formBody());
+    if (call.path === `/api/admin/forms/${FORM}` && call.method === "GET") {
+      return json(startPublished ? publishedBody(formBody().draft) : formBody());
+    }
     if (call.path.endsWith("/draft")) {
       if (saveStatus === 409) return json({ error: "STALE" }, 409);
       const draft = (call.body as { draft: unknown }).draft;
@@ -281,6 +285,17 @@ describe("Construtor de formulários", () => {
     expect(screen.queryByRole("button", { name: "Guardar rascunho" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Publicar" })).not.toBeInTheDocument();
     expect(screen.getByLabelText("Título")).toBeDisabled();
+  });
+
+  it("lets a read-only user copy the snippet of a published form", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    startPublished = true;
+    await openBuilder(["agency.view"]);
+    const copy = await screen.findByRole("button", { name: "Copiar" });
+    expect(copy).toBeEnabled();
+    fireEvent.click(copy);
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
   });
 });
 

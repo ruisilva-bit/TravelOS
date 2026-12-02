@@ -291,4 +291,53 @@ describe("preview mode and style", () => {
       styleVariables({ primary: "#fde047", font: "system", radius: 0 })["--tos-on-primary"],
     ).toBe("#111827");
   });
+
+  it("looks fonts up by own property only", () => {
+    expect(
+      styleVariables({ primary: "#0f766e", font: "constructor" as never, radius: 8 })["--tos-font"],
+    ).toMatch(/system-ui/u);
+  });
+
+  it("marks the form language as pt-PT", () => {
+    const container = mount();
+    renderForm(container, definition(), { mode: "live" });
+    expect(container.querySelector(".tos-form")!.getAttribute("lang")).toBe("pt-PT");
+  });
+});
+
+describe("styles without an inline style element", () => {
+  it("adopts one constructed stylesheet per document when the browser supports it", () => {
+    const sheets: unknown[] = [];
+    const replaceSync = vi.fn();
+    vi.stubGlobal(
+      "CSSStyleSheet",
+      class {
+        replaceSync = replaceSync;
+      },
+    );
+    Object.defineProperty(document, "adoptedStyleSheets", {
+      configurable: true,
+      get: () => sheets,
+      set: (value: unknown[]) => {
+        sheets.splice(0, sheets.length, ...value);
+      },
+    });
+    try {
+      const first = mount();
+      renderForm(first, definition(), { mode: "live" });
+      renderForm(mount(), definition(), { mode: "live" });
+      expect(first.querySelector("style")).toBeNull();
+      expect(sheets).toHaveLength(1);
+      expect(replaceSync).toHaveBeenCalledWith(expect.stringContaining(".tos-form"));
+    } finally {
+      Reflect.deleteProperty(document, "adoptedStyleSheets");
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("falls back to a style element where constructed stylesheets do not exist", () => {
+    const container = mount();
+    renderForm(container, definition(), { mode: "live" });
+    expect(container.querySelector(".tos-form style")?.textContent).toContain(".tos-form");
+  });
 });

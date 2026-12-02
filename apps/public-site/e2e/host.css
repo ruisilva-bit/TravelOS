@@ -1,0 +1,18 @@
+body {
+  margin: 0;
+  font:
+    16px/1.6 Georgia,
+    serif;
+  color: #222;
+  background: #fbf8f2;
+}
+.site {
+  padding: 1rem 1.5rem;
+  background: #1c3b4a;
+  color: #fff;
+}
+main {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem;
+}

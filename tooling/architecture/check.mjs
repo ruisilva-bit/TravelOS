@@ -87,6 +87,7 @@ const requiredRules = [
   "browser-apps-cannot-import-privileged-backend",
   "packages-cannot-import-composition-roots",
   "composition-root-admin-web-cannot-import-another-root",
+  "composition-root-public-site-cannot-import-another-root",
   "composition-root-admin-api-cannot-import-another-root",
   "composition-root-worker-cannot-import-another-root",
   "production-cannot-import-test-support",

@@ -26,7 +26,9 @@ export const styleVariables = (style: RenderStyle): Record<string, string> => {
   const radius = Number.isFinite(style.radius)
     ? Math.min(24, Math.max(0, Math.round(style.radius)))
     : 8;
-  const stack = FONT_STACKS[style.font] ?? FONT_STACKS.system;
+  const stack = Object.hasOwn(FONT_STACKS, style.font)
+    ? FONT_STACKS[style.font]
+    : FONT_STACKS.system;
   return {
     "--tos-primary": primary,
     "--tos-on-primary": onPrimary(primary),
@@ -50,7 +52,7 @@ export const WIDGET_CSS = `
 .tos-input{display:block;width:100%;min-height:2.75rem;padding:.5rem .75rem;border:1px solid #6b7280;border-radius:var(--tos-radius);background:#fff;color:#111827;font:inherit}
 textarea.tos-input{min-height:6rem;resize:vertical}
 .tos-input[aria-invalid="true"]{border-color:#b42318;border-width:2px}
-.tos-form :focus-visible{outline:3px solid var(--tos-primary);outline-offset:2px}
+.tos-form :focus-visible{outline:2px solid currentColor;outline-offset:2px;box-shadow:0 0 0 2px #fff}
 .tos-dates{display:grid;gap:.5rem}
 .tos-date{display:block}
 .tos-date span{display:block;font-size:.875rem;color:#374151}
@@ -67,3 +69,30 @@ textarea.tos-input{min-height:6rem;resize:vertical}
 @media (min-width:36rem){.tos-dates{grid-template-columns:1fr 1fr}.tos-form{padding:1.5rem}}
 @media (prefers-reduced-motion:reduce){.tos-form *{transition:none!important;animation:none!important}}
 `;
+
+const adopted = new WeakMap<Document, CSSStyleSheet>();
+
+/**
+ * Makes the widget CSS available to `root` without an inline `<style>` element, because the host
+ * website may forbid those in its Content-Security-Policy. A constructed stylesheet is not an inline
+ * style, so it is allowed everywhere; browsers without it get the `<style>` fallback.
+ */
+export const attachWidgetStyles = (root: HTMLElement): void => {
+  const doc = root.ownerDocument;
+  try {
+    if ("adoptedStyleSheets" in doc && typeof CSSStyleSheet === "function") {
+      const existing = adopted.get(doc);
+      if (existing !== undefined && doc.adoptedStyleSheets.includes(existing)) return;
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(WIDGET_CSS);
+      doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, sheet];
+      adopted.set(doc, sheet);
+      return;
+    }
+  } catch {
+    // fall through to the <style> element
+  }
+  const style = doc.createElement("style");
+  style.textContent = WIDGET_CSS;
+  root.prepend(style);
+};

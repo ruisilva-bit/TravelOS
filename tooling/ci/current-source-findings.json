@@ -668,6 +668,27 @@
       "rationale": "Test fixture/assertion uses placeholder or generated identity/credential; source context shows no production secret or real-person data."
     },
     {
+      "path": "packages/form-widget/test/render-form.test.ts",
+      "rule": "email-address",
+      "lineSha256": "24129bae6dbf06bc0ced4cf0386381d0703ae4e039e44ef15035ad9df8b7b14f",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a reserved example address; no real-person data."
+    },
+    {
+      "path": "packages/form-widget/test/render-form.test.ts",
+      "rule": "email-address",
+      "lineSha256": "562cbc2105e0747925a36c1c2cfd236503cc36c607a20f2b0c87dca74f659486",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a reserved example address; no real-person data."
+    },
+    {
+      "path": "packages/form-widget/test/render-form.test.ts",
+      "rule": "email-address",
+      "lineSha256": "c3c5bdc36fb33af1fdc340cca6aaa72b1f57eb5655a1f52ce6e317341336ceb5",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a reserved example address; no real-person data."
+    },
+    {
       "path": "packages/observability/test/telemetry.test.ts",
       "rule": "email-address",
       "lineSha256": "026e5e3ebba79afea585f2e610b1da07a0b3bf60fbca2a098a1cf470482da6fc",

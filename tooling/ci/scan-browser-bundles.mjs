@@ -18,7 +18,7 @@ const reviewedBundleFindings = [];
 const findingKey = ({ path: file, rule, line }) => `${file}\0${rule}\0${line}`;
 const observedReviewedFindings = new Set();
 
-for (const app of ["admin-web"]) {
+for (const app of ["admin-web", "public-site"]) {
   const directory = path.join(root, "apps", app, "dist");
   const files = [];
   const walk = async (current) => {

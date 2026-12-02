@@ -1,0 +1,17 @@
+{
+  "name": "@travelos/public-site",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build && vite build --config vite.widget.config.ts"
+  },
+  "dependencies": {
+    "@travelos/contracts": "workspace:*",
+    "@travelos/form-widget": "workspace:*",
+    "@travelos/proposal-renderer": "workspace:*"
+  },
+  "devDependencies": {
+    "vite": "8.2.1"
+  }
+}

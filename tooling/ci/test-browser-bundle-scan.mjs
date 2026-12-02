@@ -19,7 +19,7 @@ const runScanner = () =>
   });
 
 try {
-  for (const app of ["admin-web"]) {
+  for (const app of ["admin-web", "public-site"]) {
     await cp(
       path.join(repositoryRoot, "apps", app, "dist"),
       path.join(temporaryRoot, "apps", app, "dist"),

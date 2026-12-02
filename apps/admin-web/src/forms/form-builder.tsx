@@ -214,128 +214,131 @@ export function FormBuilder({
         </StateMessage>
       )}
       <div className="fb-layout">
-        <fieldset className="fb-edit" disabled={!canEdit}>
-          <legend className="fb-sr">Editar formulário</legend>
-          {canEdit ? null : (
-            <StateMessage role="status">
-              Só pode consultar este formulário. Alterar exige a permissão de gerir definições.
-            </StateMessage>
-          )}
-          <Card title="Textos" className="fb-card">
-            <TextField
-              label="Título"
-              maxLength={120}
-              value={draft.title}
-              onChange={(event) => change({ title: event.target.value })}
-            />
-            <TextArea
-              label="Introdução (opcional)"
-              rows={3}
-              maxLength={1000}
-              value={draft.intro ?? ""}
-              onChange={(event) => setIntro(event.target.value)}
-            />
-            <TextArea
-              label="Mensagem de agradecimento"
-              hint="Aparece depois de o visitante enviar o pedido."
-              rows={3}
-              maxLength={1000}
-              value={draft.thankYou}
-              onChange={(event) => change({ thankYou: event.target.value })}
-            />
-            <TextArea
-              label="Texto do consentimento"
-              hint="O visitante tem de o aceitar para enviar."
-              rows={3}
-              maxLength={1000}
-              value={draft.consentText}
-              onChange={(event) => change({ consentText: event.target.value })}
-            />
-          </Card>
-          <Card title="Aspeto" className="fb-card">
-            <div className="fb-style">
+        <div className="fb-column">
+          <fieldset className="fb-edit" disabled={!canEdit}>
+            <legend className="fb-sr">Editar formulário</legend>
+            {canEdit ? null : (
+              <StateMessage role="status">
+                Só pode consultar este formulário. Alterar exige a permissão de gerir definições.
+              </StateMessage>
+            )}
+            <Card title="Textos" className="fb-card">
               <TextField
-                label="Cor principal"
-                type="color"
-                value={draft.style.primary}
-                onChange={(event) =>
-                  change({ style: { ...draft.style, primary: event.target.value } })
-                }
+                label="Título"
+                maxLength={120}
+                value={draft.title}
+                onChange={(event) => change({ title: event.target.value })}
               />
-              <Select
-                label="Tipo de letra"
-                value={draft.style.font}
-                onChange={(event) =>
-                  change({
-                    style: {
-                      ...draft.style,
-                      font: event.target.value as FormDraftV1["style"]["font"],
-                    },
-                  })
-                }
-              >
-                {FORM_FONTS.map((font) => (
-                  <option key={font} value={font}>
-                    {FONT_LABELS[font]}
-                  </option>
-                ))}
-              </Select>
-              <TextField
-                label={`Cantos arredondados (${String(draft.style.radius)} px)`}
-                type="range"
-                min={0}
-                max={24}
-                step={1}
-                value={draft.style.radius}
-                onChange={(event) =>
-                  change({ style: { ...draft.style, radius: Number(event.target.value) } })
-                }
+              <TextArea
+                label="Introdução (opcional)"
+                rows={3}
+                maxLength={1000}
+                value={draft.intro ?? ""}
+                onChange={(event) => setIntro(event.target.value)}
               />
-            </div>
-          </Card>
-          <Card title="Campos" className="fb-card">
-            <p className="fb-hint">
-              Arraste um campo, ou use Alt + seta para cima ou para baixo, para mudar a ordem.
-            </p>
-            <FieldList
-              draft={draft}
-              selectedKey={selected}
-              onSelect={setSelected}
-              onChange={setDraft}
-            />
-            <div className="fb-add">
-              <Select
-                label="Tipo de campo"
-                value={newType}
-                onChange={(event) => setNewType(event.target.value as FormFieldType)}
-              >
-                {FORM_FIELD_TYPES.map((type) => (
-                  <option key={type} value={type}>
-                    {FIELD_TYPE_LABELS[type]}
-                  </option>
-                ))}
-              </Select>
-              <Button onClick={added} disabled={draft.fields.length >= 60}>
-                Adicionar campo
-              </Button>
-            </div>
-          </Card>
-          {canEdit ? (
-            <div className="fb-actions fb-actions--bar">
-              <Button
-                variant="primary"
-                loading={busy}
-                disabled={!dirty}
-                onClick={() => void saveClicked()}
-              >
-                Guardar rascunho
-              </Button>
-              <Button loading={busy} onClick={() => void publish()}>
-                Publicar
-              </Button>
-              {dirty ? <span className="fb-hint">Alterações por guardar.</span> : null}
-            </div>
-          ) : null}
+              <TextArea
+                label="Mensagem de agradecimento"
+                hint="Aparece depois de o visitante enviar o pedido."
+                rows={3}
+                maxLength={1000}
+                value={draft.thankYou}
+                onChange={(event) => change({ thankYou: event.target.value })}
+              />
+              <TextArea
+                label="Texto do consentimento"
+                hint="O visitante tem de o aceitar para enviar."
+                rows={3}
+                maxLength={1000}
+                value={draft.consentText}
+                onChange={(event) => change({ consentText: event.target.value })}
+              />
+            </Card>
+            <Card title="Aspeto" className="fb-card">
+              <div className="fb-style">
+                <TextField
+                  label="Cor principal"
+                  type="color"
+                  value={draft.style.primary}
+                  onChange={(event) =>
+                    change({ style: { ...draft.style, primary: event.target.value } })
+                  }
+                />
+                <Select
+                  label="Tipo de letra"
+                  value={draft.style.font}
+                  onChange={(event) =>
+                    change({
+                      style: {
+                        ...draft.style,
+                        font: event.target.value as FormDraftV1["style"]["font"],
+                      },
+                    })
+                  }
+                >
+                  {FORM_FONTS.map((font) => (
+                    <option key={font} value={font}>
+                      {FONT_LABELS[font]}
+                    </option>
+                  ))}
+                </Select>
+                <TextField
+                  label={`Cantos arredondados (${String(draft.style.radius)} px)`}
+                  type="range"
+                  min={0}
+                  max={24}
+                  step={1}
+                  value={draft.style.radius}
+                  onChange={(event) =>
+                    change({ style: { ...draft.style, radius: Number(event.target.value) } })
+                  }
+                />
+              </div>
+            </Card>
+            <Card title="Campos" className="fb-card">
+              <p className="fb-hint">
+                Arraste um campo, ou use Alt + seta para cima ou para baixo, para mudar a ordem.
+              </p>
+              <FieldList
+                draft={draft}
+                selectedKey={selected}
+                onSelect={setSelected}
+                onChange={setDraft}
+              />
+              <div className="fb-add">
+                <Select
+                  label="Tipo de campo"
+                  value={newType}
+                  onChange={(event) => setNewType(event.target.value as FormFieldType)}
+                >
+                  {FORM_FIELD_TYPES.map((type) => (
+                    <option key={type} value={type}>
+                      {FIELD_TYPE_LABELS[type]}
+                    </option>
+                  ))}
+                </Select>
+                <Button onClick={added} disabled={draft.fields.length >= 60}>
+                  Adicionar campo
+                </Button>
+              </div>
+            </Card>
+            {canEdit ? (
+              <div className="fb-actions fb-actions--bar">
+                <Button
+                  variant="primary"
+                  loading={busy}
+                  disabled={!dirty}
+                  onClick={() => void saveClicked()}
+                >
+                  Guardar rascunho
+                </Button>
+                <Button loading={busy} onClick={() => void publish()}>
+                  Publicar
+                </Button>
+                {dirty ? <span className="fb-hint">Alterações por guardar.</span> : null}
+              </div>
+            ) : null}
+          </fieldset>
+          {/* Outside the disabled fieldset, so read-only users can still copy the snippet. */}
           {form.publishedVersion === null ? null : (
             <PublishPanel
               slug={form.slug}
@@ -346,7 +349,7 @@ export function FormBuilder({
               onUnpublish={() => setConfirmUnpublish(true)}
             />
           )}
-        </fieldset>
+        </div>
         <FormPreview draft={draft} />
       </div>
       {confirmUnpublish ? (

@@ -1,0 +1,203 @@
+/* Parts of the public pages that the shared proposal stylesheet does not cover. Uses its colour tokens. */
+.loading {
+  padding: 3rem 1rem;
+  text-align: center;
+  color: #58627a;
+  font:
+    16px/1.6 system-ui,
+    sans-serif;
+}
+.ts-slot {
+  position: fixed;
+  left: 50%;
+  bottom: 1rem;
+  transform: translateX(-50%);
+  z-index: 50;
+}
+.notice {
+  padding: 3rem 1rem;
+  max-width: 36rem;
+}
+.notice h1 {
+  font-size: 1.8rem;
+  margin-bottom: 0.6rem;
+}
+.notice p {
+  margin-bottom: 1rem;
+}
+
+.changes {
+  padding: 1.5rem 1.3rem;
+  display: grid;
+  gap: 0.8rem;
+}
+.changes h2 {
+  font-size: clamp(1.5rem, 5vw, 2rem);
+}
+.changes label.f,
+.tf-field label {
+  font-weight: 600;
+  color: var(--ink);
+  display: grid;
+  gap: 0.35rem;
+}
+.changes textarea,
+.tf input[type="text"],
+.tf input[type="date"],
+.tf select,
+.tf input[type="file"] {
+  font: inherit;
+  padding: 0.7rem 0.85rem;
+  border: 1.5px solid #8c8068;
+  border-radius: 12px;
+  background: #fff;
+  color: var(--text);
+  width: 100%;
+  min-height: 2.75rem;
+}
+.changes textarea {
+  resize: vertical;
+  min-height: 7rem;
+}
+.changes textarea:focus-visible,
+.tf :focus-visible,
+.changes button:focus-visible,
+.accept textarea:focus-visible {
+  outline: 3px solid var(--terra2);
+  outline-offset: 2px;
+}
+.count {
+  font-size: 0.85rem;
+  color: var(--mute);
+  text-align: right;
+}
+.changes button,
+.tf-button {
+  font: inherit;
+  font-weight: 700;
+  border: 0;
+  border-radius: 14px;
+  padding: 0.9rem 1.2rem;
+  background: var(--ink);
+  color: #fff;
+  cursor: pointer;
+  min-height: 3rem;
+}
+.changes button:hover,
+.tf-button:hover {
+  background: var(--ink3);
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+.form-msg,
+.tf-message,
+.tf-status {
+  font-weight: 600;
+  min-height: 1.2em;
+}
+.form-msg.bad,
+.tf-message.bad,
+.tf-status.bad {
+  color: #8a2a10;
+}
+.form-msg.ok,
+.tf-message.ok,
+.tf-status.ok {
+  color: #174b36;
+}
+.accept .form-msg.bad {
+  color: #8a2a10;
+}
+
+.steps {
+  padding: 1.3rem 1.4rem;
+}
+.steps ol {
+  margin: 0;
+  padding-left: 1.3rem;
+}
+.steps li {
+  margin: 0.5rem 0;
+}
+.travellers {
+  margin-top: 1rem;
+}
+.tf {
+  display: grid;
+  gap: 1rem;
+}
+.tf h3 {
+  font-size: 1.5rem;
+}
+.tf-row {
+  border: 1px solid var(--line);
+  background: var(--paper);
+  border-radius: var(--r);
+  padding: 1rem 1.1rem;
+  margin: 0;
+  display: grid;
+  gap: 0.8rem;
+  min-width: 0;
+}
+.tf-row legend {
+  font-family: var(--serif);
+  font-size: 1.15rem;
+  padding: 0 0.4rem;
+  color: var(--ink);
+}
+@media (min-width: 48rem) {
+  .tf-row {
+    grid-template-columns: 1fr 1fr;
+  }
+  .tf-row .tf-status {
+    grid-column: 1/-1;
+  }
+}
+.tf-field {
+  display: grid;
+  min-width: 0;
+}
+.tf-field:last-of-type {
+  grid-column: 1/-1;
+}
+
+.docs {
+  padding-bottom: 1rem;
+}
+.files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.6rem;
+}
+.file {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: center;
+  text-decoration: none;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 0.9rem 1.1rem;
+  color: var(--ink);
+  font-weight: 600;
+  min-height: 3rem;
+}
+.file:hover,
+.file:focus-visible {
+  border-color: var(--terra2);
+  outline: none;
+}
+.file .name {
+  overflow-wrap: anywhere;
+}
+.file .size {
+  color: var(--mute);
+  font-weight: 400;
+  white-space: nowrap;
+  font-size: 0.9rem;
+}

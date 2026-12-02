@@ -30,7 +30,7 @@ module.exports = {
     {
       name: "browser-apps-cannot-import-privileged-backend",
       severity: "error",
-      from: { path: "^apps/admin-web/src/" },
+      from: { path: "^apps/(?:admin-web|public-site)/src/" },
       to: {
         path: "^(?:apps/|packages/(?:backend-core|config|database|auth-adapters|observability|test-support))/",
       },
@@ -41,7 +41,7 @@ module.exports = {
       from: { path: "^packages/" },
       to: { path: "^apps/" },
     },
-    ...["admin-web", "admin-api", "worker"].map((app) => ({
+    ...["admin-web", "public-site", "admin-api", "worker"].map((app) => ({
       name: `composition-root-${app}-cannot-import-another-root`,
       severity: "error",
       from: { path: `^apps/${app}/` },

@@ -2,7 +2,7 @@ import { el } from "./dom.js";
 import { createFieldView, type FieldView } from "./field-views.js";
 import { validateAnswers, type AnswerIssue } from "./form-answers.js";
 import { issueMessage, TEXT } from "./messages.js";
-import { styleVariables, WIDGET_CSS } from "./style.js";
+import { attachWidgetStyles, styleVariables } from "./style.js";
 import type { RenderDefinition, RenderedForm, RenderOptions } from "./types.js";
 
 let renderCounter = 0;
@@ -46,7 +46,8 @@ export const renderForm = (
   const thanks = el("div", { class: "tos-thanks", role: "status", tabindex: "-1", hidden: true });
   thanks.textContent = definition.thankYou;
 
-  const root = el("div", { class: "tos-form" }, el("style", {}, WIDGET_CSS), form, thanks);
+  const root = el("div", { class: "tos-form", lang: "pt-PT" }, form, thanks);
+  attachWidgetStyles(root);
   for (const [name, value] of Object.entries(styleVariables(definition.style))) {
     root.style.setProperty(name, value);
   }

@@ -54,6 +54,21 @@ export const architecturePolicy = {
       external: ["better-auth", "react", "react-dom"],
       development: ["@tailwindcss/vite", "@vitejs/plugin-react", "vite"],
     }),
+    // The customer-facing site (widget and link pages) served from a static host. It talks to the internet
+    // only through the Supabase Edge Functions, so it may use the browser renderers and contract types
+    // and nothing from the server side.
+    unit({
+      packageName: "@travelos/public-site",
+      root: "apps/public-site",
+      layer: "public-browser-composition-root",
+      workspace: [
+        "@travelos/contracts/share",
+        "@travelos/form-widget",
+        "@travelos/proposal-renderer",
+      ],
+      external: [],
+      development: ["vite"],
+    }),
     unit({
       packageName: "@travelos/admin-api",
       root: "apps/admin-api",

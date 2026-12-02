@@ -16,6 +16,12 @@
   }
 }
 
+.fb-column {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
 .fb-edit {
   display: grid;
   gap: var(--space-4);
@@ -110,10 +116,8 @@
 }
 
 .fb-field__label {
-  overflow: hidden;
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .fb-field__meta {
