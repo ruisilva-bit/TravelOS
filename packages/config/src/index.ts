@@ -8,6 +8,8 @@ export {
 } from "./instance-manifest.js";
 export { instanceManifestInvariantRegistry } from "./instance-manifest-invariants.js";
 export {
+  DEFAULT_DOCUMENT_KEY_FILE,
+  readDocumentKeyFile,
   readSystemdCredentialBytes,
   readSystemdCredentialText,
   systemdCredentialFileNameFor,

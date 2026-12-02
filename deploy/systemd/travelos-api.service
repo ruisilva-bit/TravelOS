@@ -14,9 +14,9 @@ RestartSec=3
 # Secrets: names match the credential references in the manifest.
 LoadCredential=admin-api-db:/etc/travelos/credentials/admin-api-db
 LoadCredential=staff-auth-realm:/etc/travelos/credentials/staff-auth-realm
-# Encrypted documents (identity documents, trip vouchers): the AES-256-GCM key (32 raw bytes or base64) and the
-# directory the encrypted files live in (/var/lib/travelos/documents, owner-only, outside the web root).
-LoadCredential=document-key:/etc/travelos/credentials/document-key
+# Encrypted documents live in /var/lib/travelos/documents (owner-only, outside the web root). The AES-256-GCM key is
+# read from a plain file (TRAVELOS_DOCUMENT_KEY_FILE, default /etc/travelos/credentials/document-key), not a
+# LoadCredential: without the key the services still start and only the documents pause.
 StateDirectory=travelos
 StateDirectoryMode=0700
 # Hardening: the API only reads the checkout and talks to PostgreSQL on loopback.

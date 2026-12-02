@@ -742,18 +742,30 @@ export const markAdminLeadDepositNotReceived = (leadId: string): Promise<{ reado
   );
 
 /**
- * Ready message after acceptance. Each call mints a fresh customer link to the accepted proposal (raw links are
+ * Ready message after acceptance (POST: it mints a link). Each call mints a fresh customer link to the accepted proposal (raw links are
  * never stored), so call it when the agent asks for the message, not on every render.
  */
 export const getAdminAcceptanceMessage = (leadId: string) =>
-  getJson(leadResourcePath(leadId, "/messages/acceptance"), AdminReadyMessageV1ResponseSchema);
+  sendJson(
+    leadResourcePath(leadId, "/messages/acceptance"),
+    "POST",
+    {},
+    noBody,
+    AdminReadyMessageV1ResponseSchema,
+  );
 
 /**
  * Ready message with the trip documents link; answers 409 until the documents are published. Mints a fresh
  * link on each call.
  */
 export const getAdminTripDocsMessage = (leadId: string) =>
-  getJson(leadResourcePath(leadId, "/messages/trip-docs"), AdminReadyMessageV1ResponseSchema);
+  sendJson(
+    leadResourcePath(leadId, "/messages/trip-docs"),
+    "POST",
+    {},
+    noBody,
+    AdminReadyMessageV1ResponseSchema,
+  );
 
 /** Travellers of a Lead with their documents. Needs traveller.view_sensitive (403 otherwise). */
 export const getAdminLeadTravellers = (leadId: string): Promise<AdminLeadTravellersV1Response> =>

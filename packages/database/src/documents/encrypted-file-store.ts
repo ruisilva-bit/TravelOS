@@ -10,7 +10,7 @@ import {
   randomBytes,
   timingSafeEqual,
 } from "node:crypto";
-import { chmod, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { chmod, link, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import {
@@ -76,10 +76,11 @@ export const createEncryptedFileStore = (options: EncryptedFileStoreOptions): Do
       try {
         await writeFile(temporary, ciphertext, { mode: 0o600, flag: "wx" });
         await chmod(temporary, 0o600);
-        await rename(temporary, target);
-      } catch (error) {
+        // A hard link never replaces: an existing target (EEXIST) is kept and this write fails, so a stored
+        // file can not be overwritten with different bytes and a different IV.
+        await link(temporary, target);
+      } finally {
         await unlink(temporary).catch(() => undefined);
-        throw error;
       }
       return {
         storagePath,
@@ -101,7 +102,9 @@ export const createEncryptedFileStore = (options: EncryptedFileStoreOptions): Do
       }
       let plaintext: Buffer;
       try {
-        const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(file.encryptionIv));
+        const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(file.encryptionIv), {
+          authTagLength: 16,
+        });
         decipher.setAAD(Buffer.from(file.storagePath, "utf8"));
         decipher.setAuthTag(Buffer.from(file.authTag));
         plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);

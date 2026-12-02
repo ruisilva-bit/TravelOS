@@ -48,6 +48,7 @@ const TABLES = [
   "public_events",
   "upload_blobs",
   "published_files",
+  "public_document_files",
 ] as const;
 
 const requiredEnv = (name: string): string => {
@@ -128,6 +129,24 @@ interface DocumentOptions {
   revokedAt?: Date | null;
   acceptedAt?: Date | null;
 }
+
+/** Stores a file once and links it to a document, the way the CT200 sync publishes trip documents. */
+const insertFile = async (
+  tokenHash: Buffer,
+  filename: string,
+  fileId: string = randomUUID(),
+): Promise<string> => {
+  await admin.query(
+    `INSERT INTO published_files (id, filename, mime, bytes)
+     VALUES ($1::uuid, $2::text, 'application/pdf', $3::bytea) ON CONFLICT (id) DO NOTHING`,
+    [fileId, filename, Buffer.from(PDF_BYTES)],
+  );
+  await admin.query(
+    `INSERT INTO public_document_files (token_hash, file_id) VALUES ($1::bytea, $2::uuid)`,
+    [tokenHash, fileId],
+  );
+  return fileId;
+};
 
 const insertDocument = async (token: string, options: DocumentOptions = {}): Promise<Buffer> => {
   const hash = Buffer.from(await hashToken(webCrypto, token));
@@ -243,7 +262,12 @@ describe("Supabase exchange schema", () => {
         `${table}:DELETE`,
         `${table}:SELECT`,
       ]),
-      ...["form_definitions", "public_documents", "published_files"].flatMap((table) => [
+      ...[
+        "form_definitions",
+        "public_documents",
+        "published_files",
+        "public_document_files",
+      ].flatMap((table) => [
         `${table}:DELETE`,
         `${table}:INSERT`,
         `${table}:SELECT`,
@@ -269,6 +293,7 @@ describe("Supabase exchange schema", () => {
     const expected = [
       "form_definitions:SELECT",
       "form_submissions:INSERT",
+      "public_document_files:SELECT",
       "published_files:SELECT",
       "public_documents:SELECT",
       "public_documents:UPDATE",
@@ -336,11 +361,7 @@ describe("Supabase exchange schema", () => {
     const token = newToken();
     const longAgo = new Date(Date.now() - 40 * 24 * 3600 * 1000);
     const hash = await insertDocument(token, { expiresAt: longAgo });
-    await admin.query(
-      `INSERT INTO published_files (id, token_hash, filename, mime, bytes)
-       VALUES (gen_random_uuid(), $1::bytea, 'old.pdf', 'application/pdf', $2::bytea)`,
-      [hash, Buffer.from(PDF_BYTES)],
-    );
+    await insertFile(hash, "old.pdf");
     await admin.query(
       `INSERT INTO public_events (id, token_hash, kind, payload, clicked_at)
        VALUES (gen_random_uuid(), $1::bytea, 'REQUEST_CHANGES', '{"text":"antigo"}', $2::timestamptz)`,
@@ -350,7 +371,7 @@ describe("Supabase exchange schema", () => {
     expect(purged.rows[0]?.["counts"]).toMatchObject({ public_documents: 1, published_files: 1 });
     const left = await admin.query(
       `SELECT (SELECT count(*) FROM public_documents WHERE token_hash = $1::bytea)::int AS docs,
-              (SELECT count(*) FROM published_files WHERE token_hash = $1::bytea)::int AS files,
+              (SELECT count(*) FROM public_document_files WHERE token_hash = $1::bytea)::int AS files,
               (SELECT count(*) FROM public_events WHERE token_hash = $1::bytea)::int AS events`,
       [hash],
     );
@@ -476,14 +497,8 @@ describe("Supabase exchange schema", () => {
     });
     const fileRevoked = randomUUID();
     const fileExpired = randomUUID();
-    await admin.query(
-      `INSERT INTO published_files (id, token_hash, filename, mime, bytes) VALUES ($1::uuid, $2::bytea, 'voucher.pdf', 'application/pdf', $3::bytea)`,
-      [fileRevoked, hashRevoked, Buffer.from(PDF_BYTES)],
-    );
-    await admin.query(
-      `INSERT INTO published_files (id, token_hash, filename, mime, bytes) VALUES ($1::uuid, $2::bytea, 'voucher.pdf', 'application/pdf', $3::bytea)`,
-      [fileExpired, hashExpired, Buffer.from(PDF_BYTES)],
-    );
+    await insertFile(hashRevoked, "voucher.pdf", fileRevoked);
+    await insertFile(hashExpired, "voucher.pdf", fileExpired);
     const download = (token: string, file: string) =>
       handleDownload(new Request(`${EXCHANGE}/download?token=${token}&file=${file}`), serviceDeps);
     const unknown = await snapshot(await download(newToken(), randomUUID()));
@@ -679,10 +694,7 @@ describe("Supabase exchange schema", () => {
     const token = newToken();
     const hash = await insertDocument(token, { kind: "TRIP_DOCS" });
     const fileId = "0195a6a0-0000-7000-8000-000000000001";
-    await admin.query(
-      `INSERT INTO published_files (id, token_hash, filename, mime, bytes) VALUES ($1::uuid, $2::bytea, $3::text, 'application/pdf', $4::bytea)`,
-      [fileId, hash, "voucher (João)'*.pdf", Buffer.from(PDF_BYTES)],
-    );
+    await insertFile(hash, "voucher (João)'*.pdf", fileId);
     const response = await handleDownload(
       new Request(`${EXCHANGE}/download?token=${token}&file=${fileId}`),
       serviceDeps,

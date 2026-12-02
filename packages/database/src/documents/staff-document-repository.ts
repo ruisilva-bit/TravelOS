@@ -12,7 +12,7 @@ import {
 } from "@travelos/backend-core";
 import { sql, type Kysely } from "kysely";
 
-import { tripDocsExpirySql } from "./trip-docs-links.js";
+import { insertTripDocsLinkHash } from "./trip-docs-links.js";
 import { createTransactionalPipelinePort } from "../pipeline/pipeline-store.js";
 import type { PostgresPersistence } from "../postgres/postgres-persistence.js";
 import { assertStaffAuthorizationInTransaction } from "../trip-operations/operational-slice-repository.js";
@@ -125,31 +125,13 @@ export const createPostgresStaffDocumentRepository = (
                ORDER BY document."uploadedAt", document.id
             `.execute(database)
           ).rows;
-          const complete =
-            (
-              await sql<{ readonly complete: boolean }>`
-              SELECT integration.lead_traveller_data_complete(${agencyId}::uuid, ${leadId}::uuid) AS "complete"
+          const status = (
+            await sql<{ readonly complete: boolean; readonly expected: number }>`
+              SELECT complete, expected FROM integration.lead_traveller_data_status(${agencyId}::uuid, ${leadId}::uuid)
             `.execute(database)
-            ).rows[0]?.complete === true;
-          const expected = (
-            await sql<{ readonly expected: number }>`
-              SELECT GREATEST(COALESCE(
-                       (SELECT CASE WHEN (version."canonicalPayload" #>> '{quote,adults}') ~ '^[0-9]{1,3}$'
-                               THEN (version."canonicalPayload" #>> '{quote,adults}')::integer
-                                    + CASE WHEN (version."canonicalPayload" #>> '{quote,children}') ~ '^[0-9]{1,3}$'
-                                           THEN (version."canonicalPayload" #>> '{quote,children}')::integer ELSE 0 END
-                               END
-                          FROM "sales"."quote_acceptance" AS acceptance
-                          JOIN "sales"."quote_version" AS version
-                            ON version.id = acceptance."versionId" AND version."agencyId" = acceptance."agencyId"
-                          JOIN "sales"."quote" AS quote ON quote.id = version."quoteId" AND quote."agencyId" = version."agencyId"
-                         WHERE acceptance."agencyId" = ${agencyId}::uuid AND quote."leadId" = ${leadId}::uuid
-                         ORDER BY acceptance."acceptedAt" DESC LIMIT 1),
-                       (SELECT lead."adultCount" + COALESCE(lead."childCount", 0) FROM "sales"."lead" AS lead
-                         WHERE lead."agencyId" = ${agencyId}::uuid AND lead.id = ${leadId}::uuid),
-                       1), 1)::integer AS expected
-            `.execute(database)
-          ).rows[0]?.expected;
+          ).rows[0];
+          const complete = status?.complete === true;
+          const expected = status?.expected;
           const views = travellers.map((traveller): TravellerView => {
             const own = documents.filter((document) => document.personId === traveller.personId);
             return {
@@ -301,15 +283,13 @@ export const createPostgresStaffDocumentRepository = (
             `.execute(database)
           ).rows[0]?.count;
           if (Number(documents ?? 0) === 0) throw new TripDocumentError("NO_DOCUMENTS");
-          const link = (
-            await sql<{ readonly expiresAt: Date }>`
-              INSERT INTO "trip_ops"."trip_docs_link" ("agencyId", "tripId", "tokenHash", "createdByStaffPrincipalId", "expiresAt")
-              VALUES (${agencyId}::uuid, ${tripId}::uuid, ${Buffer.from(tokenHash)}, ${authorization.session.staffPrincipalId},
-                ${tripDocsExpirySql(agencyId, tripId)})
-              RETURNING "expiresAt"
-            `.execute(database)
-          ).rows[0];
-          if (link === undefined) throw new Error("Trip documents link insert returned no row");
+          const expiresAt = await insertTripDocsLinkHash(
+            database,
+            agencyId,
+            tripId,
+            tokenHash,
+            authorization.session.staffPrincipalId,
+          );
           const lead = (
             await sql<{ readonly leadId: string }>`
               SELECT quote."leadId"::text AS "leadId" FROM "sales"."quote" AS quote
@@ -326,7 +306,7 @@ export const createPostgresStaffDocumentRepository = (
               "AUTOMATIC",
             );
           }
-          return { tripId, expiresAt: new Date(link.expiresAt).toISOString(), leadId };
+          return { tripId, expiresAt: expiresAt.toISOString(), leadId };
         },
       ),
 

@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -38,6 +38,15 @@ describe("encrypted file store", () => {
     expect(raw.includes(Buffer.from("secreto"))).toBe(false);
     expect((await stat(path.join(directory, file.storagePath))).mode & 0o777).toBe(0o600);
     expect(Buffer.from(await store.read(file)).equals(Buffer.from(plaintext))).toBe(true);
+  });
+
+  it("never overwrites an existing file", async () => {
+    const store = createEncryptedFileStore({ directory, key });
+    const id = randomUUID();
+    const first = await store.put(id, new Uint8Array(Buffer.from("original")));
+    await expect(store.put(id, new Uint8Array(Buffer.from("outro")))).rejects.toThrow();
+    expect(Buffer.from(await store.read(first)).toString()).toBe("original");
+    expect((await readdir(directory)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 
   it("uses a new random IV for every file", async () => {

@@ -41,6 +41,8 @@ exports.up = (pgm) => {
     ALTER TABLE job_runtime.gateway_sync_state DROP CONSTRAINT "gateway_sync_state_lastErrorKind_check";
     ALTER TABLE job_runtime.gateway_sync_state ADD CONSTRAINT "gateway_sync_state_lastErrorKind_check"
       CHECK ("lastErrorKind" IN ('REMOTE_UNAVAILABLE', 'REMOTE_REJECTED', 'LOCAL_UNAVAILABLE', 'DOCUMENT_KEY_MISSING'));
+    -- Which link a traveller event came from, so uploads of a link whose data was refused can be recognised.
+    ALTER TABLE job_runtime.gateway_event_log ADD COLUMN "tokenHash" bytea NULL;
     ALTER TABLE job_runtime.gateway_sync_state
       ADD COLUMN "pendingUploads" integer NOT NULL DEFAULT 0 CHECK ("pendingUploads" >= 0),
       ADD COLUMN "oldestUploadAt" timestamptz NULL;
@@ -305,8 +307,8 @@ exports.up = (pgm) => {
           END;
         END IF;
 
-        INSERT INTO job_runtime.gateway_event_log ("remoteId", kind, outcome)
-        VALUES (p_event_id, 'TRAVELLER_DATA', v_outcome);
+        INSERT INTO job_runtime.gateway_event_log ("remoteId", kind, outcome, "tokenHash")
+        VALUES (p_event_id, 'TRAVELLER_DATA', v_outcome, p_token_hash);
         RETURN QUERY SELECT v_outcome, v_agency, v_lead;
       END
       $$;
@@ -329,7 +331,9 @@ exports.up = (pgm) => {
         SELECT link."agencyId", quote."leadId" INTO v_agency, v_lead
           FROM sales.quote_share_link AS link
           JOIN sales.quote AS quote ON quote.id = link."quoteId" AND quote."agencyId" = link."agencyId"
-         WHERE link."tokenHash" = p_token_hash;
+         WHERE link."tokenHash" = p_token_hash
+           AND link."revokedAt" IS NULL AND link."expiresAt" > now()
+           AND EXISTS (SELECT 1 FROM sales.quote_acceptance AS acceptance WHERE acceptance."versionId" = link."versionId");
         IF NOT FOUND THEN
           RETURN 'UNKNOWN_LINK';
         END IF;
@@ -338,6 +342,15 @@ exports.up = (pgm) => {
            WHERE traveller."agencyId" = v_agency AND traveller."leadId" = v_lead
              AND traveller."travellerIndex" = p_traveller_index
         ) THEN
+          -- The data of this link was refused or invalid and never applied: the upload will not find its traveller.
+          IF EXISTS (SELECT 1 FROM job_runtime.gateway_event_log AS log
+                      WHERE log."tokenHash" = p_token_hash AND log.kind = 'TRAVELLER_DATA'
+                        AND log.outcome IN ('UNAVAILABLE', 'INVALID'))
+             AND NOT EXISTS (SELECT 1 FROM job_runtime.gateway_event_log AS log
+                              WHERE log."tokenHash" = p_token_hash AND log.kind = 'TRAVELLER_DATA'
+                                AND log.outcome = 'TRAVELLER_DATA_APPLIED') THEN
+            RETURN 'TRAVELLER_REFUSED';
+          END IF;
           RETURN 'PERSON_PENDING';
         END IF;
         RETURN 'READY';
@@ -366,7 +379,9 @@ exports.up = (pgm) => {
         SELECT link."agencyId", quote."leadId" INTO v_agency, v_lead
           FROM sales.quote_share_link AS link
           JOIN sales.quote AS quote ON quote.id = link."quoteId" AND quote."agencyId" = link."agencyId"
-         WHERE link."tokenHash" = p_token_hash;
+         WHERE link."tokenHash" = p_token_hash
+           AND link."revokedAt" IS NULL AND link."expiresAt" > now()
+           AND EXISTS (SELECT 1 FROM sales.quote_acceptance AS acceptance WHERE acceptance."versionId" = link."versionId");
         IF NOT FOUND THEN
           RETURN QUERY SELECT 'UNKNOWN_LINK'::text, NULL::uuid, NULL::uuid;
           RETURN;
@@ -388,9 +403,9 @@ exports.up = (pgm) => {
 
     -- Traveller data is complete when every expected traveller (adults plus children of the accepted proposal;
     -- else of the Lead; else one) has name, birth date, nationality, document number and expiry, and at least
-    -- one stored document. Callable from both runtimes: it returns only a boolean.
-    CREATE FUNCTION integration.lead_traveller_data_complete(p_agency_id uuid, p_lead_id uuid)
-      RETURNS boolean
+    -- one stored document. Callable from both runtimes: it returns only the verdict and the expected count.
+    CREATE FUNCTION integration.lead_traveller_data_status(p_agency_id uuid, p_lead_id uuid)
+      RETURNS TABLE (complete boolean, expected integer)
       LANGUAGE plpgsql SECURITY DEFINER
       SET search_path TO 'pg_catalog'
       AS $$
@@ -424,7 +439,7 @@ exports.up = (pgm) => {
            AND person."passportNumber" IS NOT NULL AND person."passportExpiry" IS NOT NULL
            AND EXISTS (SELECT 1 FROM crm.person_document AS document
                         WHERE document."agencyId" = traveller."agencyId" AND document."personId" = traveller."personId");
-        RETURN v_complete >= v_expected;
+        RETURN QUERY SELECT v_complete >= v_expected, v_expected;
       END
       $$;
 
@@ -465,6 +480,21 @@ exports.up = (pgm) => {
           FROM trip_ops.trip_document AS document
          WHERE document."tripId" = p_trip_id
          ORDER BY document."uploadedAt", document.id
+      $$;
+
+    -- The reservations of a trip for the workspace. The caller checks reservation.view; the runtime role itself
+    -- gets no wider table grants (the workspace role stays read-only on trips and itinerary).
+    CREATE FUNCTION integration.read_trip_reservations(p_agency_id uuid, p_trip_id uuid)
+      RETURNS TABLE (id uuid, state text, "supplierName" text, "supplierReference" text, "lockVersion" bigint)
+      LANGUAGE sql SECURITY DEFINER
+      SET search_path TO 'pg_catalog'
+      AS $$
+        SELECT reservation.id, reservation.state, reservation."supplierName", reservation."supplierReference",
+               reservation."lockVersion"
+          FROM trip_ops.reservation AS reservation
+         WHERE reservation."agencyId" = p_agency_id AND reservation."tripId" = p_trip_id
+         ORDER BY reservation."createdAt", reservation.id
+         LIMIT 501
       $$;
 
     -- Uploads still on the website after a run: the status warns before the 30-day purge.
@@ -511,17 +541,19 @@ exports.up = (pgm) => {
     REVOKE EXECUTE ON FUNCTION job_runtime.apply_traveller_data_event(uuid, bytea, jsonb, timestamptz) FROM PUBLIC;
     REVOKE EXECUTE ON FUNCTION job_runtime.check_person_document_target(uuid, bytea, integer) FROM PUBLIC;
     REVOKE EXECUTE ON FUNCTION job_runtime.record_person_document(uuid, bytea, integer, text, text, integer, text, bytea, bytea, text, timestamptz) FROM PUBLIC;
-    REVOKE EXECUTE ON FUNCTION integration.lead_traveller_data_complete(uuid, uuid) FROM PUBLIC;
+    REVOKE EXECUTE ON FUNCTION integration.lead_traveller_data_status(uuid, uuid) FROM PUBLIC;
     REVOKE EXECUTE ON FUNCTION job_runtime.read_gateway_trip_docs_links(uuid) FROM PUBLIC;
     REVOKE EXECUTE ON FUNCTION job_runtime.read_gateway_trip_docs_summary(uuid) FROM PUBLIC;
     REVOKE EXECUTE ON FUNCTION job_runtime.read_gateway_trip_docs_files(uuid) FROM PUBLIC;
     REVOKE EXECUTE ON FUNCTION job_runtime.record_gateway_pending_uploads(integer, timestamptz) FROM PUBLIC;
+    REVOKE EXECUTE ON FUNCTION integration.read_trip_reservations(uuid, uuid) FROM PUBLIC;
+    GRANT EXECUTE ON FUNCTION integration.read_trip_reservations(uuid, uuid) TO travelos_admin_runtime;
     REVOKE EXECUTE ON FUNCTION integration.read_gateway_sync_state() FROM PUBLIC;
 
     GRANT EXECUTE ON FUNCTION job_runtime.apply_traveller_data_event(uuid, bytea, jsonb, timestamptz) TO travelos_worker_runtime;
     GRANT EXECUTE ON FUNCTION job_runtime.check_person_document_target(uuid, bytea, integer) TO travelos_worker_runtime;
     GRANT EXECUTE ON FUNCTION job_runtime.record_person_document(uuid, bytea, integer, text, text, integer, text, bytea, bytea, text, timestamptz) TO travelos_worker_runtime;
-    GRANT EXECUTE ON FUNCTION integration.lead_traveller_data_complete(uuid, uuid) TO travelos_worker_runtime, travelos_admin_runtime;
+    GRANT EXECUTE ON FUNCTION integration.lead_traveller_data_status(uuid, uuid) TO travelos_worker_runtime, travelos_admin_runtime;
     GRANT EXECUTE ON FUNCTION job_runtime.read_gateway_trip_docs_links(uuid) TO travelos_worker_runtime;
     GRANT EXECUTE ON FUNCTION job_runtime.read_gateway_trip_docs_summary(uuid) TO travelos_worker_runtime;
     GRANT EXECUTE ON FUNCTION job_runtime.read_gateway_trip_docs_files(uuid) TO travelos_worker_runtime;

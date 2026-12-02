@@ -11,9 +11,9 @@ ExecStart=/srv/travelos-toolchain/node-v24.19.0-linux-x64/bin/node apps/worker/d
 Restart=on-failure
 RestartSec=3
 LoadCredential=worker-db:/etc/travelos/credentials/worker-db
-# Encrypted documents (identity documents, trip vouchers): the AES-256-GCM key (32 raw bytes or base64) and the
-# directory the encrypted files live in (/var/lib/travelos/documents, owner-only, outside the web root).
-LoadCredential=document-key:/etc/travelos/credentials/document-key
+# Encrypted documents live in /var/lib/travelos/documents (owner-only, outside the web root). The AES-256-GCM key is
+# read from a plain file (TRAVELOS_DOCUMENT_KEY_FILE, default /etc/travelos/credentials/document-key), not a
+# LoadCredential: without the key the services still start and only the documents pause.
 StateDirectory=travelos
 StateDirectoryMode=0700
 # The worker writes its health/metrics files into RUNTIME_DIRECTORY (/run/travelos-worker).

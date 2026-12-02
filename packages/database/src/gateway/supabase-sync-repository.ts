@@ -38,6 +38,9 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 /** Only well-formed ids reach the uuid[] cast: a malformed dead-letter ref must not break every listing. */
 const validIds = (ids: readonly string[]): string[] => ids.filter((id) => UUID_PATTERN.test(id));
 
+const ORPHAN_FILES_SQL = `DELETE FROM published_files AS file
+   WHERE NOT EXISTS (SELECT 1 FROM public_document_files AS link WHERE link.file_id = file.id)`;
+
 export const createSupabaseSyncRepository = (connectionString: string): SupabaseSyncRepository => {
   // One connection: the sync runs one submission at a time, and travelos_sync allows five in total.
   const pool = new Pool({
@@ -76,7 +79,7 @@ export const createSupabaseSyncRepository = (connectionString: string): Supabase
   };
 
   const uploads: RemoteUploadPort = {
-    list: async (limit, skipIds) => {
+    list: async (limit, skipIds, after) => {
       const result = await query<{
         id: string;
         token_hash: string;
@@ -84,15 +87,18 @@ export const createSupabaseSyncRepository = (connectionString: string): Supabase
         filename: string;
         mime: string;
         size_bytes: number;
-        created_at: Date;
+        created_at: string;
       }>(
+        // The timestamp keeps its microseconds as text: the keyset cursor must compare exactly.
         `SELECT id::text AS id, encode(token_hash, 'hex') AS token_hash, traveller_index, filename, mime,
-                octet_length(bytes) AS size_bytes, created_at
+                octet_length(bytes) AS size_bytes,
+                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
            FROM upload_blobs
           WHERE id <> ALL($2::uuid[])
+            AND ($3::text IS NULL OR (created_at, id) > ($3::timestamptz, $4::uuid))
           ORDER BY created_at, id
           LIMIT $1`,
-        [limit, validIds(skipIds)],
+        [limit, validIds(skipIds), after?.createdAt ?? null, after?.id ?? null],
       );
       return result.rows.map((row) => ({
         id: row.id,
@@ -101,7 +107,7 @@ export const createSupabaseSyncRepository = (connectionString: string): Supabase
         filename: row.filename,
         mime: row.mime,
         sizeBytes: Number(row.size_bytes),
-        createdAt: new Date(row.created_at).toISOString(),
+        createdAt: row.created_at,
       }));
     },
     readBytes: async (id) => {
@@ -209,35 +215,53 @@ export const createSupabaseSyncRepository = (connectionString: string): Supabase
         await write((text, values) => query(text, values));
         return;
       }
-      // A trip-documents page and its files change together: the files listed here are exactly the files kept.
+      // A trip-documents page and its files change together. Each file is stored once: a link only adds a row
+      // in public_document_files, and a file no link shows any more is removed.
       await transaction(async (client) => {
         await write((text, values) => client.query(text, values));
-        const keep = (document.files ?? []).map((file) => file.id);
-        await client.query(
-          `DELETE FROM published_files WHERE token_hash = decode($1, 'hex') AND id <> ALL($2::uuid[])`,
-          [document.tokenHash, keep],
+        const files = document.files ?? [];
+        const keep = files.map((file) => file.id);
+        const existing = new Set(
+          (
+            await client.query<{ id: string }>(
+              `SELECT id::text AS id FROM published_files WHERE id = ANY($1::uuid[])`,
+              [keep],
+            )
+          ).rows.map((row) => row.id),
         );
-        for (const file of document.files ?? []) {
+        for (const file of files) {
+          if (existing.has(file.id)) continue;
           await client.query(
-            `INSERT INTO published_files (id, token_hash, filename, mime, bytes)
-             VALUES ($1::uuid, decode($2, 'hex'), $3, $4, $5)
-             ON CONFLICT (token_hash, id) DO UPDATE
-               SET filename = EXCLUDED.filename, mime = EXCLUDED.mime,
-                   bytes = EXCLUDED.bytes`,
-            [file.id, document.tokenHash, file.filename, file.mime, Buffer.from(file.bytes)],
+            `INSERT INTO published_files (id, filename, mime, bytes) VALUES ($1::uuid, $2, $3, $4)
+             ON CONFLICT (id) DO NOTHING`,
+            [file.id, file.filename, file.mime, Buffer.from(file.bytes)],
           );
         }
+        await client.query(
+          `DELETE FROM public_document_files WHERE token_hash = decode($1, 'hex') AND file_id <> ALL($2::uuid[])`,
+          [document.tokenHash, keep],
+        );
+        for (const id of keep) {
+          await client.query(
+            `INSERT INTO public_document_files (token_hash, file_id) VALUES (decode($1, 'hex'), $2::uuid)
+             ON CONFLICT DO NOTHING`,
+            [document.tokenHash, id],
+          );
+        }
+        await client.query(ORPHAN_FILES_SQL);
       });
     },
     deleteDocument: async (tokenHash) => {
-      // Files first: nothing may stay behind a removed link.
+      // Links first: nothing may stay reachable behind a removed link.
       await transaction(async (client) => {
-        await client.query(`DELETE FROM published_files WHERE token_hash = decode($1, 'hex')`, [
-          tokenHash,
-        ]);
+        await client.query(
+          `DELETE FROM public_document_files WHERE token_hash = decode($1, 'hex')`,
+          [tokenHash],
+        );
         await client.query(`DELETE FROM public_documents WHERE token_hash = decode($1, 'hex')`, [
           tokenHash,
         ]);
+        await client.query(ORPHAN_FILES_SQL);
       });
     },
     putFormDefinition: async (form) => {

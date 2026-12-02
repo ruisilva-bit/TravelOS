@@ -316,7 +316,6 @@ const makeHarness = (
   const rawWorkspace = Object.assign(
     {
       trip: slice.trip,
-      reservations: [],
       flights: slice.flights,
       accommodations: slice.accommodations,
     },
@@ -331,6 +330,7 @@ const makeHarness = (
   const workspaceRepository = {
     listTrips: vi.fn().mockResolvedValue({ items: [slice.trip], nextCursor: null }),
     readTripWorkspace: vi.fn().mockResolvedValue(rawWorkspace),
+    readTripReservations: vi.fn().mockResolvedValue([]),
   };
   const workspaceWriteOperations = {
     createFlight: vi.fn().mockResolvedValue(rawWorkspace),
@@ -712,7 +712,6 @@ describe("Admin Trip workspace V1 routes", () => {
         workspaceRevision: "1",
         lockVersion: "9007199254740993",
       },
-      reservations: [],
       flights: [],
       accommodations: [],
     });
@@ -796,6 +795,7 @@ describe("Admin Trip workspace V1 routes", () => {
       readonly flights: readonly Record<string, unknown>[];
       readonly accommodations: readonly Record<string, unknown>[];
     };
+    // The harness session also has reservation.view, so the (empty) reservations field is present.
     expect(Object.keys(body).toSorted()).toEqual([
       "accommodations",
       "flights",

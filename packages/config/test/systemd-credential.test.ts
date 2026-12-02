@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  readDocumentKeyFile,
   readSystemdCredentialBytes,
   readSystemdCredentialText,
   systemdCredentialFileNameFor,
@@ -45,6 +46,19 @@ describe("systemd credential references", () => {
       credentialDirectory: temporaryDirectory,
     });
     expect(Array.from(bytes)).toEqual(Array.from(key));
+  });
+
+  it("reads the document key from TRAVELOS_DOCUMENT_KEY_FILE and fails (without crashing the caller) when missing", async () => {
+    temporaryDirectory = await mkdtemp(join(tmpdir(), "travelos-config-test-"));
+    await writeFile(join(temporaryDirectory, "k"), "abc");
+    const bytes = await readDocumentKeyFile({
+      TRAVELOS_DOCUMENT_KEY_FILE: join(temporaryDirectory, "k"),
+    });
+    expect(Buffer.from(bytes).toString()).toBe("abc");
+    await expect(
+      readDocumentKeyFile({ TRAVELOS_DOCUMENT_KEY_FILE: join(temporaryDirectory, "missing") }),
+    ).rejects.toThrow();
+    await expect(readDocumentKeyFile({ TRAVELOS_DOCUMENT_KEY_FILE: "relativo" })).rejects.toThrow();
   });
 
   it("rejects a relative credential directory", async () => {

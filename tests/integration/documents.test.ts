@@ -78,6 +78,8 @@ let editorCookie = "";
 let viewerCookie = "";
 let sensitiveCookie = "";
 let publisherCookie = "";
+let reservationCookie = "";
+let fullCookie = "";
 let quotes: ReturnType<typeof createPostgresStaffQuoteOperations>;
 let publicQuotes: ReturnType<typeof createPostgresPublicQuoteOperations>;
 let pipeline: ReturnType<typeof createPostgresStaffPipelineOperations>;
@@ -319,6 +321,28 @@ beforeAll(async () => {
       { agencyId: agencyId as string },
     )
   ).cookie;
+  reservationCookie = (
+    await createStaff(owner, sessions, "docs-reservations", ["trip.view", "reservation.view"], {
+      agencyId: agencyId as string,
+    })
+  ).cookie;
+  fullCookie = (
+    await createStaff(
+      owner,
+      sessions,
+      "docs-full",
+      [
+        "agency.view",
+        "customer.view",
+        "quote.view",
+        "quote.send",
+        "trip.view",
+        "trip.publish",
+        "trip.edit",
+      ],
+      { agencyId: agencyId as string },
+    )
+  ).cookie;
   quotes = createPostgresStaffQuoteOperations(adminPersistence, {
     sessionResolver,
     shareTokens,
@@ -466,7 +490,7 @@ describe.sequential("traveller data and encrypted documents (0013)", () => {
          FROM crm.person_document WHERE "remoteBlobId" = '${blobId}'::uuid`,
     );
     if (row === undefined) throw new Error("document row missing");
-    expect(row.storagePath).toBe(`${blobId}.enc`);
+    expect(row.storagePath).toMatch(/^[0-9a-f-]{36}\.enc$/u);
     expect(row.mime).toBe("application/pdf");
     expect(row.sha256).toBe(createHash("sha256").update(secret).digest("hex"));
     expect(row.iv).toHaveLength(24);
@@ -598,6 +622,90 @@ describe.sequential("traveller data and encrypted documents (0013)", () => {
   });
 });
 
+describe.sequential("upload paging, stale uploads and link caps", () => {
+  it("collects an upload behind more waiting uploads than one batch, and gives up on stale or refused ones", async () => {
+    const lead = await acceptedLead("Paginas");
+    await insertEvent(lead.token, "TRAVELLER_DATA", travellerPayload("Paginas"));
+    const dayAgo = new Date(tick - 86_400_000).toISOString();
+    for (let index = 0; index < 25; index += 1) {
+      await insertUpload(lead.token, 9, PDF(`espera-${index}`), { createdAt: dayAgo });
+    }
+    const stale = await insertUpload(lead.token, 9, PDF("velho"), {
+      createdAt: new Date(tick - 8 * 86_400_000).toISOString(),
+    });
+    const valid = await insertUpload(lead.token, 0, PDF("valido"));
+    const result = await sync();
+    expect(result.pulledBlobs).toBe(1);
+    expect(result.deadLetters).toBe(1);
+    expect(
+      await queryAsOwner(
+        `SELECT 1 FROM crm.person_document WHERE "remoteBlobId" = '${valid}'::uuid`,
+      ),
+    ).toHaveLength(1);
+    // The stale one stays on the website (visible as a dead letter) and is not counted again.
+    expect(
+      (await supabase.query(`SELECT 1 FROM upload_blobs WHERE id = $1::uuid`, [stale])).rowCount,
+    ).toBe(1);
+    expect((await sync()).deadLetters).toBe(0);
+    await supabase.query(`DELETE FROM upload_blobs WHERE token_hash = decode($1, 'hex')`, [
+      hashHex(lead.token),
+    ]);
+
+    // A link whose traveller data was refused: its uploads will never find their traveller.
+    const refused = await acceptedLead("Recusado");
+    await insertEvent(refused.token, "TRAVELLER_DATA", { travellers: [] });
+    const upload = await insertUpload(refused.token, 0, PDF("recusado"));
+    expect((await sync()).deadLetters).toBe(1);
+    expect(
+      (await supabase.query(`SELECT 1 FROM upload_blobs WHERE id = $1::uuid`, [upload])).rowCount,
+    ).toBe(1);
+    await supabase.query(`DELETE FROM upload_blobs WHERE id = $1::uuid`, [upload]);
+  });
+
+  it("keeps at most five active links per accepted quote and per trip", async () => {
+    const lead = await acceptedLead("Limite");
+    const messages = createStaffReadyMessageOperations({
+      repository: createPostgresReadyMessageRepository(adminPersistence, {
+        shareTokens,
+        lanBaseUrl: "https://propostas.test",
+        gatewayPublicBaseUrl: GATEWAY_BASE,
+      }),
+      authorizationRepository: createStaffAccessRepository(adminPersistence),
+      sessionResolver,
+    });
+    for (let index = 0; index < 7; index += 1) {
+      await messages.acceptanceMessage(fullCookie, asOpaqueId(lead.leadId));
+    }
+    const [quoteLinks] = await queryAsOwner<{ n: string }>(
+      `SELECT count(*)::text AS n FROM sales.quote_share_link WHERE "quoteId" = '${lead.quoteId}'::uuid AND "revokedAt" IS NULL`,
+    );
+    expect(quoteLinks?.n).toBe("5");
+
+    await documents.uploadTripDocument(fullCookie, asOpaqueId(lead.tripId), {
+      filename: "a.pdf",
+      mime: "application/pdf",
+      bytes: PDF("limite"),
+    });
+    for (let index = 0; index < 7; index += 1) {
+      await documents.publishTripDocuments(fullCookie, asOpaqueId(lead.tripId));
+    }
+    const [tripLinks] = await queryAsOwner<{ n: string }>(
+      `SELECT count(*)::text AS n FROM trip_ops.trip_docs_link WHERE "tripId" = '${lead.tripId}'::uuid AND "revokedAt" IS NULL`,
+    );
+    expect(tripLinks?.n).toBe("5");
+    // The file is stored once on the website, whatever the number of links.
+    await sync();
+    const files = await supabase.query<{ files: number; links: number }>(
+      `SELECT (SELECT count(*) FROM published_files)::int AS files, (SELECT count(*) FROM public_document_files)::int AS links`,
+    );
+    expect(files.rows[0]?.files).toBeGreaterThanOrEqual(1);
+    expect(files.rows[0]?.links).toBe(5);
+    // Clean up: the other suites expect an empty website.
+    await documents.unpublishTripDocuments(fullCookie, asOpaqueId(lead.tripId));
+    await sync();
+  });
+});
+
 describe.sequential("admin read of traveller documents", () => {
   let lead: Lead;
   let documentId = "";
@@ -642,7 +750,10 @@ describe.sequential("admin read of traveller documents", () => {
   });
 
   it("fails the integrity check on a changed file and on a changed checksum, without returning bytes", async () => {
-    const file = path.join(documentsDirectory, `${documentId}.enc`);
+    const [stored] = await queryAsOwner<{ storagePath: string }>(
+      `SELECT "storagePath" FROM crm.person_document WHERE id = '${documentId}'::uuid`,
+    );
+    const file = path.join(documentsDirectory, stored?.storagePath ?? "");
     const original = await readFile(file);
     const tampered = Buffer.from(original);
     tampered[0] = (tampered[0] ?? 0) ^ 0xff;
@@ -763,7 +874,9 @@ describe.sequential("trip documentation", () => {
     expect(page.rows[0]?.kind).toBe("TRIP_DOCS");
     expect(page.rows[0]?.payload.files.map((file) => file.filename)).toEqual(["voucher hotel.pdf"]);
     const files = await supabase.query<{ bytes: Buffer }>(
-      `SELECT bytes FROM published_files WHERE token_hash = decode($1, 'hex')`,
+      `SELECT file.bytes FROM published_files AS file
+         JOIN public_document_files AS link ON link.file_id = file.id
+        WHERE link.token_hash = decode($1, 'hex')`,
       [hashHex(token)],
     );
     expect(files.rows).toHaveLength(1);
@@ -780,7 +893,7 @@ describe.sequential("trip documentation", () => {
     expect(second).not.toBeNull();
     await sync();
     const again = await supabase.query(
-      `SELECT 1 FROM published_files WHERE token_hash = decode($1, 'hex')`,
+      `SELECT 1 FROM public_document_files WHERE token_hash = decode($1, 'hex')`,
       [hashHex(token)],
     );
     expect(again.rowCount).toBe(2);
@@ -848,26 +961,29 @@ describe.sequential("trip slice and workspace", () => {
     expect(slice.trip.title).toBe("Viagem Vazia");
   });
 
-  it("returns the reservations in the trip workspace for the UI to confirm", async () => {
+  it("returns the reservations in the trip workspace only to staff who also have reservation.view", async () => {
     const lead = await acceptedLead("Reservas");
-    const workspace = await createPostgresStaffTripWorkspaceOperations(
+    const workspaces = createPostgresStaffTripWorkspaceOperations(
       adminPersistence,
       sessionResolver,
-    ).readTripWorkspace(publisherCookie, asOpaqueId(lead.tripId));
-    expect(workspace?.reservations.length).toBeGreaterThan(0);
-    expect(workspace?.reservations[0]).toMatchObject({
-      state: "PROVISIONAL",
-      supplierName: expect.any(String),
-      supplierReference: expect.any(String),
-      lockVersion: expect.any(BigInt),
-    });
-    expect(Object.keys(workspace?.reservations[0] ?? {}).toSorted()).toEqual([
+    );
+    const withPermission = await workspaces.readTripWorkspace(
+      reservationCookie,
+      asOpaqueId(lead.tripId),
+    );
+    expect(withPermission?.reservations?.length).toBeGreaterThan(0);
+    expect(Object.keys(withPermission?.reservations?.[0] ?? {}).toSorted()).toEqual([
       "id",
       "lockVersion",
       "state",
       "supplierName",
       "supplierReference",
     ]);
+    expect(withPermission?.reservations?.[0]).toMatchObject({ state: "PROVISIONAL" });
+    // trip.view alone: the field is absent.
+    const without = await workspaces.readTripWorkspace(viewerCookie, asOpaqueId(lead.tripId));
+    expect(without?.trip.id).toBe(lead.tripId);
+    expect(without?.reservations).toBeUndefined();
   });
 });
 
@@ -883,7 +999,6 @@ describe.sequential("database privileges of the new tables", () => {
         await queryErrorCode(() => queryAs("travelos_worker", `SELECT 1 FROM ${table} LIMIT 1`)),
       ).toBe("42501");
     }
-    // The admin runtime reads document metadata but cannot insert or change a stored person document or traveller.
     expect(
       await queryErrorCode(() =>
         queryAs("travelos_admin_api", `UPDATE crm.person_document SET filename = 'x'`),
@@ -897,7 +1012,6 @@ describe.sequential("database privileges of the new tables", () => {
         queryAs("travelos_admin_api", `UPDATE trip_ops.trip_docs_link SET "expiresAt" = now()`),
       ),
     ).toBe("42501");
-    // Narrow functions only: the worker cannot call the admin-only status function.
     expect(
       await queryErrorCode(() =>
         queryAs("travelos_worker", `SELECT * FROM integration.read_gateway_sync_state()`),

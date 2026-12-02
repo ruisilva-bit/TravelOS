@@ -150,6 +150,34 @@
       "rationale": "Test fixture uses a reserved example address; no real-person data."
     },
     {
+      "path": "apps/admin-web/test/next-steps.test.tsx",
+      "rule": "email-address",
+      "lineSha256": "22809ce4b846e554ca3ecc1df058efae17e5f7b73c7314fa1900938ff0814a70",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a reserved example address; no real-person data."
+    },
+    {
+      "path": "apps/admin-web/test/next-steps.test.tsx",
+      "rule": "email-address",
+      "lineSha256": "24ec57dc13c10a96064621c63d8450fb90693c6046f4e69a6dc9826e67a6db59",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a reserved example address; no real-person data."
+    },
+    {
+      "path": "apps/admin-web/test/next-steps.test.tsx",
+      "rule": "email-address",
+      "lineSha256": "a7a9c82004c4e4ca1fac6c7e4dd64842ffeae6c31f99b890a0381832c603fd46",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a reserved example address; no real-person data."
+    },
+    {
+      "path": "apps/admin-web/test/next-steps.test.tsx",
+      "rule": "email-address",
+      "lineSha256": "b7e49f135b8385745d7d0f92e03d3b8e7b32915d1b8dbc9a3470d6631ac5aec2",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a reserved example address; no real-person data."
+    },
+    {
       "path": "apps/admin-web/test/staff-invitations-view.test.tsx",
       "rule": "email-address",
       "lineSha256": "5d70a09d9154c060cda04878308e05c6cecf525066cbd48f83f8a4c3f68ec777",
@@ -692,6 +720,13 @@
       "path": "tests/integration/agency-profile.test.ts",
       "rule": "email-address",
       "lineSha256": "572f11c7d7136dd0830d4551ae98b2b44967d23dd25560d324e1e070fcfdb8ee",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a reserved example address; no real-person data."
+    },
+    {
+      "path": "tests/integration/documents.test.ts",
+      "rule": "email-address",
+      "lineSha256": "85fa0cfa40ff61bb867b4155296ab3108a8c8812f8cce50273c00c4595bac586",
       "category": "SYNTHETIC_TEST_FIXTURE",
       "rationale": "Test fixture uses a reserved example address; no real-person data."
     },

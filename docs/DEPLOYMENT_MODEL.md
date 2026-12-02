@@ -32,6 +32,11 @@ The admin app and API are reachable on the LAN only. Nothing is public.
 4. Secrets: `install -d -m 750 -o root -g travelos /etc/travelos /etc/travelos/credentials`. Write each password
    (one line, no extra text) into `admin-api-db`, `worker-db`, `migrator-db`; put a long random string
    (`openssl rand -base64 48`) into `staff-auth-realm`. Then `chmod 640` and `chgrp travelos` every file.
+   Document key (encrypted identity documents and trip vouchers, AES-256-GCM): `openssl rand -base64 32 > /etc/travelos/credentials/document-key`
+   with the same `chmod 640` / `chgrp travelos`. It is a plain file read by the API and the worker (path override:
+   `TRAVELOS_DOCUMENT_KEY_FILE`), not a `LoadCredential`: without it the services still start and the documents pause
+   (status `DOCUMENT_KEY_MISSING`, nothing is dropped). Encrypted files live in `/var/lib/travelos/documents`
+   (`TRAVELOS_DOCUMENTS_DIR`). Back the key up apart from the data: lost key = unreadable documents.
 5. Manifest: `cp /srv/travelos/deploy/manifests/travelos.example.json /etc/travelos/travelos.json` and adjust the host
    name (it must match the Caddyfile site address).
 6. Config files for the scripts, both `root:travelos 640`:

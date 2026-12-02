@@ -1,4 +1,5 @@
 import {
+  StaffAuthorizationError,
   authorizeOperation,
   type StaffAuthorizationDependencies,
 } from "./staff-trip-operations.js";
@@ -10,6 +11,11 @@ import { InputValidationError } from "./trip-slice.js";
 
 const WORKSPACE_READ_PERMISSIONS = Object.freeze([
   "trip.view",
+] as const satisfies readonly StaffPermissionId[]);
+
+const RESERVATION_READ_PERMISSIONS = Object.freeze([
+  "trip.view",
+  "reservation.view",
 ] as const satisfies readonly StaffPermissionId[]);
 
 export interface TripWorkspacePage {
@@ -28,7 +34,8 @@ export interface TripWorkspaceReservation {
 
 export interface TripWorkspace {
   readonly trip: Trip;
-  readonly reservations: readonly TripWorkspaceReservation[];
+  /** Present only when the session also has reservation.view. */
+  readonly reservations?: readonly TripWorkspaceReservation[];
   readonly flights: readonly FlightItem[];
   readonly accommodations: readonly AccommodationItem[];
 }
@@ -45,6 +52,12 @@ export interface StaffTripWorkspaceReadRepository {
     tripId: OpaqueId,
     authorization: StaffAuthorizationOperationProof,
   ): Promise<TripWorkspace | null>;
+  /** The trip's reservations; `authorization` carries exactly trip.view and reservation.view. */
+  readTripReservations(
+    agencyId: OpaqueId,
+    tripId: OpaqueId,
+    authorization: StaffAuthorizationOperationProof,
+  ): Promise<readonly TripWorkspaceReservation[]>;
 }
 
 export interface StaffTripWorkspaceOperations {
@@ -90,11 +103,34 @@ export const createStaffTripWorkspaceOperations = (
         null,
         WORKSPACE_READ_PERMISSIONS,
       );
-      return dependencies.repository.readTripWorkspace(
-        asOpaqueId(authorization.session.agencyId),
+      const agencyId = asOpaqueId(authorization.session.agencyId);
+      const workspace = await dependencies.repository.readTripWorkspace(
+        agencyId,
         normalizedTripId,
         authorization,
       );
+      if (workspace === null) return null;
+      // Supplier names and references need reservation.view as well; without it the field is absent.
+      let reservationAuthorization: StaffAuthorizationOperationProof;
+      try {
+        reservationAuthorization = await authorizeOperation(
+          dependencies,
+          cookieHeader,
+          null,
+          RESERVATION_READ_PERMISSIONS,
+        );
+      } catch (error) {
+        if (error instanceof StaffAuthorizationError) return workspace;
+        throw error;
+      }
+      return {
+        ...workspace,
+        reservations: await dependencies.repository.readTripReservations(
+          agencyId,
+          normalizedTripId,
+          reservationAuthorization,
+        ),
+      };
     },
   };
   return Object.freeze(operations);

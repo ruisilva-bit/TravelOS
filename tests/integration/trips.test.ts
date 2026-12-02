@@ -2789,6 +2789,11 @@ describe.sequential("Trip workspace create and edit flows", () => {
         await client.query(
           `GRANT USAGE ON SCHEMA "staff_access", "trip_ops", "crm", "finance" TO ${quotedRole}`,
         );
+        // Reservations are read through a narrow function (no table grant) when the session has reservation.view.
+        await client.query(`GRANT USAGE ON SCHEMA "integration" TO ${quotedRole}`);
+        await client.query(
+          `GRANT EXECUTE ON FUNCTION "integration"."read_trip_reservations"(uuid, uuid) TO ${quotedRole}`,
+        );
         await client.query(
           `GRANT SELECT ON TABLE
              "staff_access"."staff_session",
@@ -2799,8 +2804,7 @@ describe.sequential("Trip workspace create and edit flows", () => {
              "trip_ops"."trip",
              "trip_ops"."itinerary_item",
              "trip_ops"."flight_item_detail",
-             "trip_ops"."accommodation_item_detail",
-             "trip_ops"."reservation"
+             "trip_ops"."accommodation_item_detail"
            TO ${quotedRole}`,
         );
         await client.query(
@@ -2964,8 +2968,7 @@ describe.sequential("Trip workspace create and edit flows", () => {
             person: false,
             customerPerson: false,
             traveller: false,
-            // The workspace now lists the trip's reservations (id, state, supplier, reference) so the UI can confirm them.
-            reservation: true,
+            reservation: false,
             cost: false,
           },
         ]);

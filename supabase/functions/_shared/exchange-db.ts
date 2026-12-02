@@ -163,7 +163,10 @@ export const createExchangeDb = (query: SqlQuery): ExchangeDb => ({
 
   async getPublishedFile(tokenHash, fileId): Promise<PublishedFileRecord | null> {
     const rows = await query(
-      `SELECT filename, mime, bytes FROM published_files WHERE token_hash = $1::bytea AND id = $2::uuid`,
+      `SELECT file.filename, file.mime, file.bytes
+         FROM published_files AS file
+         JOIN public_document_files AS link ON link.file_id = file.id
+        WHERE link.token_hash = $1::bytea AND file.id = $2::uuid`,
       [tokenHash, fileId],
     );
     const row = rows[0];

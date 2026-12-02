@@ -3,7 +3,7 @@ import { readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   loadDevelopmentInstanceManifest,
-  readSystemdCredentialBytes,
+  readDocumentKeyFile,
   readSystemdCredentialText,
 } from "@travelos/config";
 import {
@@ -130,7 +130,7 @@ const main = async (): Promise<void> => {
     supabaseSync === null
       ? null
       : await openEncryptedFileStore({
-          readKey: () => readSystemdCredentialBytes("systemd-credential:document-key"),
+          readKey: () => readDocumentKeyFile(),
           directory: process.env["TRAVELOS_DOCUMENTS_DIR"],
         });
   if (supabaseSync !== null && documentStore === null) {

@@ -35,6 +35,8 @@ export const GATEWAY_PUSH_BATCH_SIZE = 20;
 export const GATEWAY_PUSH_MAX_ATTEMPTS = 48;
 /** A pulled row that failed locally this many times is dead-lettered and skipped. */
 export const GATEWAY_PULL_MAX_FAILURES = 10;
+/** An upload still waiting for its traveller's data after this long becomes a dead letter (kept remote). */
+export const GATEWAY_UPLOAD_PENDING_MAX_MS = 7 * 24 * 3600 * 1000;
 /** Uploads handled per run. Their bytes travel, so the batch is smaller than for text rows. */
 export const GATEWAY_UPLOAD_BATCH_SIZE = 20;
 /** A run stops pulling and pushing after this long and records PARTIAL. */
@@ -82,6 +84,10 @@ export type GatewayDeadLetterKind =
   | "INVALID_DEFINITION"
   | "UNKNOWN_LINK"
   | "UPLOAD_REJECTED"
+  /** The data of the upload's link was refused or invalid, so its traveller will never appear. */
+  | "TRAVELLER_REFUSED"
+  /** Waiting for its traveller's data for more than a week. */
+  | "TRAVELLER_MISSING"
   | "LOCAL_FAILURES";
 
 /** The kinds of remote rows that can be dead-lettered. */
@@ -144,7 +150,12 @@ export interface RemoteUpload {
 }
 
 export interface RemoteUploadPort {
-  readonly list: (limit: number, skipIds: readonly string[]) => Promise<readonly RemoteUpload[]>;
+  /** One page, oldest first, strictly after the cursor (created_at, id); null starts at the beginning. */
+  readonly list: (
+    limit: number,
+    skipIds: readonly string[],
+    after: { readonly createdAt: string; readonly id: string } | null,
+  ) => Promise<readonly RemoteUpload[]>;
   /** Null when the row is already gone. */
   readonly readBytes: (id: string) => Promise<Uint8Array | null>;
   /** Called only after the local commit. */
@@ -231,7 +242,8 @@ export interface FormPushRow {
 }
 
 /** What the local side says about an upload before its bytes are fetched. */
-export type UploadTarget = "RECORDED" | "READY" | "PERSON_PENDING" | "UNKNOWN_LINK";
+export type UploadTarget =
+  "RECORDED" | "READY" | "PERSON_PENDING" | "UNKNOWN_LINK" | "TRAVELLER_REFUSED";
 export type UploadStoreOutcome =
   "STORED" | "DUPLICATE" | "PERSON_PENDING" | "UNKNOWN_LINK" | "REJECTED";
 
@@ -719,14 +731,9 @@ const collectUploads = async (
   documents: GatewayDocumentPort,
   skip: readonly string[],
   overTime: () => boolean,
+  now: number,
 ): Promise<UploadSummary> => {
   const summary: UploadSummary = { stored: 0, errors: 0, deadLetters: 0, errorKind: null };
-  let rows: readonly RemoteUpload[];
-  try {
-    rows = await uploads.list(GATEWAY_UPLOAD_BATCH_SIZE, skip);
-  } catch {
-    return { ...summary, errors: 1, errorKind: "REMOTE_UNAVAILABLE" };
-  }
   const note = (outcome: RowOutcome): void => {
     if (outcome === "DEAD_LETTER") summary.deadLetters += 1;
     else if (outcome === "REMOTE_FAILED" || outcome === "LOCAL_FAILED") {
@@ -737,6 +744,39 @@ const collectUploads = async (
       }
     } else if (outcome === "IMPORTED") summary.stored += 1;
   };
+  // Page through the whole pending set with a keyset cursor: uploads that must wait (their traveller has not
+  // arrived) never hide the ones behind them. The run's time cap bounds the walk.
+  let cursor: { createdAt: string; id: string } | null = null;
+  for (;;) {
+    if (overTime()) break;
+    let rows: readonly RemoteUpload[];
+    try {
+      rows = await uploads.list(GATEWAY_UPLOAD_BATCH_SIZE, skip, cursor);
+    } catch {
+      summary.errors += 1;
+      summary.errorKind = "REMOTE_UNAVAILABLE";
+      break;
+    }
+    const last = rows.at(-1);
+    if (last === undefined) break;
+    cursor = { createdAt: last.createdAt, id: last.id };
+    await collectPage(local, uploads, documents, rows, summary, note, overTime, now);
+    if (rows.length < GATEWAY_UPLOAD_BATCH_SIZE || summary.errorKind === "DOCUMENT_KEY_MISSING")
+      break;
+  }
+  return summary;
+};
+
+const collectPage = async (
+  local: GatewayLocalPort,
+  uploads: RemoteUploadPort,
+  documents: GatewayDocumentPort,
+  rows: readonly RemoteUpload[],
+  summary: UploadSummary,
+  note: (outcome: RowOutcome) => void,
+  overTime: () => boolean,
+  now: number,
+): Promise<void> => {
   for (const upload of rows) {
     if (overTime()) break;
     if (
@@ -758,7 +798,16 @@ const collectUploads = async (
       note(await localFailure(local, "BLOB", upload.id));
       continue;
     }
-    if (target === "PERSON_PENDING") continue;
+    if (target === "PERSON_PENDING") {
+      if (now - Date.parse(upload.createdAt) > GATEWAY_UPLOAD_PENDING_MAX_MS) {
+        note(await deadLetter(local, "BLOB", upload.id, "TRAVELLER_MISSING"));
+      }
+      continue;
+    }
+    if (target === "TRAVELLER_REFUSED") {
+      note(await deadLetter(local, "BLOB", upload.id, "TRAVELLER_REFUSED"));
+      continue;
+    }
     if (target === "UNKNOWN_LINK") {
       note(await deadLetter(local, "BLOB", upload.id, "UNKNOWN_LINK"));
       continue;
@@ -806,7 +855,6 @@ const collectUploads = async (
     }
     note("IMPORTED");
   }
-  return summary;
 };
 
 const applyAction = async (remote: GatewayRemotePort, action: GatewayPushAction): Promise<void> => {
@@ -1025,6 +1073,7 @@ export const runGatewaySync = async (
         local.documents,
         skipUploads,
         overTime,
+        now,
       );
       blobs = collected.stored;
       tally.errors += collected.errors;

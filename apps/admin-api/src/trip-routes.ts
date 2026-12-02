@@ -43,13 +43,17 @@ const mapTripWorkspaceTrip = (trip: TripWorkspace["trip"]) => ({
 const mapTripWorkspace = (workspace: TripWorkspace) =>
   AdminTripWorkspaceV1ResponseSchema.parse({
     trip: mapTripWorkspaceTrip(workspace.trip),
-    reservations: workspace.reservations.map((reservation) => ({
-      id: reservation.id,
-      state: reservation.state,
-      supplierName: reservation.supplierName,
-      supplierReference: reservation.supplierReference,
-      lockVersion: reservation.lockVersion.toString(),
-    })),
+    ...(workspace.reservations === undefined
+      ? {}
+      : {
+          reservations: workspace.reservations.map((reservation) => ({
+            id: reservation.id,
+            state: reservation.state,
+            supplierName: reservation.supplierName,
+            supplierReference: reservation.supplierReference,
+            lockVersion: reservation.lockVersion.toString(),
+          })),
+        }),
     flights: workspace.flights.map((flight) => ({
       id: flight.id,
       agencyId: flight.agencyId,
@@ -262,7 +266,6 @@ export const registerAdminTripRoutes = (
           201,
           AdminTripWorkspaceV1ResponseSchema.parse({
             trip: mapTripWorkspaceTrip(trip),
-            reservations: [],
             flights: [],
             accommodations: [],
           }),

@@ -12,7 +12,7 @@ import {
 } from "./admin-route-http.js";
 import { headersFor } from "./request-boundary.js";
 
-/** Ready-to-send messages for a Lead: after acceptance (payment and traveller data) and for the trip documents. */
+/** Ready-to-send messages (POST: each call mints a customer link, so the canonical Origin is required) for a Lead: after acceptance (payment and traveller data) and for the trip documents. */
 export const registerAdminPostAcceptanceRoutes = (
   application: AdminExpressApplication,
   options: AdminRouteOptions,
@@ -20,10 +20,10 @@ export const registerAdminPostAcceptanceRoutes = (
   const operations: StaffReadyMessageOperations | undefined = options.readyMessageOperations;
   if (operations === undefined) return;
 
-  application.get("/api/admin/leads/:leadId/messages/acceptance", (request, response, next) => {
+  application.post("/api/admin/leads/:leadId/messages/acceptance", (request, response, next) => {
     runHandler(
       async () => {
-        const rejection = surfaceRejectionStatus(request, options.policy, false);
+        const rejection = surfaceRejectionStatus(request, options.policy, true);
         if (rejection !== null) {
           response.status(rejection).end();
           return;
@@ -44,10 +44,10 @@ export const registerAdminPostAcceptanceRoutes = (
     );
   });
 
-  application.get("/api/admin/leads/:leadId/messages/trip-docs", (request, response, next) => {
+  application.post("/api/admin/leads/:leadId/messages/trip-docs", (request, response, next) => {
     runHandler(
       async () => {
-        const rejection = surfaceRejectionStatus(request, options.policy, false);
+        const rejection = surfaceRejectionStatus(request, options.policy, true);
         if (rejection !== null) {
           response.status(rejection).end();
           return;

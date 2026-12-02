@@ -18,7 +18,7 @@ import {
 import { createStructuredLogger } from "@travelos/observability";
 import {
   loadDevelopmentInstanceManifest,
-  readSystemdCredentialBytes,
+  readDocumentKeyFile,
   readSystemdCredentialText,
   type DevelopmentInstanceManifest,
 } from "@travelos/config";
@@ -216,7 +216,7 @@ const createAdminAuthOptions = async (
     // The document key (systemd credential `document-key`). Without it, document reads and uploads answer 503
     // and nothing is written; the rest of the API keeps working.
     const documentStore = await openEncryptedFileStore({
-      readKey: () => readSystemdCredentialBytes("systemd-credential:document-key"),
+      readKey: () => readDocumentKeyFile(),
       directory: process.env["TRAVELOS_DOCUMENTS_DIR"],
     });
     if (documentStore === null) {

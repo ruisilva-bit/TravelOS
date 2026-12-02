@@ -113,7 +113,7 @@ export class DocumentStoreUnavailableError extends Error {
 }
 
 export interface DocumentFileStore {
-  /** Encrypts and writes the bytes under `<id>.enc` (id is a UUID). Overwrites a previous attempt. */
+  /** Encrypts and writes the bytes under `<id>.enc` (id is a UUID). Never overwrites: an existing file fails the call. */
   put(id: string, plaintext: Uint8Array): Promise<StoredDocumentFile>;
   /** Decrypts and verifies. Throws DocumentIntegrityError when anything does not match. */
   read(file: StoredDocumentFile): Promise<Uint8Array>;

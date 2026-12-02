@@ -13,7 +13,7 @@ import { sql, type Kysely } from "kysely";
 
 import type { PostgresPersistence } from "../postgres/postgres-persistence.js";
 import { assertStaffAuthorizationInTransaction } from "../trip-operations/operational-slice-repository.js";
-import { insertTripDocsLink } from "../documents/trip-docs-links.js";
+import { MAX_ACTIVE_LINKS, insertTripDocsLink } from "../documents/trip-docs-links.js";
 import { createUuidV7 } from "../uuidv7.js";
 
 type DatabaseShape = Record<string, never>;
@@ -144,6 +144,16 @@ export const createPostgresReadyMessageRepository = (
         if (accepted === undefined) return null;
         const generated = generateShareToken(options.shareTokens);
         const shareLinkId = createUuidV7();
+        // At most MAX_ACTIVE_LINKS active links per quote: the oldest are revoked before a new one is minted.
+        await sql`
+          UPDATE "sales"."quote_share_link" SET "revokedAt" = now()
+           WHERE "shareLinkId" IN (
+             SELECT "shareLinkId" FROM "sales"."quote_share_link"
+              WHERE "agencyId" = ${agencyId}::uuid AND "quoteId" = ${accepted.quoteId}::uuid
+                AND "revokedAt" IS NULL AND "expiresAt" > now()
+              ORDER BY "createdAt" DESC, "shareLinkId" DESC
+             OFFSET ${MAX_ACTIVE_LINKS - 1})
+        `.execute(database);
         await sql`
           INSERT INTO "sales"."quote_share_link" ("shareLinkId", "agencyId", "quoteId", "versionId", "tokenHash",
             "createdByStaffPrincipalId", "idempotencyKey", "expiresAt")

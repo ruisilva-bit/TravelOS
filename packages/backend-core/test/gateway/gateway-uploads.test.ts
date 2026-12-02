@@ -53,7 +53,14 @@ const harness = (options: {
     deleteFormDefinition: async () => undefined,
     purgeStale: async () => undefined,
     uploads: {
-      list: async (_limit, skip) => uploads.filter((upload) => !skip.includes(upload.id)),
+      list: async (limit, skip, after) =>
+        uploads
+          .filter((upload) => !skip.includes(upload.id))
+          .toSorted((a, b) => (a.createdAt + a.id).localeCompare(b.createdAt + b.id))
+          .filter(
+            (upload) => after === null || upload.createdAt + upload.id > after.createdAt + after.id,
+          )
+          .slice(0, limit),
       readBytes: async () => {
         calls.push("readBytes");
         return new Uint8Array(12).fill(1);
@@ -156,7 +163,10 @@ describe("customer uploads in the gateway sync", () => {
   });
 
   it("leaves an upload alone while its traveller is unknown, and records it as waiting", async () => {
-    const h = harness({ documents: undefined });
+    const h = harness({
+      documents: undefined,
+      uploads: [{ ...UPLOAD, createdAt: "2026-11-30T10:00:00.000000Z" }],
+    });
     const result = await runGatewaySync(
       {
         remote: h.remote,
@@ -166,7 +176,7 @@ describe("customer uploads in the gateway sync", () => {
     );
     expect(result).toMatchObject({ pulledBlobs: 0, errors: 0, deadLetters: 0 });
     expect(h.calls).toEqual([]);
-    expect(h.backlog.at(-1)).toEqual({ count: 1, oldest: UPLOAD.createdAt });
+    expect(h.backlog.at(-1)).toEqual({ count: 1, oldest: "2026-11-30T10:00:00.000000Z" });
   });
 
   it("dead-letters an unknown link or a rejected file and never deletes it", async () => {
@@ -198,6 +208,55 @@ describe("customer uploads in the gateway sync", () => {
       NOW,
     );
     expect(again.deadLetters).toBe(0);
+  });
+
+  it("walks the whole pending set: uploads that must wait never starve the ones behind them", async () => {
+    const waiting = Array.from({ length: 45 }, (_, index) => ({
+      ...UPLOAD,
+      id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+      createdAt: `2026-11-30T10:${String(index).padStart(2, "0")}:00.000000Z`,
+      travellerIndex: 9,
+    }));
+    const ready = {
+      ...UPLOAD,
+      id: "99999999-9999-4999-8999-999999999999",
+      createdAt: "2026-12-01T09:59:00.000000Z",
+    };
+    const h = harness({ documents: undefined, uploads: [...waiting, ready] });
+    const documents: GatewayDocumentPort = {
+      target: async (upload) => (upload.id === ready.id ? "READY" : "PERSON_PENDING"),
+      store: async () => "STORED",
+    };
+    const result = await runGatewaySync(
+      { remote: h.remote, local: { ...h.local, documents } },
+      NOW,
+    );
+    expect(result).toMatchObject({ pulledBlobs: 1, errors: 0, deadLetters: 0 });
+    expect(h.uploads).toHaveLength(45);
+  });
+
+  it("dead-letters an upload that waited over a week for its traveller, and one whose link data was refused", async () => {
+    const old = { ...UPLOAD, createdAt: new Date(NOW - 8 * 86_400_000).toISOString() };
+    const a = harness({ documents: undefined, uploads: [old] });
+    const waiting = await runGatewaySync(
+      {
+        remote: a.remote,
+        local: { ...a.local, documents: documentPort("PERSON_PENDING", "STORED") },
+      },
+      NOW,
+    );
+    expect(waiting.deadLetters).toBe(1);
+    expect(a.uploads).toHaveLength(1);
+    const b = harness({ documents: undefined });
+    const refused = await runGatewaySync(
+      {
+        remote: b.remote,
+        local: { ...b.local, documents: documentPort("TRAVELLER_REFUSED", "STORED") },
+      },
+      NOW,
+    );
+    expect(refused.deadLetters).toBe(1);
+    expect(b.uploads).toHaveLength(1);
   });
 
   it("pauses with DOCUMENT_KEY_MISSING when the key is missing: nothing is fetched or deleted", async () => {

@@ -29,7 +29,7 @@ const trip = {
   lockVersion: "2",
 };
 const listResponse = { items: [trip], nextCursor: null };
-const detailResponse = { trip, reservations: [], flights: [], accommodations: [] };
+const detailResponse = { trip, flights: [], accommodations: [] };
 
 describe("Admin Trip workspace V1 contracts", () => {
   it("accepts_strict_workspace_list_and_detail_allowlists", () => {
@@ -40,12 +40,7 @@ describe("Admin Trip workspace V1 contracts", () => {
     expect(detailSchema).toBeDefined();
     expect(listSchema?.parse(listResponse)).toEqual(listResponse);
     expect(detailSchema?.parse(detailResponse)).toEqual(detailResponse);
-    expect(Object.keys(detailResponse).toSorted()).toEqual([
-      "accommodations",
-      "flights",
-      "reservations",
-      "trip",
-    ]);
+    expect(Object.keys(detailResponse).toSorted()).toEqual(["accommodations", "flights", "trip"]);
   });
 
   it("rejects_unknown_fields_and_out_of_range_pagination", () => {

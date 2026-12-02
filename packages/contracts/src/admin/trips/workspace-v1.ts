@@ -39,7 +39,8 @@ export const AdminTripWorkspaceReservationSchema = z
 export const AdminTripWorkspaceV1ResponseSchema = z
   .object({
     trip: AdminTripResponseSchema,
-    reservations: z.array(AdminTripWorkspaceReservationSchema).max(500),
+    /** Only present for staff who also have reservation.view. */
+    reservations: z.array(AdminTripWorkspaceReservationSchema).max(500).optional(),
     flights: z.array(AdminFlightResponseSchema).max(500),
     accommodations: z.array(AdminAccommodationResponseSchema).max(500),
   })

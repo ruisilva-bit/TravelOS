@@ -6,6 +6,7 @@ import {
   GatewayDocumentKeyError,
   TRAVELLER_DOCUMENT_MIMES,
   checkDocumentBytes,
+  sanitizeDocumentFilename,
   GATEWAY_PUSH_LEASE_SECONDS,
   GATEWAY_PUSH_MAX_ATTEMPTS,
   asOpaqueId,
@@ -25,6 +26,7 @@ import {
 } from "@travelos/backend-core";
 import { sql, type Kysely } from "kysely";
 
+import { createUuidV7 } from "../uuidv7.js";
 import { createPostgresIntakeImport } from "../intake/intake-import.js";
 import { createWorkerPipelineStore } from "../pipeline/pipeline-store.js";
 import type { PostgresPersistence } from "../postgres/postgres-persistence.js";
@@ -81,7 +83,8 @@ export const createPostgresGatewayLocal = (
           async store(upload, bytes): Promise<UploadStoreOutcome> {
             const checked = checkDocumentBytes(bytes, upload.mime, TRAVELLER_DOCUMENT_MIMES);
             if (!checked.ok) return "REJECTED";
-            const file = await store.put(upload.id, bytes);
+            // A fresh file name per attempt: a file left by a crash is never reused or overwritten.
+            const file = await store.put(createUuidV7(), bytes);
             const outcome = await inTransaction(async (database) => {
               const row = (
                 await sql<{
@@ -92,7 +95,7 @@ export const createPostgresGatewayLocal = (
                   SELECT outcome, "agencyId"::text AS "agencyId", "leadId"::text AS "leadId"
                     FROM job_runtime.record_person_document(
                       ${upload.id}::uuid, decode(${upload.tokenHash}::text, 'hex'), ${upload.travellerIndex}::integer,
-                      ${upload.filename}::text, ${checked.mime}::text, ${file.sizeBytes}::integer,
+                      ${sanitizeDocumentFilename(upload.filename) ?? "documento"}::text, ${checked.mime}::text, ${file.sizeBytes}::integer,
                       ${file.storagePath}::text, decode(${hex(file.encryptionIv)}::text, 'hex'),
                       decode(${hex(file.authTag)}::text, 'hex'), ${file.sha256}::text,
                       ${upload.createdAt}::timestamptz)

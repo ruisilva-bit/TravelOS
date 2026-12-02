@@ -90,18 +90,21 @@ CREATE TABLE upload_blobs (
 );
 CREATE INDEX upload_blobs_token_hash ON upload_blobs (token_hash);
 
--- Files the agency publishes for a link (trip documents), removed when the link expires or is revoked.
+-- Files the agency publishes (trip documents). Each file is stored once, whatever number of links show it;
+-- public_document_files says which links may download which file. A file nobody links to is removed.
 CREATE TABLE published_files (
-  -- The file id is the CT200's document id: the same document is published under every active link of a trip,
-  -- so the pair (token_hash, id) is the key.
-  id uuid NOT NULL,
-  token_hash bytea NOT NULL CHECK (octet_length(token_hash) = 32),
+  id uuid PRIMARY KEY,
   filename text NOT NULL CHECK (char_length(filename) BETWEEN 1 AND 255),
   mime text NOT NULL CHECK (mime IN ('application/pdf', 'image/jpeg', 'image/png', 'image/heic')),
-  bytes bytea NOT NULL CHECK (octet_length(bytes) BETWEEN 1 AND 10485760),
-  PRIMARY KEY (token_hash, id)
+  bytes bytea NOT NULL CHECK (octet_length(bytes) BETWEEN 1 AND 10485760)
 );
-CREATE INDEX published_files_token_hash ON published_files (token_hash);
+
+CREATE TABLE public_document_files (
+  token_hash bytea NOT NULL CHECK (octet_length(token_hash) = 32),
+  file_id uuid NOT NULL REFERENCES published_files (id) ON DELETE CASCADE,
+  PRIMARY KEY (token_hash, file_id)
+);
+CREATE INDEX public_document_files_file_id ON public_document_files (file_id);
 
 ALTER TABLE form_definitions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE form_submissions ENABLE ROW LEVEL SECURITY;
@@ -110,14 +113,15 @@ ALTER TABLE public_documents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE upload_blobs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE published_files ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public_document_files ENABLE ROW LEVEL SECURITY;
 
 -- anon and authenticated get nothing. The website reaches the tables only through Edge Functions. Revoke
 -- explicitly, because Supabase default privileges grant full rights on new tables.
 REVOKE ALL ON form_definitions, form_submissions, rate_events, public_documents, public_events,
-  upload_blobs, published_files FROM PUBLIC, anon, authenticated;
+  upload_blobs, published_files, public_document_files FROM PUBLIC, anon, authenticated;
 -- Supabase default privileges also give service_role ALL; it is granted only what each function needs below.
 REVOKE ALL ON form_definitions, form_submissions, rate_events, public_documents, public_events,
-  upload_blobs, published_files FROM service_role;
+  upload_blobs, published_files, public_document_files FROM service_role;
 
 -- service_role (Edge Functions only; its key stays in Supabase secrets). Least privilege, per function:
 --   form_definitions  SELECT  form-definition, submit-form (definition lookup)
@@ -127,18 +131,19 @@ REVOKE ALL ON form_definitions, form_submissions, rate_events, public_documents,
 --   public_events     SELECT, INSERT  public-action (per-token cap count and insert)
 --   upload_blobs      SELECT, INSERT  upload (per-token count, byte total and insert)
 --   published_files   SELECT  download
+--   public_document_files  SELECT  download (is this file linked to the token)
 GRANT SELECT ON form_definitions TO service_role;
 GRANT INSERT ON form_submissions TO service_role;
 GRANT SELECT, INSERT ON rate_events TO service_role;
 GRANT SELECT, UPDATE ON public_documents TO service_role;
 GRANT SELECT, INSERT ON public_events TO service_role;
 GRANT SELECT, INSERT ON upload_blobs TO service_role;
-GRANT SELECT ON published_files TO service_role;
+GRANT SELECT ON published_files, public_document_files TO service_role;
 
 -- travelos_sync (CT200): collects submissions, events and uploads, then deletes them; publishes definitions,
 -- documents and files. SELECT on the push tables is needed because UPDATE and DELETE filter on a column.
 GRANT SELECT, DELETE ON form_submissions, public_events, upload_blobs TO travelos_sync;
-GRANT SELECT, INSERT, UPDATE, DELETE ON form_definitions, public_documents, published_files TO travelos_sync;
+GRANT SELECT, INSERT, UPDATE, DELETE ON form_definitions, public_documents, published_files, public_document_files TO travelos_sync;
 
 -- RLS policies for travelos_sync, one per allowed command (grants alone are not enough with RLS on).
 CREATE POLICY travelos_sync_select ON form_submissions FOR SELECT TO travelos_sync USING (true);
@@ -159,6 +164,10 @@ CREATE POLICY travelos_sync_select ON published_files FOR SELECT TO travelos_syn
 CREATE POLICY travelos_sync_insert ON published_files FOR INSERT TO travelos_sync WITH CHECK (true);
 CREATE POLICY travelos_sync_update ON published_files FOR UPDATE TO travelos_sync USING (true) WITH CHECK (true);
 CREATE POLICY travelos_sync_delete ON published_files FOR DELETE TO travelos_sync USING (true);
+CREATE POLICY travelos_sync_select ON public_document_files FOR SELECT TO travelos_sync USING (true);
+CREATE POLICY travelos_sync_insert ON public_document_files FOR INSERT TO travelos_sync WITH CHECK (true);
+CREATE POLICY travelos_sync_update ON public_document_files FOR UPDATE TO travelos_sync USING (true) WITH CHECK (true);
+CREATE POLICY travelos_sync_delete ON public_document_files FOR DELETE TO travelos_sync USING (true);
 
 -- Purge, run by the CT200 sync (Task 9). SECURITY DEFINER so that travelos_sync needs no table rights on the
 -- rate ledger; only travelos_sync may execute it. It removes:
@@ -191,13 +200,16 @@ BEGIN
     SELECT token_hash FROM public_documents WHERE expires_at < v_cutoff OR revoked_at < v_cutoff);
   GET DIAGNOSTICS v_n = ROW_COUNT;
   v_events := v_events + v_n;
-  DELETE FROM published_files WHERE token_hash IN (
+  DELETE FROM public_document_files WHERE token_hash IN (
     SELECT token_hash FROM public_documents WHERE expires_at < v_cutoff OR revoked_at < v_cutoff);
-  GET DIAGNOSTICS v_n = ROW_COUNT;
-  v_files := v_files + v_n;
   DELETE FROM public_documents WHERE expires_at < v_cutoff OR revoked_at < v_cutoff;
   GET DIAGNOSTICS v_n = ROW_COUNT;
   v_documents := v_documents + v_n;
+  -- Files no link shows any more.
+  DELETE FROM published_files AS file
+   WHERE NOT EXISTS (SELECT 1 FROM public_document_files AS link WHERE link.file_id = file.id);
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  v_files := v_files + v_n;
 
   -- Uncollected rows older than 30 days.
   DELETE FROM upload_blobs WHERE created_at < v_cutoff;

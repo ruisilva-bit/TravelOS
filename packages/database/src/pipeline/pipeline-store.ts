@@ -61,7 +61,7 @@ const travellerDataComplete = async (
   first(
     (
       await sql<{ complete: boolean }>`
-        SELECT integration.lead_traveller_data_complete(${agencyId}::uuid, ${leadId}::uuid) AS "complete"
+        SELECT complete FROM integration.lead_traveller_data_status(${agencyId}::uuid, ${leadId}::uuid)
       `.execute(database)
     ).rows,
   )?.complete === true;
