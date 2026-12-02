@@ -289,6 +289,7 @@ export const createPostgresStaffDocumentRepository = (
             tripId,
             tokenHash,
             authorization.session.staffPrincipalId,
+            () => new TripDocumentError("TOO_MANY_LINKS"),
           );
           const lead = (
             await sql<{ readonly leadId: string }>`

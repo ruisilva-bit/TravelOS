@@ -70,7 +70,8 @@ export const createPostgresGatewayLocal = (
               const row = (
                 await sql<{ target: UploadTarget }>`
                   SELECT job_runtime.check_person_document_target(
-                    ${upload.id}::uuid, decode(${upload.tokenHash}::text, 'hex'), ${upload.travellerIndex}::integer
+                    ${upload.id}::uuid, decode(${upload.tokenHash}::text, 'hex'), ${upload.travellerIndex}::integer,
+                    ${upload.createdAt}::timestamptz
                   ) AS target
                 `.execute(database)
               ).rows[0];

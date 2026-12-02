@@ -22,12 +22,12 @@ export const tripDocsExpirySql = (
    WHERE trip."agencyId" = ${agencyId}::uuid AND trip.id = ${tripId}::uuid
 )`;
 
-/** At most this many active links per trip (and per accepted quote): minting one more revokes the oldest. */
-export const MAX_ACTIVE_LINKS = 5;
+/** At most this many active links per trip (and per accepted quote). Links are never revoked automatically. */
+export const MAX_ACTIVE_LINKS = 10;
 
 /**
- * Inserts a link (hash only) and returns its expiry. When the trip already has MAX_ACTIVE_LINKS active links the
- * oldest ones are revoked first, so a new link never leaves more than the cap.
+ * Inserts a link (hash only) and returns its expiry. A trip that already has MAX_ACTIVE_LINKS active links
+ * refuses another (TOO_MANY_LINKS): staff revoke old ones; nothing is revoked behind their back.
  */
 export const insertTripDocsLinkHash = async (
   database: Kysely<DatabaseShape>,
@@ -35,16 +35,16 @@ export const insertTripDocsLinkHash = async (
   tripId: OpaqueId,
   tokenHash: Uint8Array,
   staffPrincipalId: string,
+  onTooMany: () => Error,
 ): Promise<Date> => {
-  await sql`
-    UPDATE "trip_ops"."trip_docs_link" SET "revokedAt" = now()
-     WHERE id IN (
-       SELECT id FROM "trip_ops"."trip_docs_link"
-        WHERE "agencyId" = ${agencyId}::uuid AND "tripId" = ${tripId}::uuid
-          AND "revokedAt" IS NULL AND "expiresAt" > now()
-        ORDER BY "createdAt" DESC, id DESC
-       OFFSET ${MAX_ACTIVE_LINKS - 1})
-  `.execute(database);
+  const active = (
+    await sql<{ readonly n: number }>`
+      SELECT count(*)::integer AS n FROM "trip_ops"."trip_docs_link"
+       WHERE "agencyId" = ${agencyId}::uuid AND "tripId" = ${tripId}::uuid
+         AND "revokedAt" IS NULL AND "expiresAt" > now()
+    `.execute(database)
+  ).rows[0]?.n;
+  if (Number(active ?? 0) >= MAX_ACTIVE_LINKS) throw onTooMany();
   const row = (
     await sql<{ readonly expiresAt: Date }>`
       INSERT INTO "trip_ops"."trip_docs_link" ("agencyId", "tripId", "tokenHash", "createdByStaffPrincipalId", "expiresAt")
@@ -64,8 +64,16 @@ export const insertTripDocsLink = async (
   agencyId: OpaqueId,
   tripId: OpaqueId,
   staffPrincipalId: string,
+  onTooMany: () => Error,
 ): Promise<{ readonly token: string }> => {
   const generated = generateShareToken(crypto);
-  await insertTripDocsLinkHash(database, agencyId, tripId, generated.tokenHash, staffPrincipalId);
+  await insertTripDocsLinkHash(
+    database,
+    agencyId,
+    tripId,
+    generated.tokenHash,
+    staffPrincipalId,
+    onTooMany,
+  );
   return { token: generated.token };
 };

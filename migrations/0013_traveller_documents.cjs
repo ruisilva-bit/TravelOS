@@ -225,7 +225,7 @@ exports.up = (pgm) => {
          WHERE link."tokenHash" = p_token_hash
            FOR UPDATE OF lead;
 
-        IF NOT FOUND OR v_revoked IS NOT NULL OR v_link_expires <= p_clicked_at OR v_customer IS NULL
+        IF NOT FOUND OR (v_revoked IS NOT NULL AND v_revoked <= p_clicked_at) OR v_link_expires <= p_clicked_at OR v_customer IS NULL
            OR NOT EXISTS (SELECT 1 FROM sales.quote_acceptance AS acceptance WHERE acceptance."versionId" = v_version) THEN
           v_outcome := 'UNAVAILABLE';
         ELSIF jsonb_typeof(p_payload -> 'travellers') <> 'array'
@@ -315,7 +315,7 @@ exports.up = (pgm) => {
 
     -- Before the bytes of an upload are fetched: is it stored already, is its link known, is its traveller known.
     CREATE FUNCTION job_runtime.check_person_document_target(
-      p_remote_blob_id uuid, p_token_hash bytea, p_traveller_index integer
+      p_remote_blob_id uuid, p_token_hash bytea, p_traveller_index integer, p_created_at timestamptz
     )
       RETURNS text
       LANGUAGE plpgsql SECURITY DEFINER
@@ -332,7 +332,7 @@ exports.up = (pgm) => {
           FROM sales.quote_share_link AS link
           JOIN sales.quote AS quote ON quote.id = link."quoteId" AND quote."agencyId" = link."agencyId"
          WHERE link."tokenHash" = p_token_hash
-           AND link."revokedAt" IS NULL AND link."expiresAt" > now()
+           AND (link."revokedAt" IS NULL OR link."revokedAt" > p_created_at) AND link."expiresAt" > p_created_at
            AND EXISTS (SELECT 1 FROM sales.quote_acceptance AS acceptance WHERE acceptance."versionId" = link."versionId");
         IF NOT FOUND THEN
           RETURN 'UNKNOWN_LINK';
@@ -380,7 +380,7 @@ exports.up = (pgm) => {
           FROM sales.quote_share_link AS link
           JOIN sales.quote AS quote ON quote.id = link."quoteId" AND quote."agencyId" = link."agencyId"
          WHERE link."tokenHash" = p_token_hash
-           AND link."revokedAt" IS NULL AND link."expiresAt" > now()
+           AND (link."revokedAt" IS NULL OR link."revokedAt" > p_uploaded_at) AND link."expiresAt" > p_uploaded_at
            AND EXISTS (SELECT 1 FROM sales.quote_acceptance AS acceptance WHERE acceptance."versionId" = link."versionId");
         IF NOT FOUND THEN
           RETURN QUERY SELECT 'UNKNOWN_LINK'::text, NULL::uuid, NULL::uuid;
@@ -539,7 +539,7 @@ exports.up = (pgm) => {
       $$;
 
     REVOKE EXECUTE ON FUNCTION job_runtime.apply_traveller_data_event(uuid, bytea, jsonb, timestamptz) FROM PUBLIC;
-    REVOKE EXECUTE ON FUNCTION job_runtime.check_person_document_target(uuid, bytea, integer) FROM PUBLIC;
+    REVOKE EXECUTE ON FUNCTION job_runtime.check_person_document_target(uuid, bytea, integer, timestamptz) FROM PUBLIC;
     REVOKE EXECUTE ON FUNCTION job_runtime.record_person_document(uuid, bytea, integer, text, text, integer, text, bytea, bytea, text, timestamptz) FROM PUBLIC;
     REVOKE EXECUTE ON FUNCTION integration.lead_traveller_data_status(uuid, uuid) FROM PUBLIC;
     REVOKE EXECUTE ON FUNCTION job_runtime.read_gateway_trip_docs_links(uuid) FROM PUBLIC;
@@ -551,7 +551,7 @@ exports.up = (pgm) => {
     REVOKE EXECUTE ON FUNCTION integration.read_gateway_sync_state() FROM PUBLIC;
 
     GRANT EXECUTE ON FUNCTION job_runtime.apply_traveller_data_event(uuid, bytea, jsonb, timestamptz) TO travelos_worker_runtime;
-    GRANT EXECUTE ON FUNCTION job_runtime.check_person_document_target(uuid, bytea, integer) TO travelos_worker_runtime;
+    GRANT EXECUTE ON FUNCTION job_runtime.check_person_document_target(uuid, bytea, integer, timestamptz) TO travelos_worker_runtime;
     GRANT EXECUTE ON FUNCTION job_runtime.record_person_document(uuid, bytea, integer, text, text, integer, text, bytea, bytea, text, timestamptz) TO travelos_worker_runtime;
     GRANT EXECUTE ON FUNCTION integration.lead_traveller_data_status(uuid, uuid) TO travelos_worker_runtime, travelos_admin_runtime;
     GRANT EXECUTE ON FUNCTION job_runtime.read_gateway_trip_docs_links(uuid) TO travelos_worker_runtime;

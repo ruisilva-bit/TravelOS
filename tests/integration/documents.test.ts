@@ -212,12 +212,17 @@ const travellerPayload = (surname: string, count = 2) => ({
   })),
 });
 
-const insertEvent = async (token: string, kind: string, payload: unknown): Promise<string> => {
+const insertEvent = async (
+  token: string,
+  kind: string,
+  payload: unknown,
+  clickedAt: string = new Date().toISOString(),
+): Promise<string> => {
   const id = createUuidV7();
   await supabase.query(
     `INSERT INTO public_events (id, token_hash, kind, payload, clicked_at)
      VALUES ($1::uuid, decode($2, 'hex'), $3, $4::jsonb, $5::timestamptz)`,
-    [id, hashHex(token), kind, JSON.stringify(payload), new Date().toISOString()],
+    [id, hashHex(token), kind, JSON.stringify(payload), clickedAt],
   );
   return id;
 };
@@ -662,7 +667,7 @@ describe.sequential("upload paging, stale uploads and link caps", () => {
     await supabase.query(`DELETE FROM upload_blobs WHERE id = $1::uuid`, [upload]);
   });
 
-  it("keeps at most five active links per accepted quote and per trip", async () => {
+  it("never revokes links by itself: it caps active links at ten and refuses the eleventh", async () => {
     const lead = await acceptedLead("Limite");
     const messages = createStaffReadyMessageOperations({
       repository: createPostgresReadyMessageRepository(adminPersistence, {
@@ -673,36 +678,114 @@ describe.sequential("upload paging, stale uploads and link caps", () => {
       authorizationRepository: createStaffAccessRepository(adminPersistence),
       sessionResolver,
     });
-    for (let index = 0; index < 7; index += 1) {
+    // The link sent with the quote plus nine minted ones: ten active links, none revoked.
+    for (let index = 0; index < 9; index += 1) {
       await messages.acceptanceMessage(fullCookie, asOpaqueId(lead.leadId));
     }
-    const [quoteLinks] = await queryAsOwner<{ n: string }>(
-      `SELECT count(*)::text AS n FROM sales.quote_share_link WHERE "quoteId" = '${lead.quoteId}'::uuid AND "revokedAt" IS NULL`,
+    await expect(
+      messages.acceptanceMessage(fullCookie, asOpaqueId(lead.leadId)),
+    ).rejects.toMatchObject({ code: "TOO_MANY_LINKS" });
+    const [quoteLinks] = await queryAsOwner<{ active: string; revoked: string }>(
+      `SELECT (count(*) FILTER (WHERE "revokedAt" IS NULL))::text AS active,
+              (count(*) FILTER (WHERE "revokedAt" IS NOT NULL))::text AS revoked
+         FROM sales.quote_share_link WHERE "quoteId" = '${lead.quoteId}'::uuid`,
     );
-    expect(quoteLinks?.n).toBe("5");
+    expect(quoteLinks).toEqual({ active: "10", revoked: "0" });
 
     await documents.uploadTripDocument(fullCookie, asOpaqueId(lead.tripId), {
       filename: "a.pdf",
       mime: "application/pdf",
       bytes: PDF("limite"),
     });
-    for (let index = 0; index < 7; index += 1) {
+    for (let index = 0; index < 10; index += 1) {
       await documents.publishTripDocuments(fullCookie, asOpaqueId(lead.tripId));
     }
-    const [tripLinks] = await queryAsOwner<{ n: string }>(
-      `SELECT count(*)::text AS n FROM trip_ops.trip_docs_link WHERE "tripId" = '${lead.tripId}'::uuid AND "revokedAt" IS NULL`,
+    await expect(
+      documents.publishTripDocuments(fullCookie, asOpaqueId(lead.tripId)),
+    ).rejects.toMatchObject({ code: "TOO_MANY_LINKS" });
+    const [tripLinks] = await queryAsOwner<{ active: string; revoked: string }>(
+      `SELECT (count(*) FILTER (WHERE "revokedAt" IS NULL))::text AS active,
+              (count(*) FILTER (WHERE "revokedAt" IS NOT NULL))::text AS revoked
+         FROM trip_ops.trip_docs_link WHERE "tripId" = '${lead.tripId}'::uuid`,
     );
-    expect(tripLinks?.n).toBe("5");
+    expect(tripLinks).toEqual({ active: "10", revoked: "0" });
     // The file is stored once on the website, whatever the number of links.
     await sync();
-    const files = await supabase.query<{ files: number; links: number }>(
+    const remoteRows = await supabase.query<{ files: number; links: number }>(
       `SELECT (SELECT count(*) FROM published_files)::int AS files, (SELECT count(*) FROM public_document_files)::int AS links`,
     );
-    expect(files.rows[0]?.files).toBeGreaterThanOrEqual(1);
-    expect(files.rows[0]?.links).toBe(5);
+    expect(remoteRows.rows[0]).toEqual({ files: 1, links: 10 });
     // Clean up: the other suites expect an empty website.
     await documents.unpublishTripDocuments(fullCookie, asOpaqueId(lead.tripId));
     await sync();
+  });
+
+  it("judges a link at the website's time: the first link still works after many were minted, and a revoked one still counts for what happened before", async () => {
+    const lead = await acceptedLead("Validade");
+    const messages = createStaffReadyMessageOperations({
+      repository: createPostgresReadyMessageRepository(adminPersistence, {
+        shareTokens,
+        lanBaseUrl: "https://propostas.test",
+        gatewayPublicBaseUrl: GATEWAY_BASE,
+      }),
+      authorizationRepository: createStaffAccessRepository(adminPersistence),
+      sessionResolver,
+    });
+    for (let index = 0; index < 6; index += 1) {
+      await messages.acceptanceMessage(fullCookie, asOpaqueId(lead.leadId));
+    }
+    // An event and an upload made on the very first link still apply.
+    const first = await insertEvent(lead.token, "TRAVELLER_DATA", travellerPayload("Validade"));
+    const early = await insertUpload(lead.token, 0, PDF("primeiro-link"));
+    await sync();
+    expect(await personsOf(lead.leadId)).toHaveLength(2);
+    expect(
+      await queryAsOwner(
+        `SELECT 1 FROM crm.person_document WHERE "remoteBlobId" = '${early}'::uuid`,
+      ),
+    ).toHaveLength(1);
+    expect(
+      (await supabase.query(`SELECT 1 FROM public_events WHERE id = $1::uuid`, [first])).rowCount,
+    ).toBe(0);
+
+    // The link is revoked an hour ago. What the customer did before that still counts, even if collected now.
+    await queryAsOwner(
+      `UPDATE sales.quote_share_link SET "revokedAt" = now() - interval '1 hour'
+        WHERE encode("tokenHash", 'hex') = '${hashHex(lead.token)}'`,
+    );
+    const hour = 3_600_000;
+    const before = await insertUpload(lead.token, 1, PDF("antes-da-revogacao"), {
+      createdAt: new Date(Date.now() - 3 * hour).toISOString(),
+    });
+    const after = await insertUpload(lead.token, 1, PDF("depois-da-revogacao"));
+    await insertEvent(
+      lead.token,
+      "TRAVELLER_DATA",
+      travellerPayload("Validade"),
+      new Date(Date.now() - 2 * hour).toISOString(),
+    );
+    const late = await insertEvent(lead.token, "TRAVELLER_DATA", travellerPayload("Validade"));
+    const result = await sync();
+    expect(result.refusedEvents).toBe(1);
+    expect(result.deadLetters).toBe(1);
+    expect(
+      await queryAsOwner(
+        `SELECT 1 FROM crm.person_document WHERE "remoteBlobId" = '${before}'::uuid`,
+      ),
+    ).toHaveLength(1);
+    expect(
+      await queryAsOwner(
+        `SELECT 1 FROM crm.person_document WHERE "remoteBlobId" = '${after}'::uuid`,
+      ),
+    ).toHaveLength(0);
+    // The refused ones are kept or logged, not silently applied.
+    expect(
+      (await supabase.query(`SELECT 1 FROM upload_blobs WHERE id = $1::uuid`, [after])).rowCount,
+    ).toBe(1);
+    expect(
+      (await supabase.query(`SELECT 1 FROM public_events WHERE id = $1::uuid`, [late])).rowCount,
+    ).toBe(0);
+    await supabase.query(`DELETE FROM upload_blobs WHERE id = $1::uuid`, [after]);
   });
 });
 

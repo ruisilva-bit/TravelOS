@@ -12,12 +12,12 @@ O servidor CT200 nunca fica exposto; fala com o Supabase só pelo utilizador de 
    Só se corre uma vez. Se for preciso mudar algo, cria-se `0002_...`; nunca se edita este.
 3. **Criar o utilizador do CT200** (role `travelos_sync` já existe, sem senha). Escolher uma senha
    longa e gerada no momento, e correr `ALTER ROLE travelos_sync LOGIN PASSWORD '<senha>';`.
-   A senha não vai para o repositório. O CT200 liga-se pelo *session pooler* (IPv4).
+   A senha não vai para o repositório. O CT200 liga-se pelo _session pooler_ (IPv4).
 4. **Definir os segredos** das Edge Functions (Settings, Edge Functions, Secrets):
    - `TURNSTILE_SECRET`: chave secreta do Cloudflare Turnstile (criada pelo Rui).
    - `IP_HASH_SALT`: texto aleatório longo, gerado no momento. Serve para o `ip_hash`.
    - `PUBLIC_SITE_ORIGIN`: origem exata das páginas públicas, por exemplo `https://propostas.<dominio-da-agencia>`.
-   O `SUPABASE_DB_URL` já existe automaticamente.
+     O `SUPABASE_DB_URL` já existe automaticamente.
 5. **Publicar as seis funções** com a CLI, sem verificação de JWT (o site não tem login):
    `submit-form`, `public-action`, `upload`, `download`, `page-data`, `form-definition`. Por exemplo:
    `supabase functions deploy submit-form --no-verify-jwt`.
@@ -50,7 +50,8 @@ O servidor CT200 nunca fica exposto; fala com o Supabase só pelo utilizador de 
 - O worker recolhe os eventos `TRAVELLER_DATA` (atualiza ou cria as pessoas do pedido) e depois os `upload_blobs`:
   valida o tipo pelos primeiros bytes, cifra o ficheiro (AES-256-GCM) no disco do CT200 e só então apaga a linha no
   Supabase. Um ficheiro cujo viajante ainda não tem dados fica no Supabase até os dados chegarem (a limpeza dos 30 dias
-  aplica-se). O estado do gateway mostra quantos uploads esperam e a idade do mais antigo.
+  aplica-se). Uploads com mais de 7 dias à espera, ou de um link cujos dados foram recusados (`TRAVELLER_REFUSED`), ficam como
+  dead letters no Supabase até a equipa usar "tentar de novo". O estado do gateway mostra quantos uploads esperam e a idade do mais antigo.
 - A chave vem da credencial systemd `document-key` (32 bytes em bruto ou base64). Sem chave, a recolha de uploads
   pára com o erro `DOCUMENT_KEY_MISSING` no estado e nada é apagado. Pasta dos ficheiros: `TRAVELOS_DOCUMENTS_DIR`
   (por omissão `/var/lib/travelos/documents`).

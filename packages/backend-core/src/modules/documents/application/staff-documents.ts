@@ -161,7 +161,7 @@ export interface StaffDocumentRepository {
 }
 
 export type TripDocumentErrorCode =
-  "NO_DOCUMENTS" | "GATEWAY_REQUIRED" | "TOO_MANY_DOCUMENTS" | "INVALID_FILE";
+  "NO_DOCUMENTS" | "GATEWAY_REQUIRED" | "TOO_MANY_DOCUMENTS" | "TOO_MANY_LINKS" | "INVALID_FILE";
 
 /** A trip documentation request that cannot be done in the current state; the code is the API answer. */
 export class TripDocumentError extends Error {

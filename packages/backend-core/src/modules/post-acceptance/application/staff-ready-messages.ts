@@ -78,7 +78,7 @@ export interface StaffReadyMessageOperationsDependencies extends StaffAuthorizat
 
 /** A message cannot be prepared yet; the code is what the API returns with 409. */
 export class ReadyMessageConflictError extends Error {
-  constructor(readonly code: "NO_ACCEPTED_QUOTE" | "TRIP_DOCS_NOT_PUBLISHED") {
+  constructor(readonly code: "NO_ACCEPTED_QUOTE" | "TRIP_DOCS_NOT_PUBLISHED" | "TOO_MANY_LINKS") {
     super(code);
     this.name = "ReadyMessageConflictError";
   }

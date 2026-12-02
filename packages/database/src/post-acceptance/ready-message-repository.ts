@@ -3,6 +3,7 @@ import {
   TRIP_DOCS_MESSAGE_PERMISSIONS,
   asOpaqueId,
   generateShareToken,
+  ReadyMessageConflictError,
   type OpaqueId,
   type ReadyMessageRepository,
   type ReadyMessageSource,
@@ -144,16 +145,16 @@ export const createPostgresReadyMessageRepository = (
         if (accepted === undefined) return null;
         const generated = generateShareToken(options.shareTokens);
         const shareLinkId = createUuidV7();
-        // At most MAX_ACTIVE_LINKS active links per quote: the oldest are revoked before a new one is minted.
-        await sql`
-          UPDATE "sales"."quote_share_link" SET "revokedAt" = now()
-           WHERE "shareLinkId" IN (
-             SELECT "shareLinkId" FROM "sales"."quote_share_link"
-              WHERE "agencyId" = ${agencyId}::uuid AND "quoteId" = ${accepted.quoteId}::uuid
-                AND "revokedAt" IS NULL AND "expiresAt" > now()
-              ORDER BY "createdAt" DESC, "shareLinkId" DESC
-             OFFSET ${MAX_ACTIVE_LINKS - 1})
-        `.execute(database);
+        // At most MAX_ACTIVE_LINKS active links per quote; staff revoke old ones, nothing is revoked automatically.
+        const active = (
+          await sql<{ readonly n: number }>`
+            SELECT count(*)::integer AS n FROM "sales"."quote_share_link"
+             WHERE "agencyId" = ${agencyId}::uuid AND "quoteId" = ${accepted.quoteId}::uuid
+               AND "revokedAt" IS NULL AND "expiresAt" > now()
+          `.execute(database)
+        ).rows[0]?.n;
+        if (Number(active ?? 0) >= MAX_ACTIVE_LINKS)
+          throw new ReadyMessageConflictError("TOO_MANY_LINKS");
         await sql`
           INSERT INTO "sales"."quote_share_link" ("shareLinkId", "agencyId", "quoteId", "versionId", "tokenHash",
             "createdByStaffPrincipalId", "idempotencyKey", "expiresAt")
@@ -196,6 +197,7 @@ export const createPostgresReadyMessageRepository = (
           agencyId,
           asOpaqueId(trip.tripId),
           authorization.session.staffPrincipalId,
+          () => new ReadyMessageConflictError("TOO_MANY_LINKS"),
         );
         return `${options.gatewayPublicBaseUrl}/p/#${created.token}`;
       }),
