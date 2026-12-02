@@ -116,52 +116,73 @@ const wireChanges = (root: HTMLElement, token: string, deps: PageDeps): void => 
   });
 };
 
+const ISO_DAY = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/u;
+
+/** The day a notice names: a YYYY-MM-DD day as it is, or an instant as the Lisbon calendar day. */
+const dayOf = (value: string): string | undefined => {
+  if (ISO_DAY.test(value)) return value;
+  return Number.isNaN(Date.parse(value)) ? undefined : todayInLisbon(new Date(value));
+};
+
 const showNotice = (
   root: HTMLElement,
   kind: "superseded" | "expired" | "unavailable",
-  expiresAt: string | null,
+  day: string | null,
 ): void => {
-  root.innerHTML = renderProposalNotice(
-    kind,
-    expiresAt === null || Number.isNaN(Date.parse(expiresAt))
-      ? undefined
-      : todayInLisbon(new Date(expiresAt)),
-  );
+  root.innerHTML = renderProposalNotice(kind, day === null ? undefined : dayOf(day));
   document.title = "Proposta";
 };
 
-/** Which "sent already" flag belongs to this link, kept for this browser tab only. It holds no personal data. */
-const SENT_KEY = (token: string): string => `travelos-traveller-data-sent:${token.slice(0, 10)}`;
-const sentBefore = (token: string): boolean => {
+/** The validity date of the proposal, when the reply carries a proposal that matches the contract. */
+const proposalValidUntil = (reply: PageDataReply): string | null => {
+  if (reply.payload === null) return null;
+  const parsed = PublicQuotePayloadV1Schema.safeParse(reply.payload);
+  return parsed.success ? parsed.data.quote.validUntil : null;
+};
+
+/**
+ * Which "sent already" flag belongs to this link, kept for this browser tab only. The key holds a hash of the
+ * token, never the token or any part of it, and no personal data.
+ */
+const sentKey = async (token: string): Promise<string> => {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(
+    "",
+  );
+  return `travelos-traveller-data-sent:${hex.slice(0, 16)}`;
+};
+const sentBefore = async (token: string): Promise<boolean> => {
   try {
-    return sessionStorage.getItem(SENT_KEY(token)) === "1";
+    return sessionStorage.getItem(await sentKey(token)) === "1";
   } catch {
     return false;
   }
 };
-const rememberSent = (token: string): void => {
+const rememberSent = async (token: string): Promise<void> => {
   try {
-    sessionStorage.setItem(SENT_KEY(token), "1");
+    sessionStorage.setItem(await sentKey(token), "1");
   } catch {
     // Not remembered: the form simply shows again after a reload.
   }
 };
 
 /** What the page shows for one answer of page-data about a QUOTE. */
-export const renderQuote = (
+export const renderQuote = async (
   root: HTMLElement,
   token: string,
   reply: PageDataReply,
   deps: PageDeps,
   reload: () => Promise<void>,
-): void => {
+): Promise<void> => {
   const { state } = reply;
+  // A quote's notice names the proposal's own validity date; the link's expiry is only the fallback.
+  const expiredOn = proposalValidUntil(reply) ?? state.expiresAt;
   if (state.expired) {
-    showNotice(root, "expired", state.expiresAt);
+    showNotice(root, "expired", expiredOn);
     return;
   }
   if (reply.payload === null) {
-    showNotice(root, state.latest ? "expired" : "superseded", state.expiresAt);
+    showNotice(root, state.latest ? "expired" : "superseded", expiredOn);
     return;
   }
   // Never draw a snapshot that is not exactly the contract: anything else is treated as an unavailable link.
@@ -195,8 +216,8 @@ export const renderQuote = (
       tokens: deps.tokens,
       token,
       today,
-      alreadySent: sentBefore(token),
-      onSent: () => rememberSent(token),
+      alreadySent: await sentBefore(token),
+      onSent: () => void rememberSent(token),
     });
   }
 };

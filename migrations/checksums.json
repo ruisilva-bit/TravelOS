@@ -57,6 +57,10 @@
     {
       "file": "0014_gateway_payment_info.cjs",
       "sha256": "c7144fb2c95cfdbd5bc87d99e5aa8677ee6251e85a59699f269a96de9fdfd7ad"
+    },
+    {
+      "file": "0015_quote_link_acceptance.cjs",
+      "sha256": "2ed703d5a0e018dc886c9f362c93e9e30335bc5fda85697696c9ef29405687ff"
     }
   ]
 }

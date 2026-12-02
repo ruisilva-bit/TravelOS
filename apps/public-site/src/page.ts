@@ -66,7 +66,7 @@ export const startPage = async (
     }
     const reply: PageDataReply = result.value;
     if (reply.kind === "TRIP_DOCS") renderTripDocs(root, token, reply, full.api);
-    else renderQuote(root, token, reply, full, load);
+    else await renderQuote(root, token, reply, full, load);
   };
   await load();
 };

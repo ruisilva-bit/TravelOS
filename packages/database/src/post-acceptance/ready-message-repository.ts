@@ -99,7 +99,7 @@ export interface ReadyMessageRepositoryOptions {
   readonly gatewayPublicBaseUrl?: string;
 }
 
-/** Days a link minted for a message stays valid. */
+/** Days a link minted for a message stays valid; the trip end date + 30 days is the floor when it is later. */
 const ACCEPTANCE_LINK_DAYS = 90;
 
 /**
@@ -160,7 +160,9 @@ export const createPostgresReadyMessageRepository = (
             "createdByStaffPrincipalId", "idempotencyKey", "expiresAt")
           VALUES (${shareLinkId}::uuid, ${agencyId}::uuid, ${accepted.quoteId}::uuid, ${accepted.versionId}::uuid,
             ${Buffer.from(generated.tokenHash)}, ${authorization.session.staffPrincipalId}, ${shareLinkId},
-            now() + make_interval(days => ${ACCEPTANCE_LINK_DAYS}))
+            GREATEST(now() + make_interval(days => ${ACCEPTANCE_LINK_DAYS}),
+                     ((SELECT quote."endDate" FROM "sales"."quote" AS quote
+                        WHERE quote."id" = ${accepted.quoteId}::uuid) + 30)::timestamp AT TIME ZONE 'UTC'))
         `.execute(database);
         return options.gatewayPublicBaseUrl === undefined
           ? `${options.lanBaseUrl}/v/${generated.token}`

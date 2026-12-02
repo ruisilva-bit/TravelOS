@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { renderProposalPage } from "../../admin-api/src/proposal-page-renderer.js";
@@ -9,12 +10,12 @@ import { chooseFiles, fail, fakeApi, file, flush, ok, quoteReply, TOKEN, tokens 
 
 const now = (): Date => new Date("2027-02-01T10:00:00Z");
 
-const draw = (reply = quoteReply(), api = fakeApi()) => {
+const draw = async (reply = quoteReply(), api = fakeApi()) => {
   const root = document.createElement("div");
   document.body.append(root);
   const deps = { api, tokens: tokens(), now };
   const reload = vi.fn(async () => undefined);
-  renderQuote(root, TOKEN, reply, deps, reload);
+  await renderQuote(root, TOKEN, reply, deps, reload);
   return { root, api, reload };
 };
 
@@ -26,8 +27,8 @@ afterEach(() => {
 });
 
 describe("proposal page", () => {
-  it("draws the proposal with the accept and change-request forms", () => {
-    const { root } = draw();
+  it("draws the proposal with the accept and change-request forms", async () => {
+    const { root } = await draw();
     expect(root.querySelector("h1")?.textContent).toBe("Madeira ao ritmo do Atlântico");
     expect(root.querySelector('form[data-public-action="accept"]')).not.toBeNull();
     expect(root.querySelector('form[data-public-action="request-changes"]')).not.toBeNull();
@@ -35,8 +36,8 @@ describe("proposal page", () => {
     expect(root.querySelector("[style]")).toBeNull();
   });
 
-  it("says the same as the staff-network page for the same proposal", () => {
-    const { root } = draw();
+  it("says the same as the staff-network page for the same proposal", async () => {
+    const { root } = await draw();
     const lan = textOf(
       renderProposalPage({
         payload: sampleProposal(),
@@ -61,8 +62,8 @@ describe("proposal page", () => {
     }
   });
 
-  it("accepted: banner and Próximos passos with one block per expected traveller", () => {
-    const { root } = draw(quoteReply({ accepted: true }));
+  it("accepted: banner and Próximos passos with one block per expected traveller", async () => {
+    const { root } = await draw(quoteReply({ accepted: true }));
     expect(root.textContent).toContain("Proposta aceite — obrigado!");
     expect(root.querySelector("#proximos-passos")?.textContent).toContain("Próximos passos");
     expect(root.querySelector("#proximos-passos")?.textContent).toContain("Pague o sinal de");
@@ -70,8 +71,8 @@ describe("proposal page", () => {
     expect(root.querySelectorAll(".tf-row")).toHaveLength(2);
   });
 
-  it("superseded and expired links carry no proposal and say why", () => {
-    const superseded = draw({
+  it("superseded and expired links carry no proposal and say why", async () => {
+    const superseded = await draw({
       kind: "QUOTE",
       payload: null,
       state: { latest: false, expired: false, accepted: false, expiresAt: null },
@@ -79,7 +80,7 @@ describe("proposal page", () => {
     expect(superseded.root.textContent).toBe(
       "Esta proposta foi atualizada. Peça o link mais recente à agência.",
     );
-    const expired = draw({
+    const expired = await draw({
       kind: "QUOTE",
       payload: null,
       state: { latest: true, expired: true, accepted: false, expiresAt: null },
@@ -89,7 +90,7 @@ describe("proposal page", () => {
   });
 
   it("accepting needs a name and the confirmation, then sends ACCEPT and reloads", async () => {
-    const { root, api, reload } = draw();
+    const { root, api, reload } = await draw();
     const form = root.querySelector<HTMLFormElement>('form[data-public-action="accept"]')!;
     form.dispatchEvent(new Event("submit", { cancelable: true }));
     expect(api.action).not.toHaveBeenCalled();
@@ -104,7 +105,7 @@ describe("proposal page", () => {
   });
 
   it("explains a refused accept in plain words", async () => {
-    const { root } = draw(
+    const { root } = await draw(
       quoteReply(),
       fakeApi({ action: vi.fn(async () => fail("refused", 409)) }),
     );
@@ -117,7 +118,7 @@ describe("proposal page", () => {
   });
 
   it("request changes: at most 2000 characters, sent as plain text", async () => {
-    const { root, api } = draw();
+    const { root, api } = await draw();
     const form = root.querySelector<HTMLFormElement>('form[data-public-action="request-changes"]')!;
     const area = form.elements.namedItem("text") as HTMLTextAreaElement;
     expect(area.getAttribute("maxlength")).toBe("2000");
@@ -143,8 +144,8 @@ describe("proposal page", () => {
     expect(form.querySelector("[data-count]")?.textContent).toBe("2000");
   });
 
-  it("an empty change request is not sent", () => {
-    const { root, api } = draw();
+  it("an empty change request is not sent", async () => {
+    const { root, api } = await draw();
     const form = root.querySelector<HTMLFormElement>('form[data-public-action="request-changes"]')!;
     form.dispatchEvent(new Event("submit", { cancelable: true }));
     expect(api.action).not.toHaveBeenCalled();
@@ -160,7 +161,7 @@ describe("snapshot checks", () => {
   };
   const UNAVAILABLE = "Esta ligação não existe, expirou ou foi revogada.";
 
-  it("shows the unavailable notice for anything that is not exactly the contract", () => {
+  it("shows the unavailable notice for anything that is not exactly the contract", async () => {
     const bad = [
       withPayload((p) => (p["quote"]["adults"] = "<img src=x onerror=alert(1)>")),
       withPayload((p) => (p["quote"]["children"] = "1")),
@@ -174,14 +175,14 @@ describe("snapshot checks", () => {
       { ...quoteReply(), payload: [] },
     ];
     for (const reply of bad) {
-      const { root } = draw(reply);
+      const { root } = await draw(reply);
       expect(root.textContent).toBe(UNAVAILABLE);
       expect(root.querySelector("form, img")).toBeNull();
     }
   });
 
-  it("escapes hostile text that the contract allows", () => {
-    const { root } = draw(
+  it("escapes hostile text that the contract allows", async () => {
+    const { root } = await draw(
       withPayload((p) => {
         p["quote"]["title"] = "<img src=x onerror=alert(1)>";
         p["quote"]["intro"] = '"><script>alert(2)</script>';
@@ -192,16 +193,16 @@ describe("snapshot checks", () => {
     expect(root.querySelector("h1")?.textContent).toBe("<img src=x onerror=alert(1)>");
   });
 
-  it("an expired link hides the proposal and the forms even when a payload came along, and names the day", () => {
-    const { root } = draw(quoteReply({ expired: true, expiresAt: "2027-03-15T12:00:00Z" }));
+  it("an expired link hides the proposal and the forms even when a payload came along, and names the day", async () => {
+    const { root } = await draw(quoteReply({ expired: true, expiresAt: "2027-03-15T12:00:00Z" }));
     expect(root.textContent).toBe(
       "Esta proposta expirou em 15 de março de 2027. Contacte a agência para uma nova validade.",
     );
     expect(root.querySelector("form")).toBeNull();
   });
 
-  it("shows the payment block from the snapshot after acceptance", () => {
-    const { root } = draw(
+  it("shows the payment block from the snapshot after acceptance", async () => {
+    const { root } = await draw(
       withPayload((p) => {
         p["payment"] = {
           currency: "EUR",
@@ -213,7 +214,7 @@ describe("snapshot checks", () => {
       }),
     );
     expect(root.querySelector("#proximos-passos")).toBeNull();
-    const accepted = draw({
+    const accepted = await draw({
       ...withPayload(
         (p) =>
           (p["payment"] = {
@@ -229,9 +230,22 @@ describe("snapshot checks", () => {
     );
   });
 
+  it("an expired proposal names its validity date, and falls back to the link's expiry without a proposal", async () => {
+    const withProposal = await draw(
+      quoteReply({ expired: true, expiresAt: "2027-01-10T12:00:00Z" }),
+    );
+    expect(withProposal.root.textContent).toContain("expirou em 15 de março de 2027");
+    const withoutProposal = await draw({
+      kind: "QUOTE",
+      payload: null,
+      state: { latest: true, expired: true, accepted: false, expiresAt: "2027-02-10T12:00:00Z" },
+    });
+    expect(withoutProposal.root.textContent).toContain("expirou em 10 de fevereiro de 2027");
+  });
+
   it("after the data was sent from this browser it says thank you, with a way to send again", async () => {
     sessionStorage.clear();
-    const first = draw(quoteReply({ accepted: true }));
+    const first = await draw(quoteReply({ accepted: true }));
     expect(first.root.querySelector(".tf-done")).toBeNull();
     const form = first.root.querySelector("form.tf")!;
     const row = (name: string) => form.querySelector<HTMLInputElement>(`[name=${name}]`)!;
@@ -247,7 +261,11 @@ describe("snapshot checks", () => {
     void row;
     form.dispatchEvent(new Event("submit", { cancelable: true }));
     await flush();
-    const again = draw(quoteReply({ accepted: true }));
+    const keys = Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i));
+    const digest = createHash("sha256").update(TOKEN).digest("hex");
+    expect(keys).toEqual([`travelos-traveller-data-sent:${digest.slice(0, 16)}`]);
+    expect(keys.join("")).not.toContain(TOKEN.slice(0, 10));
+    const again = await draw(quoteReply({ accepted: true }));
     expect(again.root.querySelector(".tf-done")?.textContent).toContain(
       "Dados enviados — obrigado.",
     );

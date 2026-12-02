@@ -410,6 +410,79 @@ describe.sequential("quotes schema, functions and privileges (0004)", () => {
     expect(await accept("token-revoked")).toBe("UNAVAILABLE");
   });
 
+  it("accepting extends the unrevoked active links of the quote; revoked or expired links are not revived", async () => {
+    const quoteId = await seedQuote({ customerId: customerA, leadId: leadA });
+    await queryAsOwner(
+      `UPDATE "sales"."quote" SET "endDate" = ${today} + 400 WHERE id = '${quoteId}'::uuid`,
+    );
+    await markSent(quoteId);
+    const versionId = await seedVersion(quoteId, 1);
+    const activeLink = await seedShareLink(quoteId, versionId, "token-extend-active", "7 days");
+    const revokedLink = await seedShareLink(quoteId, versionId, "token-extend-revoked", "7 days");
+    await queryAsOwner(
+      `UPDATE "sales"."quote_share_link" SET "revokedAt" = now() WHERE "shareLinkId" = '${revokedLink}'::uuid`,
+    );
+    const expiredLink = await seedShareLink(quoteId, versionId, "token-extend-expired", "1 second");
+    await queryAsOwner(`SELECT pg_sleep(1.5)`);
+    const expiresOf = async (linkId: string) =>
+      (
+        await queryAsOwner<{ expiresAt: string }>(
+          `SELECT "expiresAt"::text AS "expiresAt" FROM "sales"."quote_share_link" WHERE "shareLinkId" = '${linkId}'::uuid`,
+        )
+      )[0]?.expiresAt;
+    const revokedBefore = await expiresOf(revokedLink);
+    const expiredBefore = await expiresOf(expiredLink);
+    const pushBefore = await queryAsOwner<{ version: string }>(
+      `SELECT version::text AS version FROM job_runtime.gateway_push WHERE "subjectId" = '${quoteId}'::uuid`,
+    );
+
+    expect(
+      await callText(`sales.accept_quote_share(${tokenHash("token-extend-active")}, 'Ana Quotes')`),
+    ).toBe("ACCEPTED");
+
+    // Trip end (today + 400) + 30 days is later than now + 90 days: the floor for the active link.
+    const [extended] = await queryAsOwner<{ expiresAt: string; floor: boolean }>(
+      `SELECT "expiresAt"::text AS "expiresAt",
+              "expiresAt" >= ((${today} + 430)::timestamp AT TIME ZONE 'UTC') AS floor
+         FROM "sales"."quote_share_link" WHERE "shareLinkId" = '${activeLink}'::uuid`,
+    );
+    expect(extended?.floor).toBe(true);
+    expect(await expiresOf(revokedLink)).toBe(revokedBefore);
+    expect(await expiresOf(expiredLink)).toBe(expiredBefore);
+
+    const pushAfter = await queryAsOwner<{ version: string; state: string }>(
+      `SELECT version::text AS version, state FROM job_runtime.gateway_push WHERE "subjectId" = '${quoteId}'::uuid`,
+    );
+    expect(pushAfter[0]?.state).toBe("PENDING");
+    expect(Number(pushAfter[0]?.version)).toBeGreaterThan(Number(pushBefore[0]?.version));
+  });
+
+  it("a quote without trip dates gets the 90-day floor, and a link cannot be extended before acceptance", async () => {
+    const quoteId = await seedQuote({ customerId: customerA, leadId: leadA });
+    await markSent(quoteId);
+    // Sending refuses a quote without trip dates, so the date is cleared afterwards: the 90-day floor still applies.
+    await queryAsOwner(`UPDATE "sales"."quote" SET "endDate" = NULL WHERE id = '${quoteId}'::uuid`);
+    const versionId = await seedVersion(quoteId, 1);
+    const linkId = await seedShareLink(quoteId, versionId, "token-extend-no-dates", "7 days");
+    expect(
+      await queryErrorConstraint(() =>
+        queryAsOwner(
+          `UPDATE "sales"."quote_share_link" SET "expiresAt" = now() + interval '365 days' WHERE "shareLinkId" = '${linkId}'::uuid`,
+        ),
+      ),
+    ).toBe("quote_share_link_immutable");
+    expect(
+      await callText(
+        `sales.accept_quote_share(${tokenHash("token-extend-no-dates")}, 'Ana Quotes')`,
+      ),
+    ).toBe("ACCEPTED");
+    const [row] = await queryAsOwner<{ ok: boolean }>(
+      `SELECT "expiresAt" >= now() + interval '89 days' AND "expiresAt" <= now() + interval '91 days' AS ok
+         FROM "sales"."quote_share_link" WHERE "shareLinkId" = '${linkId}'::uuid`,
+    );
+    expect(row?.ok).toBe(true);
+  });
+
   it("refuses to accept a superseded version, reports isLatest, and keeps the link readable after revision", async () => {
     const quoteId = await seedQuote({ customerId: customerA, leadId: leadA });
     await markSent(quoteId);
