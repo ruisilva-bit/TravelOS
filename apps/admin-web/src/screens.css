@@ -4,6 +4,7 @@
 @import "./proposal.css";
 @import "./pipeline.css";
 @import "./next-steps.css";
+@import "./forms.css";
 
 /* Sign-in, MFA and invitation acceptance */
 .auth-page {

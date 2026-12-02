@@ -1141,6 +1141,8 @@ export const runGatewaySync = async (
 
 export interface GatewayStatus {
   readonly enabled: boolean;
+  /** The website's public origin when the sync is on; the form builder shows it in the embed snippet. */
+  readonly publicBaseUrl?: string;
   readonly lastSuccessAt: string | null;
   readonly lastError?: GatewayErrorKind;
   /** Push queue rows waiting to be sent. */
@@ -1180,6 +1182,8 @@ export const toGatewayStatus = (enabled: boolean, state: GatewayStateRow | null)
 
 export interface StaffGatewayStatusOperationsDependencies extends StaffAuthorizationDependencies {
   readonly enabled: boolean;
+  /** The website's public origin, shown to staff so they can embed a form. Only used when enabled. */
+  readonly publicBaseUrl?: string | undefined;
   readonly readState: () => Promise<GatewayStateRow | null>;
   /** Puts every dead letter back to work. */
   readonly retryDeadLetters: () => Promise<GatewayRetryResult>;
@@ -1211,7 +1215,10 @@ export const createStaffGatewayStatusOperations = (
       null,
       GATEWAY_STATUS_PERMISSION_REQUIREMENTS.VIEW,
     );
-    return toGatewayStatus(dependencies.enabled, await dependencies.readState());
+    const status = toGatewayStatus(dependencies.enabled, await dependencies.readState());
+    return dependencies.enabled && dependencies.publicBaseUrl !== undefined
+      ? { ...status, publicBaseUrl: dependencies.publicBaseUrl }
+      : status;
   },
   async retryDeadLetters(cookieHeader) {
     await authorizeOperation(

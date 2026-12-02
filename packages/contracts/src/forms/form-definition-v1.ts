@@ -34,7 +34,7 @@ export type FormFieldType = (typeof FORM_FIELD_TYPES)[number];
 export type FormFieldRole = (typeof FORM_FIELD_ROLES)[number];
 
 /** Which field types each role may use. Each role appears at most once per form. */
-const ROLE_FIELD_TYPES: Readonly<Record<FormFieldRole, readonly FormFieldType[]>> = {
+export const FORM_ROLE_FIELD_TYPES: Readonly<Record<FormFieldRole, readonly FormFieldType[]>> = {
   DESTINATION: ["text", "select", "country"],
   TRAVEL_DATES: ["daterange"],
   ADULTS: ["number"],
@@ -50,6 +50,9 @@ const FIXED_FIELDS: Readonly<Record<string, { type: FormFieldType; required: boo
   phone: { type: "text", required: false },
   consent: { type: "boolean", required: true },
 };
+
+/** The four fields every form has. Their key, type and required flag cannot change. */
+export const FORM_FIXED_FIELD_KEYS = Object.keys(FIXED_FIELDS) as readonly string[];
 
 const FIELD_KEY = /^[a-z][a-z0-9_]{1,40}$/u;
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/u;
@@ -122,7 +125,7 @@ const checkFields = (fields: DraftFields, ctx: z.RefinementCtx): void => {
         });
       }
       seenRoles.add(field.role);
-      if (!ROLE_FIELD_TYPES[field.role].includes(field.type)) {
+      if (!FORM_ROLE_FIELD_TYPES[field.role].includes(field.type)) {
         ctx.addIssue({
           code: "custom",
           path: ["fields", index, "type"],

@@ -24,6 +24,8 @@ type AdminRoute =
   | { readonly kind: "pipeline" }
   | { readonly kind: "stage-settings" }
   | { readonly kind: "settings" }
+  | { readonly kind: "forms" }
+  | { readonly kind: "form-detail"; readonly formId: string }
   | { readonly kind: "lead-detail"; readonly leadId: string }
   | { readonly kind: "staff-invitations" }
   | { readonly kind: "staff-invitation-accept" }
@@ -49,6 +51,16 @@ const readRoute = (): AdminRoute => {
   if (rawPath === "/pedidos") return { kind: "pipeline" };
   if (rawPath === "/definicoes") return { kind: "settings" };
   if (rawPath === "/definicoes/etapas") return { kind: "stage-settings" };
+  if (rawPath === "/definicoes/formularios") return { kind: "forms" };
+  const formMatch = /^\/definicoes\/formularios\/([^/]+)$/u.exec(rawPath);
+  if (formMatch?.[1]) {
+    try {
+      const formId = decodeURIComponent(formMatch[1]);
+      return UUID_PATTERN.test(formId) ? { kind: "form-detail", formId } : { kind: "invalid" };
+    } catch {
+      return { kind: "invalid" };
+    }
+  }
   if (rawPath === "/clientes") return { kind: "customers" };
   if (rawPath === "/orcamentos") return { kind: "quotes" };
   if (rawPath === "/tarefas") return { kind: "tasks" };
@@ -163,6 +175,8 @@ export function AdminRoot() {
       route.kind === "pipeline" ||
       route.kind === "stage-settings" ||
       route.kind === "settings" ||
+      route.kind === "forms" ||
+      route.kind === "form-detail" ||
       route.kind === "lead-detail" ||
       route.kind === "staff-invitations" ||
       route.kind === "staff-invitation-accept" ||
@@ -515,6 +529,7 @@ export function AdminRoot() {
       leadId={route.kind === "lead-detail" ? route.leadId : null}
       customerId={route.kind === "customer-detail" ? route.customerId : null}
       quoteId={route.kind === "quote-detail" ? route.quoteId : null}
+      formId={route.kind === "form-detail" ? route.formId : null}
       canInviteStaff={staffContext?.canInviteStaff === true}
       permissions={staffContext?.permissions}
       trips={trips}

@@ -60,7 +60,16 @@ const useIsWon = (
         setLookupFailed(false);
         setAccepted(page.items.some((quote) => quote.state === "ACCEPTED"));
       },
-      () => current && setLookupFailed(true),
+      (failure: unknown) => {
+        if (!current) return;
+        // Without permission to read quotes the deal simply is not shown as won; no error message.
+        if (failure instanceof AdminApiError && failure.code === "ACCESS_DENIED") {
+          setLookupFailed(false);
+          setAccepted(false);
+          return;
+        }
+        setLookupFailed(true);
+      },
     );
     return () => {
       current = false;

@@ -171,6 +171,7 @@ const createAdminAuthOptions = async (
     });
     const gatewayStatusOperations = createStaffGatewayStatusOperations({
       enabled: manifest.gateway?.enabled === true,
+      publicBaseUrl: manifest.gateway?.publicBaseUrl,
       readState: () => readGatewayStateRow(persistence),
       retryDeadLetters: () => retryGatewayDeadLetters(persistence),
       authorizationRepository: staffAccessRepository,

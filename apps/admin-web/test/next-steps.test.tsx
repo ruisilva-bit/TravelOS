@@ -149,6 +149,17 @@ describe("Próximos passos", () => {
     expect(await screen.findByText("Próximos passos")).toBeInTheDocument();
   });
 
+  it("treats a refused quote lookup (403) as not won, without an error message", async () => {
+    serve((call) => (call.path.endsWith("/quotes") ? json({}, 403) : undefined));
+    render(nextSteps(pipelineInfo({ stageType: "NOVO" })));
+    await waitFor(() => expect(sawCall("GET", `/api/admin/leads/${LEAD}/quotes`)).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByText("Próximos passos")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Não foi possível verificar se a proposta foi aceite."),
+    ).not.toBeInTheDocument();
+  });
+
   it("uses the server deposit state and date, and asks for a refetch after each toggle", async () => {
     serve((call) => {
       if (call.path.endsWith("/travellers")) return json(travellers([]));

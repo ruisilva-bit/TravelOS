@@ -1,4 +1,4 @@
-import type { Lead } from "@travelos/backend-core";
+import { StaffAuthorizationError, type Lead } from "@travelos/backend-core";
 import {
   ADMIN_IDEMPOTENCY_KEY_HEADER,
   AdminIdempotencyKeySchema,
@@ -137,13 +137,21 @@ export const registerAdminLeadRoutes = (
         const pipeline =
           options.pipelineOperations === undefined
             ? null
-            : await options.pipelineOperations.getLeadInfo(cookie, leadId).catch(() => null);
+            : await options.pipelineOperations
+                .getLeadInfo(cookie, leadId)
+                .catch((error: unknown) => {
+                  // Only "not allowed to see the pipeline" is hidden; any other failure stays a real error.
+                  if (error instanceof StaffAuthorizationError && error.code === "FORBIDDEN") {
+                    return null;
+                  }
+                  throw error;
+                });
         send(
           response,
           200,
           AdminLeadDetailV1ResponseSchema.parse({
             ...mapLead(lead),
-            pipeline: pipeline === null ? null : { ...pipeline, formAnswers: pipeline.formAnswers },
+            pipeline,
           }),
         );
       },

@@ -396,6 +396,12 @@ describe("Admin Lead routes", () => {
       });
       expect(denied.statusCode).toBe(200);
       expect((denied.body as { pipeline: unknown }).pipeline).toBeNull();
+
+      // Anything other than "not allowed" is a real failure, not a silent null.
+      getLeadInfo.mockRejectedValue(new Error("database down"));
+      await expect(
+        harness.invoke("GET /api/admin/leads/:leadId", { headers: sessionHeaders() }),
+      ).rejects.toThrow("database down");
     });
 
     it("returns 404 for a Lead that does not exist in the session Agency (no cross-Agency oracle)", async () => {

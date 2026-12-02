@@ -1,0 +1,243 @@
+/* Request form builder and list. Tokens only. */
+.fb-layout {
+  display: grid;
+  gap: var(--space-4);
+  align-items: start;
+}
+
+@media (min-width: 68rem) {
+  .fb-layout {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  }
+
+  .fb-preview {
+    position: sticky;
+    top: var(--space-4);
+  }
+}
+
+.fb-edit {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.fb-card {
+  margin: 0;
+}
+
+.fb-card > * + * {
+  margin-top: var(--space-3);
+}
+
+.fb-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.fb-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.fb-style {
+  display: grid;
+  gap: var(--space-3);
+}
+
+@media (min-width: 36rem) {
+  .fb-style {
+    grid-template-columns: auto 1fr 1fr;
+    align-items: end;
+  }
+}
+
+.fb-fields {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.fb-field {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-medium);
+  background: var(--surface-raised);
+}
+
+.fb-field--open {
+  border-color: var(--action-primary);
+}
+
+.fb-field--drag {
+  opacity: 0.5;
+}
+
+.fb-field__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+}
+
+.fb-field__select {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  min-height: var(--touch-target);
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fb-field__select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.fb-field__label {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fb-field__meta {
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.fb-field__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.fb-lock,
+.fb-grip {
+  display: inline-flex;
+  flex: none;
+  width: 1.25rem;
+  justify-content: center;
+  color: var(--text-muted);
+}
+
+.fb-grip {
+  cursor: grab;
+}
+
+.fb-editor {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-top: 1px solid var(--border-rule);
+}
+
+.fb-editor__type {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.fb-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.fb-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.fb-actions--bar {
+  margin-top: 0;
+}
+
+.fb-snippet {
+  margin: 0;
+  padding: var(--space-3);
+  overflow-x: auto;
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+  font-size: var(--font-size-sm);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.fb-preview {
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-medium);
+  background: var(--surface-soft);
+}
+
+.fb-preview__title {
+  margin: 0 0 var(--space-3);
+  color: var(--text-muted);
+  font-size: var(--font-size-md);
+  font-weight: 600;
+}
+
+.fb-preview__frame {
+  border-radius: var(--radius-medium);
+  background: #fff;
+}
+
+.fb-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-medium);
+}
+
+.fb-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.fb-table th,
+.fb-table td {
+  padding: 10px var(--space-3);
+  border-bottom: 1px solid var(--border-rule);
+  text-align: left;
+}
+
+.fb-table tbody th {
+  font-weight: 600;
+}
+
+@media (max-width: 43.75rem) {
+  .fb-table thead {
+    display: none;
+  }
+
+  .fb-table tr,
+  .fb-table td,
+  .fb-table th {
+    display: block;
+  }
+
+  .fb-table td::before {
+    content: attr(data-label) ": ";
+    color: var(--text-muted);
+  }
+}

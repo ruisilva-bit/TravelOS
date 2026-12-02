@@ -16,6 +16,7 @@ import { CustomersView } from "./customers-view.js";
 import { GlobalSearch } from "./global-search.js";
 import { LeadsView } from "./leads-view.js";
 import { PipelineBoardView } from "./pipeline/board-view.js";
+import { FormsView } from "./forms/forms-view.js";
 import { StageSettingsView } from "./pipeline/stage-settings-view.js";
 import { QuotesView } from "./quotes-view.js";
 import { PermissionsProvider } from "./permissions.js";
@@ -57,6 +58,8 @@ interface AdminWorkspaceViewProps {
     | "pipeline"
     | "stage-settings"
     | "settings"
+    | "forms"
+    | "form-detail"
     | "lead-detail"
     | "staff-invitations"
     | "detail"
@@ -68,6 +71,7 @@ interface AdminWorkspaceViewProps {
   readonly leadId: string | null;
   readonly customerId?: string | null;
   readonly quoteId?: string | null;
+  readonly formId?: string | null;
   readonly canInviteStaff: boolean;
   /** Permission ids of the session; undefined when the server did not send them. */
   readonly permissions?: readonly string[] | undefined;
@@ -407,6 +411,7 @@ export function AdminWorkspaceView({
   leadId,
   customerId = null,
   quoteId = null,
+  formId = null,
   canInviteStaff,
   permissions,
   trips,
@@ -424,7 +429,7 @@ export function AdminWorkspaceView({
   const activeHref =
     page === "overview"
       ? "#/"
-      : page === "settings"
+      : page === "settings" || page === "forms" || page === "form-detail"
         ? "#/definicoes"
         : page === "staff-invitations"
           ? "#/equipa"
@@ -487,6 +492,11 @@ export function AdminWorkspaceView({
             state={workspace}
             onRetry={onRetryWorkspace}
             onWorkspaceUpdated={onWorkspaceUpdated}
+            onAuthenticationRequired={onAuthenticationRequired}
+          />
+        ) : page === "forms" || page === "form-detail" ? (
+          <FormsView
+            formId={page === "form-detail" ? formId : null}
             onAuthenticationRequired={onAuthenticationRequired}
           />
         ) : page === "settings" ? (

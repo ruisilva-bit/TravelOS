@@ -225,9 +225,14 @@ export function AgencySettingsView({
         title="Definições"
         description="Dados da agência e estado da ligação ao site."
         actions={
-          <a className="ds-button ds-button--ghost" href="#/definicoes/etapas">
-            Definições das etapas
-          </a>
+          <>
+            <a className="ds-button ds-button--ghost" href="#/definicoes/formularios">
+              Formulários de pedido
+            </a>
+            <a className="ds-button ds-button--ghost" href="#/definicoes/etapas">
+              Definições das etapas
+            </a>
+          </>
         }
       />
       {state === "loading" ? <StateMessage role="status">A carregar…</StateMessage> : null}

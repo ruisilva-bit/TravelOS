@@ -4,6 +4,8 @@ import { z } from "zod";
 export const AdminGatewayStatusV1ResponseSchema = z
   .object({
     enabled: z.boolean(),
+    /** The website's public origin while the sync is on, for the embed snippet of a request form. */
+    publicBaseUrl: z.string().max(200).optional(),
     lastSuccessAt: z.string().nullable(),
     lastError: z
       .enum([

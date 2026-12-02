@@ -10,6 +10,7 @@ import {
   planQuotePush,
   publicFormDefinition,
   runGatewaySync,
+  createStaffGatewayStatusOperations,
   toGatewayStatus,
   type GatewayEventOutcome,
   type GatewayLocalPort,
@@ -645,5 +646,52 @@ describe("gateway status", () => {
       pendingUploads: 0,
       oldestUploadAgeSeconds: null,
     });
+  });
+});
+
+describe("staff gateway status: public website address", () => {
+  const AGENCY = "abcdef12-3456-7abc-8def-000000000001";
+  const operations = (enabled: boolean, publicBaseUrl?: string) =>
+    createStaffGatewayStatusOperations({
+      enabled,
+      publicBaseUrl,
+      readState: async () => null,
+      retryDeadLetters: async () => ({ pushes: 0, pulls: 0, conversions: 0 }),
+      authorizationRepository: {
+        getStaffAuthorizationSnapshot: async () => ({
+          staffPrincipalId: "staff-principal-1",
+          agencyId: AGENCY as never,
+          membershipState: "ACTIVE" as const,
+          authorizationEpoch: 2n,
+          assignments: [
+            {
+              agencyId: AGENCY as never,
+              permissionId: "agency.view" as const,
+              scopeKind: "AGENCY" as const,
+              organizationUnitId: null,
+              accessLevel: "ALL" as const,
+              active: true,
+            },
+          ],
+        }),
+      },
+      sessionResolver: {
+        resolveStaffSession: async () => ({
+          sessionId: "staff-session-1",
+          staffPrincipalId: "staff-principal-1",
+          agencyId: AGENCY as never,
+          authorizationEpoch: 2n,
+          expiresAtEpochMs: Date.now() + 60_000,
+          recentMfaVerifiedAtEpochMs: null,
+        }),
+      },
+      nowEpochMs: Date.now,
+    } as never);
+
+  it("reports the public address only while the sync is on", async () => {
+    const on = await operations(true, "https://site.example.test").getStatus("cookie");
+    expect(on.publicBaseUrl).toBe("https://site.example.test");
+    const off = await operations(false, "https://site.example.test").getStatus("cookie");
+    expect(off.publicBaseUrl).toBeUndefined();
   });
 });
