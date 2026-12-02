@@ -1,0 +1,140 @@
+/* Próximos passos, trip documentation, reservations and settings. Tokens only. */
+.ns-section {
+  margin-top: var(--space-6);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-rule);
+  display: grid;
+  gap: var(--space-3);
+}
+.ns-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.ns-subheading {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-lg);
+}
+.ns-muted {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+.ns-list,
+.ns-docs,
+.ns-errors {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+.ns-traveller,
+.ns-reservation {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-medium);
+  background: var(--surface-raised);
+}
+.ns-traveller__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.ns-reservation {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+}
+.ns-reservation__main {
+  display: grid;
+  gap: var(--space-1);
+}
+.ns-doc {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.ns-doc__thumb,
+.ns-doc__icon {
+  flex: none;
+  width: 3rem;
+  height: 3rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+}
+.ns-doc__thumb {
+  object-fit: cover;
+}
+.ns-doc__icon {
+  display: grid;
+  place-items: center;
+  background: var(--surface-soft);
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+}
+.ns-doc__meta {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
+.ns-doc__name {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.ns-doc__sub {
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+.ns-drop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-6);
+  border: 2px dashed var(--control-border);
+  border-radius: var(--radius-medium);
+  background: var(--surface-soft);
+}
+.ns-drop p {
+  margin: 0;
+}
+.ns-drop--active {
+  border-color: var(--action-primary);
+  background: var(--status-info-bg);
+}
+.ns-drop__input {
+  display: none;
+}
+.ns-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: var(--space-3);
+  margin: 0 0 var(--space-3);
+}
+.ns-facts dt {
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+.ns-facts dd {
+  margin: var(--space-1) 0 0;
+  font-weight: 600;
+}
+.ns-settings-card {
+  margin-top: var(--space-6);
+}
+@media (max-width: 40rem) {
+  .ns-reservation {
+    grid-template-columns: 1fr;
+  }
+  .ns-doc {
+    flex-wrap: wrap;
+  }
+}

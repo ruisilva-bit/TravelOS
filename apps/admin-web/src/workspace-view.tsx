@@ -3,6 +3,7 @@ import {
   ButtonLink,
   EmptyState,
   PageHeader,
+  ToastProvider,
   SectionHeading,
   StateMessage,
   StatusPill,
@@ -17,6 +18,9 @@ import { LeadsView } from "./leads-view.js";
 import { PipelineBoardView } from "./pipeline/board-view.js";
 import { StageSettingsView } from "./pipeline/stage-settings-view.js";
 import { QuotesView } from "./quotes-view.js";
+import { AgencySettingsView } from "./next-steps/agency-settings-view.js";
+import { TripDocuments } from "./next-steps/trip-documents.js";
+import { TripReservations } from "./next-steps/trip-reservations.js";
 import { StaffInvitationsView } from "./staff-invitations-view.js";
 import { TripCreateForm, TripWorkspaceEditor } from "./trip-workflows.js";
 import type { AdminWorkflowWorkspace } from "./trip-workflows.js";
@@ -51,6 +55,7 @@ interface AdminWorkspaceViewProps {
     | "leads"
     | "pipeline"
     | "stage-settings"
+    | "settings"
     | "lead-detail"
     | "staff-invitations"
     | "detail"
@@ -376,6 +381,15 @@ function TripDetail({
           </ol>
         )}
       </section>
+      <ToastProvider>
+        <TripReservations
+          key={trip.id}
+          tripId={trip.id}
+          reservations={state.workspace.reservations}
+          onAuthenticationRequired={onAuthenticationRequired}
+        />
+        <TripDocuments tripId={trip.id} onAuthenticationRequired={onAuthenticationRequired} />
+      </ToastProvider>
       <TripWorkspaceEditor
         workspace={state.workspace}
         onWorkspaceUpdated={onWorkspaceUpdated}
@@ -406,20 +420,22 @@ export function AdminWorkspaceView({
   const activeHref =
     page === "overview"
       ? "#/"
-      : page === "staff-invitations"
-        ? "#/equipa"
-        : page === "leads" ||
-            page === "lead-detail" ||
-            page === "pipeline" ||
-            page === "stage-settings"
-          ? "#/pedidos"
-          : page === "customers" || page === "customer-detail"
-            ? "#/clientes"
-            : page === "quotes" || page === "quote-detail"
-              ? "#/orcamentos"
-              : page === "tasks"
-                ? "#/tarefas"
-                : "#/viagens";
+      : page === "settings"
+        ? "#/definicoes"
+        : page === "staff-invitations"
+          ? "#/equipa"
+          : page === "leads" ||
+              page === "lead-detail" ||
+              page === "pipeline" ||
+              page === "stage-settings"
+            ? "#/pedidos"
+            : page === "customers" || page === "customer-detail"
+              ? "#/clientes"
+              : page === "quotes" || page === "quote-detail"
+                ? "#/orcamentos"
+                : page === "tasks"
+                  ? "#/tarefas"
+                  : "#/viagens";
   const navigation = [
     { href: "#/", label: "Hoje" },
     { href: "#/clientes", label: "Clientes" },
@@ -427,6 +443,7 @@ export function AdminWorkspaceView({
     { href: "#/orcamentos", label: "Orçamentos" },
     { href: "#/viagens", label: "Viagens" },
     { href: "#/tarefas", label: "Tarefas" },
+    { href: "#/definicoes", label: "Definições" },
     ...(canInviteStaff ? [{ href: "#/equipa", label: "Equipa" }] : []),
   ];
   const headerContext = navigation.find((item) => item.href === activeHref)?.label ?? "";
@@ -467,6 +484,8 @@ export function AdminWorkspaceView({
           onWorkspaceUpdated={onWorkspaceUpdated}
           onAuthenticationRequired={onAuthenticationRequired}
         />
+      ) : page === "settings" ? (
+        <AgencySettingsView onAuthenticationRequired={onAuthenticationRequired} />
       ) : page === "staff-invitations" ? (
         <StaffInvitationsView onAuthenticationRequired={onAuthenticationRequired} />
       ) : page === "customers" || page === "customer-detail" ? (

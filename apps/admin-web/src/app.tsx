@@ -23,6 +23,7 @@ type AdminRoute =
   | { readonly kind: "leads" }
   | { readonly kind: "pipeline" }
   | { readonly kind: "stage-settings" }
+  | { readonly kind: "settings" }
   | { readonly kind: "lead-detail"; readonly leadId: string }
   | { readonly kind: "staff-invitations" }
   | { readonly kind: "staff-invitation-accept" }
@@ -46,6 +47,7 @@ const readRoute = (): AdminRoute => {
   if (rawPath === "/viagens" || rawPath === "/trips") return { kind: "trips" };
   if (rawPath === "/leads") return { kind: "leads" };
   if (rawPath === "/pedidos") return { kind: "pipeline" };
+  if (rawPath === "/definicoes") return { kind: "settings" };
   if (rawPath === "/definicoes/etapas") return { kind: "stage-settings" };
   if (rawPath === "/clientes") return { kind: "customers" };
   if (rawPath === "/orcamentos") return { kind: "quotes" };
@@ -160,6 +162,7 @@ export function AdminRoot() {
       route.kind === "leads" ||
       route.kind === "pipeline" ||
       route.kind === "stage-settings" ||
+      route.kind === "settings" ||
       route.kind === "lead-detail" ||
       route.kind === "staff-invitations" ||
       route.kind === "staff-invitation-accept" ||

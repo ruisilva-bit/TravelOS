@@ -858,6 +858,7 @@ describe("Admin Web", () => {
       ["Orçamentos", "#/orcamentos"],
       ["Viagens", "#/viagens"],
       ["Tarefas", "#/tarefas"],
+      ["Definições", "#/definicoes"],
     ]);
     expect(screen.getByRole("link", { name: "Tarefas" })).toHaveAttribute("aria-current", "page");
     expect(mocks.fetch).not.toHaveBeenCalledWith("/api/admin/trips?limit=25", expect.anything());

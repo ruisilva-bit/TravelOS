@@ -17,6 +17,7 @@ import {
 import type { StatusTone, TableColumn } from "@travelos/design-system";
 
 import { EntityQuotes } from "./entity-quotes.js";
+import { NextSteps } from "./next-steps/next-steps.js";
 import {
   AdminApiError,
   createAdminLead,
@@ -711,6 +712,11 @@ function LeadDetail({
           onAuthenticationRequired={onAuthenticationRequired}
         />
       </section>
+      <NextSteps
+        leadId={lead.id}
+        qualified={lead.state === "QUALIFIED"}
+        onAuthenticationRequired={onAuthenticationRequired}
+      />
       {isOpen ? (
         <>
           <div className="admin-workflow__actions lead-actions">
