@@ -6,7 +6,7 @@ import {
   renderProposalPage,
   type ProposalPageView,
 } from "../src/proposal-page-renderer.js";
-import { sampleProposal } from "./proposal-fixture.js";
+import { sampleProposal } from "../../../packages/proposal-renderer/test/proposal-fixture.js";
 
 const TOKEN = "a".repeat(43);
 const view = (over: Partial<ProposalPageView> = {}): ProposalPageView => ({

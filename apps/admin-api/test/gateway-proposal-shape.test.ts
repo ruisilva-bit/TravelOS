@@ -1,8 +1,8 @@
 import { isCustomerProposalShape, planQuotePush } from "@travelos/backend-core";
-import { QuoteProposalV1Schema } from "@travelos/contracts/share";
+import { PublicQuotePayloadV1Schema, QuoteProposalV1Schema } from "@travelos/contracts/share";
 import { describe, expect, it } from "vitest";
 
-import { sampleProposal } from "./proposal-fixture.js";
+import { sampleProposal } from "../../../packages/proposal-renderer/test/proposal-fixture.js";
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const HASH = "ab".repeat(32);
@@ -53,5 +53,48 @@ describe("gateway push allowlist against the strict QuoteProposalV1 contract", (
     }
     // Every poison case must have found its element in the fixture, or the test would pass vacuously.
     expect(exercised).toBe(poisons.length);
+  });
+});
+
+describe("public payment block of an accepted quote", () => {
+  const accepted = (payment: unknown) => ({
+    ...row(sampleProposal()),
+    acceptedAt: "2027-02-02T10:00:00.000Z",
+    payment: payment as never,
+  });
+  const pushed = (r: ReturnType<typeof accepted>): Json => {
+    const [action] = planQuotePush([r], 0);
+    if (action?.type !== "PUT_DOCUMENT") throw new Error("expected a put");
+    return action.document.payload;
+  };
+
+  it("adds amounts, beneficiary and IBAN, and the result satisfies the public contract", () => {
+    const payload = pushed(
+      accepted({ iban: "PT50000201231234567890154", paymentInstructions: " Indique o ORC. " }),
+    );
+    expect(payload.payment).toEqual({
+      currency: "EUR",
+      depositMinor: "103500",
+      balanceMinor: "241500",
+      balanceDueDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/u),
+      iban: "PT50000201231234567890154",
+      paymentInstructions: "Indique o ORC.",
+      beneficiary: "Agência Exemplo Viagens",
+    });
+    expect(PublicQuotePayloadV1Schema.safeParse(payload).success).toBe(true);
+    expect(QuoteProposalV1Schema.safeParse(payload).success).toBe(false);
+  });
+
+  it("without an IBAN the block has no iban key; before acceptance there is no block", () => {
+    const noIban = pushed(accepted({ iban: null, paymentInstructions: null }));
+    expect(noIban.payment).not.toHaveProperty("iban");
+    expect(noIban.payment).not.toHaveProperty("paymentInstructions");
+    expect(pushed(accepted(null)).payment).toMatchObject({ depositMinor: "103500" });
+    expect(pushed({ ...accepted(null), acceptedAt: null as never }).payment).toBeUndefined();
+  });
+
+  it("a stored snapshot that already carries a payment key is refused", () => {
+    const poisoned = { ...sampleProposal(), payment: { iban: "x" } };
+    expect(() => planQuotePush([row(poisoned)], 0)).toThrow();
   });
 });

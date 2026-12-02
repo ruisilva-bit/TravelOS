@@ -77,6 +77,6 @@ export const boot = (): void => {
   const challenge = document.getElementById("challenge");
   if (root === null || challenge === null) return;
   void startPage(root, challenge, location.hash);
-  // Pasting another link into the same tab only changes the fragment, so start again.
-  window.addEventListener("hashchange", () => void startPage(root, challenge, location.hash));
+  // Pasting another link into the same tab only changes the fragment: reload so nothing of the old page stays.
+  window.addEventListener("hashchange", () => location.reload());
 };

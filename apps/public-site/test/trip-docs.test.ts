@@ -4,10 +4,13 @@ import { describe, expect, it } from "vitest";
 import { formatSize, renderTripDocs } from "../src/trip-docs-page.js";
 import { fakeApi, TOKEN } from "./fakes.js";
 
-const reply = (payload: unknown, state: Partial<{ latest: boolean; expired: boolean }> = {}) => ({
+const reply = (
+  payload: unknown,
+  state: Partial<{ latest: boolean; expired: boolean; expiresAt: string | null }> = {},
+) => ({
   kind: "TRIP_DOCS" as const,
   payload,
-  state: { latest: true, expired: false, accepted: false, ...state },
+  state: { latest: true, expired: false, accepted: false, expiresAt: null, ...state },
 });
 
 const payload = {
@@ -52,6 +55,13 @@ describe("trip documentation page", () => {
     const root = document.createElement("div");
     renderTripDocs(root, TOKEN, reply(null, { expired: true }), fakeApi());
     expect(root.textContent).toContain("expirou");
+    renderTripDocs(
+      root,
+      TOKEN,
+      reply(null, { expired: true, expiresAt: "2027-03-15T12:00:00Z" }),
+      fakeApi(),
+    );
+    expect(root.textContent).toContain("expirou em 15 de março de 2027");
     renderTripDocs(root, TOKEN, reply(null, { latest: false }), fakeApi());
     expect(root.textContent).toContain("foi atualizada");
   });

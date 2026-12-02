@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { TurnstileUnavailableError } from "../src/turnstile.js";
 import { mountAll } from "../src/widget.js";
 import { fail, fakeApi, flush, ok, tokens } from "./fakes.js";
 
@@ -146,5 +147,40 @@ describe("website widget", () => {
   it("says the form is unavailable for an unknown form, without throwing", async () => {
     await mount(fakeApi());
     expect(document.body.textContent).toContain("Este formulário não está disponível");
+  });
+
+  it("offline: keeps the draft and says so without asking Turnstile", async () => {
+    const api = fakeApi({ formDefinition: vi.fn(async () => published()) });
+    const source = tokens();
+    host();
+    await mountAll(document, { api, tokens: () => source });
+    type("Nome completo", "Ana Silva");
+    type("Telefone", "+351 912 345 678");
+    (document.querySelector("input[name=consent]") as HTMLInputElement).checked = true;
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await submit();
+    expect(source.getToken).not.toHaveBeenCalled();
+    expect(api.submitForm).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Não foi possível enviar, tente novamente.");
+    expect(localStorage.getItem("travelos-form-draft:pedido-ferias")).toContain("Ana Silva");
+  });
+
+  it("a Turnstile script that cannot load counts as a network failure", async () => {
+    const api = fakeApi({ formDefinition: vi.fn(async () => published()) });
+    host();
+    await mountAll(document, {
+      api,
+      tokens: () => ({
+        getToken: async () => {
+          throw new TurnstileUnavailableError("blocked");
+        },
+      }),
+    });
+    type("Nome completo", "Ana Silva");
+    type("Telefone", "+351 912 345 678");
+    (document.querySelector("input[name=consent]") as HTMLInputElement).checked = true;
+    await submit();
+    expect(document.body.textContent).toContain("Não foi possível enviar, tente novamente.");
+    expect(localStorage.getItem("travelos-form-draft:pedido-ferias")).toContain("Ana Silva");
   });
 });

@@ -37,6 +37,8 @@ export interface PageDataReply {
     readonly latest: boolean;
     readonly expired: boolean;
     readonly accepted: boolean;
+    /** When the link stops working (ISO), or null when the server did not say. */
+    readonly expiresAt: string | null;
   };
 }
 
@@ -174,6 +176,7 @@ export const createApi = (
             latest: state["latest"] === true,
             expired: state["expired"] === true,
             accepted: state["accepted"] === true,
+            expiresAt: typeof state["expiresAt"] === "string" ? state["expiresAt"] : null,
           },
         };
       }),

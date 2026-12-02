@@ -232,6 +232,11 @@ export interface QuotePushRow {
   readonly revokedAt: string | null;
   readonly isLatest: boolean;
   readonly acceptedAt: string | null;
+  /** The agency's payment details, read only for an accepted quote. Null/absent: no IBAN to show. */
+  readonly payment?: {
+    readonly iban: string | null;
+    readonly paymentInstructions: string | null;
+  } | null;
 }
 
 export interface FormPushRow {
@@ -458,6 +463,21 @@ const matchesShape = (value: unknown, shape: ProposalShape): boolean => {
   );
 };
 
+/** The public payment block added to an accepted quote's page. */
+const PAYMENT_SHAPE: ProposalShape = {
+  currency: true,
+  depositMinor: true,
+  balanceMinor: true,
+  balanceDueDate: true,
+  iban: true,
+  paymentInstructions: true,
+  beneficiary: true,
+};
+const PUSHED_PROPOSAL_SHAPE: ProposalShape = {
+  ...(QUOTE_PROPOSAL_SHAPE as { readonly [key: string]: ProposalShape }),
+  payment: PAYMENT_SHAPE,
+};
+
 /** True when the payload has no key outside the customer contract, at any depth. */
 export const isCustomerProposalShape = (payload: unknown): boolean =>
   matchesShape(payload, QUOTE_PROPOSAL_SHAPE);
@@ -467,6 +487,34 @@ const CLOSED_QUOTE_STATES: ReadonlySet<string> = new Set(["EXPIRED", "DECLINED",
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+const withPaymentBlock = (
+  payload: Readonly<Record<string, unknown>>,
+  info: { readonly iban: string | null; readonly paymentInstructions: string | null } | null,
+): Readonly<Record<string, unknown>> => {
+  const totals = isRecord(payload["totals"]) ? payload["totals"] : {};
+  const quote = isRecord(payload["quote"]) ? payload["quote"] : {};
+  const agency = isRecord(payload["agency"]) ? payload["agency"] : {};
+  const minor = (value: unknown): string | undefined =>
+    isRecord(value) && typeof value["minorUnits"] === "string" ? value["minorUnits"] : undefined;
+  const deposit = minor(totals["deposit"]);
+  const balance = minor(totals["balance"]);
+  const instructions = info?.paymentInstructions?.trim() ?? "";
+  return {
+    ...payload,
+    payment: {
+      currency: quote["currency"],
+      ...(deposit === undefined ? {} : { depositMinor: deposit }),
+      ...(balance === undefined ? {} : { balanceMinor: balance }),
+      ...(typeof totals["balanceDueDate"] === "string"
+        ? { balanceDueDate: totals["balanceDueDate"] }
+        : {}),
+      ...(info?.iban ? { iban: info.iban } : {}),
+      ...(instructions === "" ? {} : { paymentInstructions: instructions }),
+      beneficiary: agency["displayName"],
+    },
+  };
+};
 
 /**
  * One action per share link of a quote. Revoked, expired and closed quotes are removed; a live link
@@ -484,11 +532,18 @@ export const planQuotePush = (rows: readonly QuotePushRow[], now: number): Gatew
     if (!HASH_PATTERN.test(row.tokenHash) || !isCustomerProposalShape(row.payload)) {
       throw new GatewayPermanentError("UNSAFE_PAYLOAD");
     }
+    const payload =
+      row.acceptedAt === null
+        ? (row.payload as Readonly<Record<string, unknown>>)
+        : withPaymentBlock(row.payload as Readonly<Record<string, unknown>>, row.payment ?? null);
+    if (!matchesShape(payload, PUSHED_PROPOSAL_SHAPE)) {
+      throw new GatewayPermanentError("UNSAFE_PAYLOAD");
+    }
     return {
       type: "PUT_DOCUMENT",
       document: {
         tokenHash: row.tokenHash,
-        payload: row.payload as Readonly<Record<string, unknown>>,
+        payload,
         latest: row.isLatest && (row.quoteState === "SENT" || row.quoteState === "ACCEPTED"),
         expiresAt: row.linkExpiresAt,
         acceptedAt: row.acceptedAt,

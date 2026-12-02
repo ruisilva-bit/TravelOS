@@ -2,6 +2,7 @@ export {
   escapeHtml,
   formatLongDate,
   formatMoney,
+  groupIban,
   PROPOSAL_TEXT,
   renderProposalBody,
   renderProposalNotice,

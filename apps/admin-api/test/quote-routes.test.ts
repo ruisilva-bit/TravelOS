@@ -10,7 +10,7 @@ import {
   type StaffTripOperations,
 } from "@travelos/backend-core";
 import type { AuthSurfacePolicy } from "@travelos/auth-adapters";
-import { sampleProposal } from "./proposal-fixture.js";
+import { sampleProposal } from "../../../packages/proposal-renderer/test/proposal-fixture.js";
 import { registerAdminRoutes, type AdminExpressApplication } from "../src/admin-routes.js";
 
 const policy: AuthSurfacePolicy = {

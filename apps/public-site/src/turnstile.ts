@@ -22,6 +22,9 @@ interface TurnstileWindow {
   turnstile?: TurnstileApi;
 }
 
+/** The Turnstile script could not be loaded (offline, blocked): to the visitor this is a network problem. */
+export class TurnstileUnavailableError extends Error {}
+
 export interface TokenSource {
   /** A fresh single-use token. Rejects when the check could not be completed. */
   getToken(): Promise<string>;
@@ -46,10 +49,12 @@ const loadScript = (doc: Document): Promise<TurnstileApi> =>
     script.referrerPolicy = "no-referrer";
     script.addEventListener("load", () => {
       const api = apiOf(doc);
-      if (api === undefined) reject(new Error("turnstile missing"));
+      if (api === undefined) reject(new TurnstileUnavailableError("turnstile missing"));
       else resolve(api);
     });
-    script.addEventListener("error", () => reject(new Error("turnstile blocked")));
+    script.addEventListener("error", () =>
+      reject(new TurnstileUnavailableError("turnstile blocked")),
+    );
     doc.head.append(script);
   });
 
@@ -102,3 +107,7 @@ export const createTokenSource = (
     },
   };
 };
+
+/** "network" when the check could not even load (keep the draft, say try again); "captcha" when it failed or was refused. */
+export const tokenFailureKind = (error: unknown): "network" | "captcha" =>
+  error instanceof TurnstileUnavailableError ? "network" : "captcha";

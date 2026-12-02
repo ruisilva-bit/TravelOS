@@ -1,16 +1,47 @@
 // HTTP helpers shared by the handlers: one JSON response shape, the constant answers, streamed and capped
 // body reads, the client IP and its rate-limit key. Every answer carries the CORS headers of the agency domain.
 
+/** What CORS needs for one request: the origin to echo back, or null when the caller is not allowed. */
 export interface HttpContext {
-  readonly siteOrigin: string;
+  readonly allowOrigin: string | null;
 }
+
+export type CorsScope = "public" | "forms";
+
+/**
+ * The website form endpoints (scope "forms") answer the agency's own site and the public pages; every other
+ * endpoint answers only the public pages. The request Origin is echoed back only when it is on the list;
+ * otherwise no Access-Control-Allow-Origin header is sent and the browser refuses the answer.
+ */
+export const corsContext = (
+  req: Request,
+  deps: { readonly siteOrigin: string; readonly allowedOrigins: readonly string[] },
+  scope: CorsScope,
+): HttpContext => {
+  const origin = req.headers.get("origin");
+  const allowed = scope === "forms" ? [...deps.allowedOrigins, deps.siteOrigin] : [deps.siteOrigin];
+  return { allowOrigin: origin !== null && allowed.includes(origin) ? origin : null };
+};
+
+/** Parses the ALLOWED_ORIGINS secret: comma-separated exact origins, no wildcard, no path. */
+export const parseAllowedOrigins = (value: string): string[] =>
+  value
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => item !== "" && item !== "*")
+    .map((item) => {
+      const url = new URL(item);
+      if (url.origin !== item.replace(/\/+$/u, ""))
+        throw new Error("ALLOWED_ORIGINS must hold bare origins");
+      return url.origin;
+    });
 
 export const MAX_SUBMIT_BYTES = 64 * 1024;
 export const MAX_ACTION_BYTES = 256 * 1024;
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 export const baseHeaders = (ctx: HttpContext): Record<string, string> => ({
-  "access-control-allow-origin": ctx.siteOrigin,
+  ...(ctx.allowOrigin === null ? {} : { "access-control-allow-origin": ctx.allowOrigin }),
   "access-control-allow-headers": "content-type, x-turnstile-token",
   "access-control-allow-methods": "GET, POST, OPTIONS",
   "cache-control": "no-store",

@@ -1,6 +1,6 @@
 // Deno entrypoint for the submit-form Edge Function. Thin wiring only: the logic and its tests live in ../_shared.
 // Connects as the service_role inside each transaction (SET LOCAL ROLE), so grants are the ones tested in
-// tests/supabase/exchange.test.ts. Secrets: TURNSTILE_SECRET, IP_HASH_SALT, PUBLIC_SITE_ORIGIN.
+// tests/supabase/exchange.test.ts. Secrets: TURNSTILE_SECRET, IP_HASH_SALT, PUBLIC_SITE_ORIGIN, ALLOWED_ORIGINS.
 import postgres from "npm:postgres@3.4.7";
 
 import { createRuntimeDeps, route } from "../_shared/runtime.ts";
@@ -18,4 +18,4 @@ const deps = createRuntimeDeps({
     }),
 });
 
-Deno.serve(route(deps, handleSubmitForm));
+Deno.serve(route(deps, handleSubmitForm, "forms"));

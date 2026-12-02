@@ -1,7 +1,7 @@
 // GET /download?token=...&file=<uuid>: one published file, always as an attachment. Only a live link gets it.
 import type { ExchangeDeps } from "./deps.ts";
 import { isLive } from "./document-state.ts";
-import { baseHeaders, jsonResponse, notFoundResponse } from "./http.ts";
+import { baseHeaders, jsonResponse, notFoundResponse, corsContext } from "./http.ts";
 import { hashToken, isWellFormedToken } from "./token.ts";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
@@ -17,7 +17,7 @@ export const attachmentDisposition = (filename: string): string => {
 };
 
 export const handleDownload = async (req: Request, deps: ExchangeDeps): Promise<Response> => {
-  const ctx = { siteOrigin: deps.siteOrigin };
+  const ctx = corsContext(req, deps, "public");
   if (req.method !== "GET") return jsonResponse(ctx, 405, { error: "method_not_allowed" });
 
   const url = new URL(req.url);

@@ -31,6 +31,7 @@ import { MAX_UPLOAD_BYTES as MAX_FILE_BYTES } from "../../supabase/functions/_sh
 const repositoryRoot = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const DATABASE = "travelos_supabase_exchange";
 const SITE_ORIGIN = "https://propostas.example.com";
+const AGENCY_ORIGIN = "https://www.agencia.example.com";
 const EXCHANGE = "https://exchange.example.test/functions/v1";
 const CAPTCHA_OK = "captcha-ok";
 const PDF_BYTES = new TextEncoder().encode("%PDF-1.7\n% synthetic test document\n");
@@ -84,6 +85,7 @@ const depsFor = (client: Client): ExchangeDeps => ({
   turnstile: async (token) => token === CAPTCHA_OK,
   now: () => new Date(),
   siteOrigin: SITE_ORIGIN,
+  allowedOrigins: [AGENCY_ORIGIN, SITE_ORIGIN],
   ipHashKey: "synthetic-ip-salt",
 });
 
@@ -477,9 +479,10 @@ describe("Supabase exchange schema", () => {
     expect(supersededBody.state.latest).toBe(false);
 
     const expiredBody = (await (await pageFor(expired)).json()) as {
-      state: { expired: boolean };
+      state: { expired: boolean; expiresAt: string };
     };
     expect(expiredBody.state.expired).toBe(true);
+    expect(Number.isNaN(Date.parse(expiredBody.state.expiresAt))).toBe(false);
 
     const unknown = await snapshot(await pageFor(newToken()));
     expect(unknown.status).toBe(404);
@@ -730,13 +733,57 @@ describe("Supabase exchange schema", () => {
     expect(malformed).toEqual(unknown);
   });
 
-  it("CORS preflight answers 204 with the site origin and a 600 s max-age", async () => {
-    const response = await route(
+  it("CORS preflight echoes only listed origins: forms accept the agency site, the rest only the public site", async () => {
+    const preflight = async (
+      handler: Parameters<typeof route>[1],
+      scope: "forms" | "public",
+      origin?: string,
+    ) =>
+      route(
+        serviceDeps,
+        handler,
+        scope,
+      )(
+        new Request(`${EXCHANGE}/x`, {
+          method: "OPTIONS",
+          headers: origin === undefined ? {} : { origin },
+        }),
+      );
+    const forms = await preflight(handleFormDefinition, "forms", AGENCY_ORIGIN);
+    expect(forms.status).toBe(204);
+    expect(forms.headers.get("access-control-allow-origin")).toBe(AGENCY_ORIGIN);
+    expect(forms.headers.get("access-control-max-age")).toBe("600");
+    expect(forms.headers.get("vary")).toBe("origin");
+    expect(
+      (await preflight(handleFormDefinition, "forms", SITE_ORIGIN)).headers.get(
+        "access-control-allow-origin",
+      ),
+    ).toBe(SITE_ORIGIN);
+    for (const origin of ["https://evil.example.com", undefined]) {
+      const refused = await preflight(handleFormDefinition, "forms", origin);
+      expect(refused.headers.get("access-control-allow-origin")).toBeNull();
+      expect(refused.headers.get("vary")).toBe("origin");
+    }
+    const page = await preflight(handlePageData, "public", AGENCY_ORIGIN);
+    expect(page.headers.get("access-control-allow-origin")).toBeNull();
+    expect(
+      (await preflight(handlePageData, "public", SITE_ORIGIN)).headers.get(
+        "access-control-allow-origin",
+      ),
+    ).toBe(SITE_ORIGIN);
+  });
+
+  it("answers carry the echoed origin per endpoint scope", async () => {
+    const withOrigin = (url: string, origin: string) => new Request(url, { headers: { origin } });
+    const form = await handleFormDefinition(
+      withOrigin(`${EXCHANGE}/form-definition?slug=nao-existe`, AGENCY_ORIGIN),
       serviceDeps,
-      handleFormDefinition,
-    )(new Request(`${EXCHANGE}/form-definition`, { method: "OPTIONS" }));
-    expect(response.status).toBe(204);
-    expect(response.headers.get("access-control-allow-origin")).toBe(SITE_ORIGIN);
-    expect(response.headers.get("access-control-max-age")).toBe("600");
+    );
+    expect(form.headers.get("access-control-allow-origin")).toBe(AGENCY_ORIGIN);
+    const page = await handlePageData(
+      withOrigin(`${EXCHANGE}/page-data?token=${"a".repeat(43)}`, AGENCY_ORIGIN),
+      serviceDeps,
+    );
+    expect(page.headers.get("access-control-allow-origin")).toBeNull();
   });
 });

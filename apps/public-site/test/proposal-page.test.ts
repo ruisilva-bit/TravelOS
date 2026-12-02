@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { renderProposalPage } from "../../admin-api/src/proposal-page-renderer.js";
-import { sampleProposal } from "../../admin-api/test/proposal-fixture.js";
+import { sampleProposal } from "../../../packages/proposal-renderer/test/proposal-fixture.js";
 import { tokenFromHash, startPage } from "../src/page.js";
 import { renderQuote } from "../src/proposal-page.js";
 import { chooseFiles, fail, fakeApi, file, flush, ok, quoteReply, TOKEN, tokens } from "./fakes.js";
@@ -74,7 +74,7 @@ describe("proposal page", () => {
     const superseded = draw({
       kind: "QUOTE",
       payload: null,
-      state: { latest: false, expired: false, accepted: false },
+      state: { latest: false, expired: false, accepted: false, expiresAt: null },
     });
     expect(superseded.root.textContent).toBe(
       "Esta proposta foi atualizada. Peça o link mais recente à agência.",
@@ -82,7 +82,7 @@ describe("proposal page", () => {
     const expired = draw({
       kind: "QUOTE",
       payload: null,
-      state: { latest: true, expired: true, accepted: false },
+      state: { latest: true, expired: true, accepted: false, expiresAt: null },
     });
     expect(expired.root.textContent).toContain("Esta proposta expirou.");
     expect(expired.root.querySelector("form")).toBeNull();
@@ -148,6 +148,113 @@ describe("proposal page", () => {
     const form = root.querySelector<HTMLFormElement>('form[data-public-action="request-changes"]')!;
     form.dispatchEvent(new Event("submit", { cancelable: true }));
     expect(api.action).not.toHaveBeenCalled();
+  });
+});
+
+describe("snapshot checks", () => {
+  type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const withPayload = (change: (payload: Record<string, Json>) => void) => {
+    const payload = JSON.parse(JSON.stringify(sampleProposal())) as Record<string, Json>;
+    change(payload);
+    return { ...quoteReply(), payload };
+  };
+  const UNAVAILABLE = "Esta ligação não existe, expirou ou foi revogada.";
+
+  it("shows the unavailable notice for anything that is not exactly the contract", () => {
+    const bad = [
+      withPayload((p) => (p["quote"]["adults"] = "<img src=x onerror=alert(1)>")),
+      withPayload((p) => (p["quote"]["children"] = "1")),
+      withPayload((p) => (p["quote"]["heroImageUrl"] = "javascript:alert(1)")),
+      withPayload(
+        (p) => (p["accommodations"][0]["imageUrl"] = "http://insecure.example.test/a.jpg"),
+      ),
+      withPayload((p) => (p["supplierCost"] = "1")),
+      withPayload((p) => (p["totals"]["deposit"]["minorUnits"] = 12.5)),
+      { ...quoteReply(), payload: "texto" },
+      { ...quoteReply(), payload: [] },
+    ];
+    for (const reply of bad) {
+      const { root } = draw(reply);
+      expect(root.textContent).toBe(UNAVAILABLE);
+      expect(root.querySelector("form, img")).toBeNull();
+    }
+  });
+
+  it("escapes hostile text that the contract allows", () => {
+    const { root } = draw(
+      withPayload((p) => {
+        p["quote"]["title"] = "<img src=x onerror=alert(1)>";
+        p["quote"]["intro"] = '"><script>alert(2)</script>';
+        p["agency"]["displayName"] = "<svg onload=alert(3)>";
+      }),
+    );
+    expect(root.querySelector("img[onerror], script, svg")).toBeNull();
+    expect(root.querySelector("h1")?.textContent).toBe("<img src=x onerror=alert(1)>");
+  });
+
+  it("an expired link hides the proposal and the forms even when a payload came along, and names the day", () => {
+    const { root } = draw(quoteReply({ expired: true, expiresAt: "2027-03-15T12:00:00Z" }));
+    expect(root.textContent).toBe(
+      "Esta proposta expirou em 15 de março de 2027. Contacte a agência para uma nova validade.",
+    );
+    expect(root.querySelector("form")).toBeNull();
+  });
+
+  it("shows the payment block from the snapshot after acceptance", () => {
+    const { root } = draw(
+      withPayload((p) => {
+        p["payment"] = {
+          currency: "EUR",
+          depositMinor: "103500",
+          balanceMinor: "241500",
+          iban: "PT50000201231234567890154",
+          beneficiary: "Agência Exemplo Viagens",
+        };
+      }),
+    );
+    expect(root.querySelector("#proximos-passos")).toBeNull();
+    const accepted = draw({
+      ...withPayload(
+        (p) =>
+          (p["payment"] = {
+            currency: "EUR",
+            iban: "PT50000201231234567890154",
+            beneficiary: "Agência Exemplo Viagens",
+          }),
+      ),
+      state: { latest: true, expired: false, accepted: true, expiresAt: null },
+    });
+    expect(accepted.root.querySelector(".iban")?.textContent).toBe(
+      "PT50 0002 0123 1234 5678 9015 4",
+    );
+  });
+
+  it("after the data was sent from this browser it says thank you, with a way to send again", async () => {
+    sessionStorage.clear();
+    const first = draw(quoteReply({ accepted: true }));
+    expect(first.root.querySelector(".tf-done")).toBeNull();
+    const form = first.root.querySelector("form.tf")!;
+    const row = (name: string) => form.querySelector<HTMLInputElement>(`[name=${name}]`)!;
+    for (const [i, el] of form.querySelectorAll(".tf-row").entries()) {
+      const f = (n: string) => el.querySelector<HTMLInputElement>(`[name=${n}]`)!;
+      f("name").value = `Viajante ${String(i)}`;
+      f("birthDate").value = "1985-04-12";
+      f("nationality").value = "PT";
+      f("documentType").value = "PASSPORT";
+      f("documentNumber").value = "P1";
+      f("documentExpiry").value = "2031-09-30";
+    }
+    void row;
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    const again = draw(quoteReply({ accepted: true }));
+    expect(again.root.querySelector(".tf-done")?.textContent).toContain(
+      "Dados enviados — obrigado.",
+    );
+    expect(again.root.querySelector("form.tf")).toBeNull();
+    again.root.querySelector<HTMLButtonElement>(".tf-done button")!.click();
+    expect(again.root.querySelector("form.tf")).not.toBeNull();
+    sessionStorage.clear();
   });
 });
 

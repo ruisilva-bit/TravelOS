@@ -1,7 +1,15 @@
 // POST /submit-form: a website form answer. Order: Turnstile, rate limit, definition, validation, insert.
 import type { ExchangeDeps } from "./deps.ts";
 import { type FormAnswerDefinition, validateAnswers } from "./form-answers.ts";
-import { clientIp, isRecord, jsonResponse, MAX_SUBMIT_BYTES, rateKey, readJson } from "./http.ts";
+import {
+  clientIp,
+  isRecord,
+  jsonResponse,
+  MAX_SUBMIT_BYTES,
+  rateKey,
+  readJson,
+  corsContext,
+} from "./http.ts";
 import {
   isOverSubmissionLimit,
   RATE_BUCKET,
@@ -31,7 +39,7 @@ const asFormDefinition = (value: unknown): FormAnswerDefinition | null =>
     : null;
 
 export const handleSubmitForm = async (req: Request, deps: ExchangeDeps): Promise<Response> => {
-  const ctx = { siteOrigin: deps.siteOrigin };
+  const ctx = corsContext(req, deps, "forms");
   if (req.method !== "POST") return jsonResponse(ctx, 405, { error: "method_not_allowed" });
 
   const parsed = await readJson(req, MAX_SUBMIT_BYTES);

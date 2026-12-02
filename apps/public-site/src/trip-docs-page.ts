@@ -45,6 +45,14 @@ const dateLine = (trip: TripDocsPayload["trip"]): string | null =>
       ? formatLongDate(trip.startDate)
       : null;
 
+const expiredOn = (expiresAt: string | null): string => {
+  if (expiresAt === null || Number.isNaN(Date.parse(expiresAt))) return "";
+  const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Lisbon" }).format(
+    new Date(expiresAt),
+  );
+  return ` em ${formatLongDate(day)}`;
+};
+
 /** The "Documentação da viagem" page, built from text nodes only. */
 export const renderTripDocs = (
   root: HTMLElement,
@@ -61,7 +69,7 @@ export const renderTripDocs = (
           "div",
           { class: "banner info", role: "status" },
           reply.state.expired
-            ? "Esta documentação expirou. Contacte a agência."
+            ? `Esta documentação expirou${expiredOn(reply.state.expiresAt)}. Contacte a agência.`
             : "Esta documentação foi atualizada. Peça o link mais recente à agência.",
         ),
       ),

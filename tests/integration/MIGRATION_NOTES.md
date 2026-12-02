@@ -10,6 +10,7 @@ migration chain into `0001_baseline` and removed the cluster-wide customer-facin
 publication and worker suites assert the publication/outbox tables that Step 3 turned into share links.
 
 ## stage-3-postgresql.test.ts
+
 - bootstraps an empty cluster and migrates the authoritative chain from zero → database-roles.test.ts
 - establishes deliberate schema ownership and role membership topology → database-roles.test.ts
 - proves the executable runtime privilege matrix and Portal isolation → database-roles.test.ts (Admin/Worker; Portal probes dropped: portal (Step 2))
@@ -19,6 +20,7 @@ publication and worker suites assert the publication/outbox tables that Step 3 t
 - dumps and restores database-local state after cluster-global role bootstrap dropped: stage-process (dump-restore rehearsal)
 
 ## stage-4-postgresql.test.ts
+
 - migrates the full controlled chain and enforces Staff/Portal SQL isolation dropped: portal (Step 2) (Staff/Portal SQL isolation; chain head check is stage-process)
 - serializes one root Agency and stores only the first Owner invitation digest → staff-auth.test.ts
 - enrolls the invited Owner through Better Auth, verifies the account and disables public Staff signup → staff-auth.test.ts
@@ -27,6 +29,7 @@ publication and worker suites assert the publication/outbox tables that Step 3 t
 - protects the last Owner and rejects wrong cookies, hosts, origins and token URLs → staff-auth.test.ts (cross-realm Portal cookie assertion dropped: portal (Step 2))
 
 ## stage-5-postgresql.test.ts
+
 - applies the new migration head and preserves the predecessor isolation boundary → staff-auth.test.ts (bootstrap idempotence only; head/predecessor/Portal isolation dropped: stage-process, portal)
 - converts populated Stage 5 roots to zero-based PostgreSQL bigint lock versions → trips.test.ts (bigint column check only; predecessor conversion dropped: stage-process)
 - creates the complete scoped continuity, itinerary, reservation/link and internal Money slice → trips.test.ts
@@ -58,11 +61,13 @@ publication and worker suites assert the publication/outbox tables that Step 3 t
 - denies reads without a current Agency membership → trips.test.ts
 
 ## stage-6-publication-postgresql.test.ts
+
 - upgrades the Stage 5 schema and proves Preview is read-only → publication.test.ts (preview read-only only; Stage 5 upgrade and packaged migrator dropped: stage-process)
 - publishes immutable v1/v2, replays idempotency, rejects stale candidates and keeps records atomic → publication.test.ts
 - rejects unauthenticated and unauthorized direct use-case invocation → publication.test.ts
 
 ## stage-7-postgresql.test.ts
+
 - authenticates the acceptance runner against a real DEVELOPMENT Staff MFA realm dropped: stage-process
 - applies the ordered Stage 7 migration to an empty supported database dropped: stage-process
 - upgrades the accepted Stage 6 head through the canonical migrator dropped: stage-process
@@ -111,6 +116,7 @@ publication and worker suites assert the publication/outbox tables that Step 3 t
 - exercises the built Admin and Portal journeys against isolated real APIs dropped: stage-process (browser acceptance, skipped unless env set)
 
 ## stage-8-postgresql.test.ts
+
 - applies the additive Stage 8 migration and makes canonical rerun a no-op → worker.test.ts (rerun no-op + job table exists; head name dropped: stage-process)
 - reports not-ready when $capability is missing → worker.test.ts
 - requires a real same-Agency source for every delivery → worker.test.ts
@@ -125,6 +131,7 @@ publication and worker suites assert the publication/outbox tables that Step 3 t
 - executes built Worker from a release symlink, retries real SQL failures, recovers a killed claim and runs concurrently dropped: stage-process (release-symlink rehearsal)
 
 ## stage-9-staff-invitations-postgresql.test.ts
+
 - applies migration 0016 on fresh and 0015 databases and seeds the exact fixed role → staff-auth.test.ts (fixed-role seed only; 0015→0016 upgrade dropped: stage-process)
 - grants invitation data only to the Staff Admin runtime, never Portal or Worker → staff-auth.test.ts (Worker; Portal parts dropped: portal (Step 2))
 - declares composite same-Agency constraints for role, issuer, consumer and audit references → staff-auth.test.ts

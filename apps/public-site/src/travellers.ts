@@ -3,7 +3,7 @@ import { countryOptions } from "@travelos/form-widget";
 import type { PublicApi } from "./api.js";
 import { h } from "./dom.js";
 import { failureMessage } from "./messages.js";
-import type { TokenSource } from "./turnstile.js";
+import { tokenFailureKind, type TokenSource } from "./turnstile.js";
 
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const ACCEPT = ".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png";
@@ -16,6 +16,10 @@ export interface TravellerDeps {
   readonly token: string;
   /** Today in ISO form, for the "born in the past" check. */
   readonly today: string;
+  /** The data of this link was already sent from this browser: show a thank-you with a way to send again. */
+  readonly alreadySent?: boolean;
+  /** Called once the data was accepted by the server. */
+  readonly onSent?: () => void;
 }
 
 /** The first problem with a file chosen on the visitor's side, in pt-PT, or null when it is fine. */
@@ -142,7 +146,24 @@ export const mountTravellerForm = (
     message,
     submit,
   );
-  container.replaceChildren(form);
+  if (deps.alreadySent === true) {
+    const again = h("button", { type: "button", class: "tf-button" }, "Enviar de novo");
+    const done = h(
+      "div",
+      { class: "tf-done", role: "status" },
+      h("h3", {}, "Dados enviados — obrigado."),
+      h(
+        "p",
+        { class: "desc" },
+        "Se precisar de corrigir alguma coisa, pode enviar os dados outra vez.",
+      ),
+      again,
+    );
+    again.addEventListener("click", () => container.replaceChildren(form));
+    container.replaceChildren(done);
+  } else {
+    container.replaceChildren(form);
+  }
 
   let dataSent = false;
   let busy = false;
@@ -170,8 +191,8 @@ export const mountTravellerForm = (
         let result;
         try {
           result = await deps.api.upload(deps.token, index, file, await deps.tokens.getToken());
-        } catch {
-          result = { ok: false, kind: "captcha", status: 0 } as const;
+        } catch (error) {
+          result = { ok: false, kind: tokenFailureKind(error), status: 0 } as const;
         }
         if (result.ok) sent += 1;
         else {
@@ -219,19 +240,20 @@ export const mountTravellerForm = (
               documentExpiry: value("documentExpiry"),
             };
           });
-          let token: string;
+          let proof: string;
           try {
-            token = await deps.tokens.getToken();
-          } catch {
-            say(failureMessage("captcha"), "bad");
+            proof = await deps.tokens.getToken();
+          } catch (error) {
+            say(failureMessage(tokenFailureKind(error)), "bad");
             return;
           }
-          const result = await deps.api.action(deps.token, "TRAVELLER_DATA", { travellers }, token);
+          const result = await deps.api.action(deps.token, "TRAVELLER_DATA", { travellers }, proof);
           if (!result.ok) {
             say(failureMessage(result.kind), "bad");
             return;
           }
           dataSent = true;
+          deps.onSent?.();
           for (const row of rows) {
             for (const control of Object.values(row.inputs)) control.disabled = true;
           }

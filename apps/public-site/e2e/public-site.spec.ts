@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 import { expect, test, type Page, type Route } from "@playwright/test";
 
-import { sampleProposal } from "../../admin-api/test/proposal-fixture.js";
+import { sampleProposal } from "../../../packages/proposal-renderer/test/proposal-fixture.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const siteRoot = resolve(here, "..");
@@ -132,7 +132,22 @@ const definition = {
 
 const quotePageData = (accepted: boolean) => ({
   kind: "QUOTE",
-  payload: sampleProposal({ withImages: false }),
+  payload: {
+    ...sampleProposal({ withImages: false }),
+    ...(accepted
+      ? {
+          payment: {
+            currency: "EUR",
+            depositMinor: "103500",
+            balanceMinor: "241500",
+            balanceDueDate: "2027-05-15",
+            iban: "PT50000201231234567890154",
+            paymentInstructions: "Indique o número da proposta na transferência.",
+            beneficiary: "Agência Exemplo Viagens",
+          },
+        }
+      : {}),
+  },
   state: { latest: true, expired: false, accepted },
 });
 
@@ -335,6 +350,7 @@ test.describe("customer pages", () => {
         page.getByRole("heading", { name: "O que falta para fechar a viagem" }),
       ).toBeVisible();
       await expect(page.locator(".tf-row")).toHaveCount(2);
+      await expect(page.locator(".iban")).toHaveText("PT50 0002 0123 1234 5678 9015 4");
 
       for (const [index, who] of ["Maria Silva", "João Silva"].entries()) {
         const row = page.locator(".tf-row").nth(index);

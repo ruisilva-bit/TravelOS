@@ -201,3 +201,34 @@ button:disabled {
   white-space: nowrap;
   font-size: 0.9rem;
 }
+.pay {
+  margin: 0.6rem 0 0;
+  padding: 0.8rem 1rem;
+  background: var(--sand);
+  border-radius: 12px;
+}
+.pay dt {
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--mute);
+  font-weight: 600;
+}
+.pay dd {
+  margin: 0 0 0.6rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.pay .iban {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 1.1rem;
+  letter-spacing: 0.04em;
+}
+.tf-done {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  padding: 1.2rem;
+  display: grid;
+  gap: 0.6rem;
+}

@@ -23,7 +23,15 @@ for (const [label, script] of gates) {
   console.log(`\n=== TravelOS CI gate: ${label} ===`);
   const result = spawnSync("pnpm", ["run", script], {
     cwd: process.cwd(),
-    env: { ...process.env, CI: "true", NODE_ENV: "development" },
+    env: {
+      ...process.env,
+      CI: "true",
+      NODE_ENV: "development",
+      // The public site refuses a production build without its two public settings. The gate only needs
+      // a build that works, so it passes clearly fake values (real ones are set on the static host).
+      VITE_FUNCTIONS_ORIGIN: process.env.VITE_FUNCTIONS_ORIGIN ?? "https://gate.invalid",
+      VITE_TURNSTILE_SITE_KEY: process.env.VITE_TURNSTILE_SITE_KEY ?? "gate-site-key",
+    },
     stdio: "inherit",
   });
   if (result.status !== 0) {

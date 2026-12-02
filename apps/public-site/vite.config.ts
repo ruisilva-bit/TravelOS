@@ -34,11 +34,35 @@ export const headersPlugin = (): Plugin => ({
   },
 });
 
+/**
+ * A production build without the two public settings would ship a site that cannot reach its functions, so it
+ * stops here. The workspace gate (`pnpm check`) passes clearly fake values; real ones come from the host.
+ */
+export const requireBuildSettings = (): Plugin => ({
+  name: "travelos-require-settings",
+  apply: "build",
+  config(_config, { mode }) {
+    if (mode !== "production") return;
+    const missing = ["VITE_FUNCTIONS_ORIGIN", "VITE_TURNSTILE_SITE_KEY"].filter(
+      (name) => (process.env[name] ?? "").trim() === "",
+    );
+    if (missing.length > 0) {
+      throw new Error(
+        `Production build needs ${missing.join(" and ")} (see apps/public-site/.env.example)`,
+      );
+    }
+  },
+});
+
 export default defineConfig({
   base: "/",
-  plugins: [headersPlugin()],
+  plugins: [requireBuildSettings(), headersPlugin()],
   resolve: {
     alias: [
+      {
+        find: "@travelos/contracts/share",
+        replacement: here("../../packages/contracts/src/share/index.ts"),
+      },
       {
         find: "@travelos/form-widget",
         replacement: here("../../packages/form-widget/src/index.ts"),

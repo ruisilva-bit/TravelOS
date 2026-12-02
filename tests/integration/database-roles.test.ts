@@ -473,6 +473,7 @@ describe.sequential("PostgreSQL roles, privileges and migration authority", () =
       "0011_gateway_sync",
       "0012_post_acceptance",
       "0013_traveller_documents",
+      "0014_gateway_payment_info",
     ]);
     const initialStatus = await inspectMigrationStatus(targetFor(primaryDatabase), productionChain);
     expect(initialStatus.ledger).toEqual([]);
@@ -504,6 +505,7 @@ describe.sequential("PostgreSQL roles, privileges and migration authority", () =
       "0011_gateway_sync.cjs",
       "0012_post_acceptance.cjs",
       "0013_traveller_documents.cjs",
+      "0014_gateway_payment_info.cjs",
       "checksums.json",
     ]);
     expect((await readChainManifest()).migrations.map(({ file }) => file)).toEqual([
@@ -520,6 +522,7 @@ describe.sequential("PostgreSQL roles, privileges and migration authority", () =
       "0011_gateway_sync.cjs",
       "0012_post_acceptance.cjs",
       "0013_traveller_documents.cjs",
+      "0014_gateway_payment_info.cjs",
     ]);
 
     await createDatabase(baselineDatabase);
@@ -538,6 +541,7 @@ describe.sequential("PostgreSQL roles, privileges and migration authority", () =
       "0011_gateway_sync",
       "0012_post_acceptance",
       "0013_traveller_documents",
+      "0014_gateway_payment_info",
     ]);
     expect(first.ledger.map(({ name }) => name)).toEqual([
       "0001_baseline",
@@ -553,6 +557,7 @@ describe.sequential("PostgreSQL roles, privileges and migration authority", () =
       "0011_gateway_sync",
       "0012_post_acceptance",
       "0013_traveller_documents",
+      "0014_gateway_payment_info",
     ]);
     // One pass, no root Agency needed: nothing seeds an Agency, role or Staff row.
     const counts = await queryAs<{ agencies: string; roles: string; currencies: string }>(
@@ -565,7 +570,7 @@ describe.sequential("PostgreSQL roles, privileges and migration authority", () =
     expect(counts).toEqual([{ agencies: "0", roles: "0", currencies: "4" }]);
     const rerun = await runMigrationChain(targetFor(baselineDatabase), productionChain);
     expect(rerun.appliedMigrations).toEqual([]);
-    expect(rerun.currentVersion).toBe("0013_traveller_documents");
+    expect(rerun.currentVersion).toBe("0014_gateway_payment_info");
   });
 
   it("fails verification and applies nothing when the baseline is tampered with", async () => {
@@ -624,6 +629,10 @@ describe.sequential("PostgreSQL roles, privileges and migration authority", () =
     await copyFile(
       path.join(productionChain.directory, "0013_traveller_documents.cjs"),
       path.join(directory, "0013_traveller_documents.cjs"),
+    );
+    await copyFile(
+      path.join(productionChain.directory, "0014_gateway_payment_info.cjs"),
+      path.join(directory, "0014_gateway_payment_info.cjs"),
     );
     const checksumManifestPath = path.join(directory, "checksums.json");
     await writeFile(checksumManifestPath, `${JSON.stringify(manifest, null, 2)}\n`);

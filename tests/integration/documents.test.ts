@@ -514,9 +514,10 @@ describe.sequential("traveller data and encrypted documents (0013)", () => {
     });
     expect(Buffer.from(decrypted).equals(Buffer.from(secret))).toBe(true);
 
-    // The plaintext is nowhere in the database either.
+    // The plaintext is nowhere in the database either. Compared as bytes: IV and tag are random, and a text
+    // conversion of random bytes fails whenever one of them is 0x00.
     const [leak] = await queryAsOwner<{ n: string }>(
-      `SELECT count(*)::text AS n FROM crm.person_document WHERE position('SEGREDO' IN convert_from(("encryptionIv" || "authTag"), 'LATIN1')) > 0`,
+      `SELECT count(*)::text AS n FROM crm.person_document WHERE position(convert_to('SEGREDO', 'UTF8') IN ("encryptionIv" || "authTag")) > 0`,
     );
     expect(leak?.n).toBe("0");
   });

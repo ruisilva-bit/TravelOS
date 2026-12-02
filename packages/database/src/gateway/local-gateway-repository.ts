@@ -326,8 +326,8 @@ export const createPostgresGatewayLocal = (
       ),
 
     readQuotePushRows: (quoteId) =>
-      inTransaction(async (database) =>
-        (
+      inTransaction(async (database) => {
+        const rows = (
           await sql<{
             tokenHash: Buffer;
             payload: unknown;
@@ -340,7 +340,17 @@ export const createPostgresGatewayLocal = (
             SELECT "tokenHash", payload, "quoteState", "linkExpiresAt", "revokedAt", "isLatest", "acceptedAt"
               FROM job_runtime.read_gateway_quote_push(${quoteId}::uuid)
           `.execute(database)
-        ).rows.map((row): QuotePushRow => ({
+        ).rows;
+        // The agency's payment details are public only once a link has been accepted.
+        const payment = rows.some((row) => row.acceptedAt !== null)
+          ? ((
+              await sql<{ iban: string | null; paymentInstructions: string | null }>`
+                SELECT iban, "paymentInstructions"
+                  FROM job_runtime.read_gateway_payment_info(${quoteId}::uuid)
+              `.execute(database)
+            ).rows[0] ?? null)
+          : null;
+        return rows.map((row): QuotePushRow => ({
           tokenHash: Buffer.from(row.tokenHash).toString("hex"),
           payload: row.payload,
           quoteState: row.quoteState,
@@ -348,8 +358,9 @@ export const createPostgresGatewayLocal = (
           revokedAt: iso(row.revokedAt),
           isLatest: row.isLatest,
           acceptedAt: iso(row.acceptedAt),
-        })),
-      ),
+          payment: row.acceptedAt === null ? null : payment,
+        }));
+      }),
 
     readFormPushRow: (formId) =>
       inTransaction(async (database) => {

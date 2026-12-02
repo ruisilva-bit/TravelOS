@@ -241,6 +241,69 @@
       "rationale": "Test fixture/assertion uses placeholder or generated identity/credential; source context shows no production secret or real-person data."
     },
     {
+      "path": "apps/public-site/e2e/public-site.spec.ts",
+      "rule": "email-address",
+      "lineSha256": "da13d4a31aeaff2b998887950b84b80059533c8666fdf1c4d454452ec6a64621",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a reserved example address; no real-person data."
+    },
+    {
+      "path": "apps/public-site/e2e/public-site.spec.ts",
+      "rule": "email-address",
+      "lineSha256": "efae89a00af1839763b7acf4f7dc40bc657b552bcddcf9419d5720ec98dc6308",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a reserved example address; no real-person data."
+    },
+    {
+      "path": "apps/public-site/e2e/public-site.spec.ts",
+      "rule": "high-entropy-secret-assignment",
+      "lineSha256": "042b4b5d1ec713ec44d7db4a7401ff0f0d6abc6ea4d4c7d96088320e30bb09ea",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a made-up link token or URL against an example host; no real credential."
+    },
+    {
+      "path": "apps/public-site/e2e/public-site.spec.ts",
+      "rule": "secret-assignment",
+      "lineSha256": "042b4b5d1ec713ec44d7db4a7401ff0f0d6abc6ea4d4c7d96088320e30bb09ea",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a made-up link token or URL against an example host; no real credential."
+    },
+    {
+      "path": "apps/public-site/test/api.test.ts",
+      "rule": "credential-url-query",
+      "lineSha256": "fc7aaef37b31264201ff61edab26c6bbb51520a2b6d236665add7fe546f7bd75",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a made-up link token or URL against an example host; no real credential."
+    },
+    {
+      "path": "apps/public-site/test/fakes.ts",
+      "rule": "credential-url-query",
+      "lineSha256": "348ed7515b0f5f3fb7d866dca9da5d0e556746cbf68ebe7f71abf2846d95a747",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a made-up link token or URL against an example host; no real credential."
+    },
+    {
+      "path": "apps/public-site/test/trip-docs.test.ts",
+      "rule": "credential-url-query",
+      "lineSha256": "1a426eaaa80b699512c206a785fa03c0fa88f87c97623ce2fc64423c56b81cd9",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a made-up link token or URL against an example host; no real credential."
+    },
+    {
+      "path": "apps/public-site/test/widget.test.ts",
+      "rule": "email-address",
+      "lineSha256": "14abc24894b1864123db475679b70be5e36ac8b11a047806f693c029e4012147",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a reserved example address; no real-person data."
+    },
+    {
+      "path": "apps/public-site/test/widget.test.ts",
+      "rule": "email-address",
+      "lineSha256": "f0bf51e1f6adf46fb6394b03dca11b64e2f62faf309f5be7868bad4c9bbfcbbf",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a reserved example address; no real-person data."
+    },
+    {
       "path": "apps/worker/src/main.ts",
       "rule": "high-entropy-secret-assignment",
       "lineSha256": "2b1c2aa85ca1806ce390e51fa286e97331d06e30368406f6e9a8a0d53b61fb6d",

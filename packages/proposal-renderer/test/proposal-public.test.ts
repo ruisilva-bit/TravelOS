@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  groupIban,
   PROPOSAL_TEXT,
   renderProposalBody,
   renderProposalNotice,
   type ProposalPageView,
 } from "../src/index.js";
-import { sampleProposal } from "../../../apps/admin-api/test/proposal-fixture.js";
+import { sampleProposal } from "./proposal-fixture.js";
 
 const view = (over: Partial<ProposalPageView> = {}): ProposalPageView => ({
   payload: sampleProposal(),
@@ -47,5 +48,102 @@ describe("public mode", () => {
   it("notices say what the LAN banners say", () => {
     expect(renderProposalNotice("superseded")).toContain(PROPOSAL_TEXT.superseded);
     expect(renderProposalNotice("expired")).toContain("Esta proposta expirou.");
+  });
+});
+
+describe("hostile snapshot content", () => {
+  const HOSTILE = [
+    `<img src=x onerror=alert(1)>`,
+    `"><script>alert(2)</script>`,
+    `'><svg onload=alert(3)>`,
+  ];
+  type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const poisoned = () => {
+    const payload = JSON.parse(JSON.stringify(sampleProposal({ withImages: true }))) as Json;
+    payload.agency.displayName = HOSTILE[0];
+    payload.quote.title = HOSTILE[1];
+    payload.quote.intro = HOSTILE[2];
+    payload.quote.destination = HOSTILE[0];
+    payload.accommodations[0].service = HOSTILE[1];
+    payload.accommodations[0].location = HOSTILE[2];
+    payload.days[0].title = HOSTILE[0];
+    payload.options[0].service = HOSTILE[1];
+    payload.included[0].label = HOSTILE[2];
+    payload.included[0].items = HOSTILE;
+    payload.excluded = HOSTILE;
+    return payload as ReturnType<typeof sampleProposal>;
+  };
+
+  for (const mode of ["public", "lan"] as const) {
+    it(`escapes every text in ${mode} mode`, () => {
+      const html = renderProposalBody(view({ mode, payload: poisoned(), state: "ACCEPTED" }));
+      const bare = html.replace(/"[^"]*"/gu, '""');
+      expect(bare).not.toMatch(/<img src=x|<script|<svg|<[a-z][^>]*\son(?:error|load)=/iu);
+      expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    });
+  }
+
+  it("drops javascript: and http: image addresses", () => {
+    const payload = sampleProposal({ withImages: true });
+    payload.quote.heroImageUrl = "javascript:alert(1)";
+    payload.accommodations[0]!.imageUrl = "http://insecure.example.test/a.jpg";
+    payload.otherServices[0]!.imageUrl = "JaVaScRiPt:alert(2)";
+    const html = renderProposalBody(view({ payload }));
+    expect(html).not.toMatch(/javascript:|http:\/\/insecure/iu);
+    expect(html).not.toContain("<img");
+  });
+
+  it("a non-number head count cannot inject markup or break the traveller count", () => {
+    const payload = sampleProposal();
+    (payload.quote as Record<string, unknown>)["adults"] = "<img src=x onerror=alert(4)>";
+    (payload.quote as Record<string, unknown>)["children"] = '"><script>';
+    const html = renderProposalBody(view({ payload, state: "ACCEPTED" }));
+    expect(html).not.toMatch(/<img src=x|<script/iu);
+    expect(html).toContain('data-travellers="1"');
+  });
+});
+
+describe("payment block", () => {
+  const payment = {
+    currency: "EUR",
+    depositMinor: "103500",
+    balanceMinor: "241500",
+    balanceDueDate: "2027-05-15",
+    iban: "PT50000201231234567890154",
+    paymentInstructions: "Indique o número da proposta.",
+    beneficiary: "Agência <b>Exemplo</b>",
+  };
+
+  it("shows the deposit, the IBAN in groups of four, the beneficiary and the balance date", () => {
+    const html = renderProposalBody(view({ state: "ACCEPTED", payment }));
+    expect(html).toContain("PT50 0002 0123 1234 5678 9015 4");
+    expect(html).toMatch(/1\s035,00/u);
+    expect(html).toContain("Agência &lt;b&gt;Exemplo&lt;/b&gt;");
+    expect(html).not.toContain("<b>Exemplo");
+    expect(html).toContain("Indique o número da proposta.");
+    expect(html).toContain("15 de maio de 2027");
+    expect(html).not.toContain("peça-o");
+  });
+
+  it("without an IBAN it tells the customer to ask the agency", () => {
+    const { iban: _iban, ...rest } = payment;
+    for (const p of [rest, null]) {
+      const html = renderProposalBody(view({ state: "ACCEPTED", payment: p }));
+      expect(html).toContain("Se ainda não tem o IBAN da agência, peça-o");
+    }
+  });
+
+  it("without any payment block the same fallback shows", () => {
+    expect(renderProposalBody(view({ state: "ACCEPTED" }))).toContain("peça-o");
+  });
+
+  it("groups compact IBANs", () => {
+    expect(groupIban("PT50000201231234567890154")).toBe("PT50 0002 0123 1234 5678 9015 4");
+  });
+
+  it("an expired notice names the day when it is known", () => {
+    expect(renderProposalNotice("expired", "2027-03-15")).toContain(
+      "expirou em 15 de março de 2027",
+    );
   });
 });

@@ -11,6 +11,7 @@ import {
   readJson,
   refusedResponse,
   tooManyResponse,
+  corsContext,
 } from "./http.ts";
 import { hashToken, isWellFormedToken } from "./token.ts";
 import { isIsoDate } from "./dates.ts";
@@ -90,7 +91,7 @@ export const normalizePayload = (
 export const isEventKind = (value: string): value is EventKind => ACTION_KINDS.includes(value);
 
 export const handlePublicAction = async (req: Request, deps: ExchangeDeps): Promise<Response> => {
-  const ctx = { siteOrigin: deps.siteOrigin };
+  const ctx = corsContext(req, deps, "public");
   if (req.method !== "POST") return jsonResponse(ctx, 405, { error: "method_not_allowed" });
 
   const parsed = await readJson(req, MAX_ACTION_BYTES);

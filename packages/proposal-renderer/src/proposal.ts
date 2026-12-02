@@ -1,9 +1,9 @@
-import type { QuoteProposalV1 } from "@travelos/contracts/share";
+import type { QuotePaymentV1, QuoteProposalV1 } from "@travelos/contracts/share";
 
 import { PROPOSAL_STYLE } from "./style.js";
 
 export const escapeHtml = (value: string): string =>
-  value
+  String(value)
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
@@ -25,6 +25,8 @@ export interface ProposalPageView {
    * buttons are wired by script (data-public-action) and which adds "Próximos passos" after acceptance.
    */
   mode?: "lan" | "public";
+  /** Public mode, after acceptance: where to pay. Absent or without an IBAN, the customer is told to ask the agency. */
+  payment?: QuotePaymentV1 | null;
 }
 
 /** Customer-facing sentences shared by the LAN page and the public page, so both say exactly the same. */
@@ -36,6 +38,7 @@ export const PROPOSAL_TEXT = {
   /** Only for the public page, where an expired link no longer carries the proposal (and its date). */
   expired: "Esta proposta expirou. Contacte a agência para uma nova validade.",
   accepted: "Proposta aceite — obrigado!",
+  unavailable: "Esta ligação não existe, expirou ou foi revogada.",
 } as const;
 
 type Money = QuoteProposalV1["totals"]["pvpFinal"];
@@ -178,14 +181,57 @@ const renderGroupList = (items: readonly string[], cls: string): string =>
 const renderChanges = (): string =>
   `<section class="sec" id="alteracoes"><div class="card changes"><p class="eyebrow">Pedir alterações</p><h2>Quer mudar alguma coisa?</h2><p class="desc">Diga-nos o que gostaria de ajustar e a agência prepara uma nova proposta.</p><form data-public-action="request-changes" autocomplete="off" novalidate><label class="f">O que gostaria de mudar<textarea name="text" required maxlength="${String(MAX_CHANGE_REQUEST_LENGTH)}" rows="5"></textarea></label><p class="count" aria-live="polite"><span data-count>0</span>/${String(MAX_CHANGE_REQUEST_LENGTH)}</p><p class="form-msg" role="status" data-msg></p><button type="submit">Pedir alterações</button></form></div></section>`;
 
-const renderNextSteps = (view: ProposalPageView): string => {
-  const { totals, agency, quote } = view.payload;
+/** "PT50 0002 0123 1234 5678 9015 4": a compact IBAN in groups of four. */
+export const groupIban = (iban: string): string =>
+  iban
+    .replace(/\s+/gu, "")
+    .replace(/(.{4})/gu, "$1 ")
+    .trim();
+
+const renderPayment = (view: ProposalPageView): string => {
+  const { totals, agency } = view.payload;
+  const payment = view.payment ?? null;
   const contact = [agency.email, agency.phone].filter((x) => x !== undefined).join(" · ");
-  return `<section class="sec" id="proximos-passos">${sectionHead("Próximos passos", "O que falta para fechar a viagem")}<div class="card steps"><ol><li><strong>Pague o sinal de ${e(formatMoney(totals.deposit))}</strong> por transferência bancária para confirmar a reserva. Se ainda não tem o IBAN da agência, peça-o${contact === "" ? " à agência" : ` (${e(contact)})`}.</li>${
-    totals.balanceDueDate === null
+  const askForIban = `Se ainda não tem o IBAN da agência, peça-o${contact === "" ? " à agência" : ` (${e(contact)})`}.`;
+  const money = (minor: string | undefined, fallback: Money): string =>
+    formatMoney(
+      minor === undefined
+        ? fallback
+        : {
+            minorUnits: minor,
+            currency: payment?.currency ?? fallback.currency,
+            scale: fallback.scale,
+          },
+    );
+  const deposit = money(payment?.depositMinor, totals.deposit);
+  if (payment?.iban === undefined) {
+    return `<li><strong>Pague o sinal de ${e(deposit)}</strong> por transferência bancária para confirmar a reserva. ${askForIban}</li>`;
+  }
+  const instructions = payment.paymentInstructions ?? "";
+  return `<li><strong>Pague o sinal de ${e(deposit)}</strong> por transferência bancária para confirmar a reserva.<dl class="pay"><dt>IBAN</dt><dd class="iban">${e(groupIban(payment.iban))}</dd><dt>Beneficiário</dt><dd>${e(payment.beneficiary)}</dd>${
+    instructions === "" ? "" : `<dt>Indicações</dt><dd class="desc">${e(instructions)}</dd>`
+  }</dl></li>`;
+};
+
+const renderNextSteps = (view: ProposalPageView): string => {
+  const { totals, quote } = view.payload;
+  const payment = view.payment ?? null;
+  const dueDate = payment?.balanceDueDate ?? totals.balanceDueDate;
+  const balance = formatMoney(
+    payment?.balanceMinor === undefined
+      ? totals.balance
+      : {
+          minorUnits: payment.balanceMinor,
+          currency: payment.currency,
+          scale: totals.balance.scale,
+        },
+  );
+  const count = Number(quote.adults) + Number(quote.children);
+  return `<section class="sec" id="proximos-passos">${sectionHead("Próximos passos", "O que falta para fechar a viagem")}<div class="card steps"><ol>${renderPayment(view)}${
+    dueDate === null
       ? ""
-      : `<li>O saldo de ${e(formatMoney(totals.balance))} é pago até ${e(formatLongDate(totals.balanceDueDate))}.</li>`
-  }<li>Preencha os dados dos viajantes e envie uma cópia de cada documento (PDF, JPG ou PNG, até 10 MB cada).</li></ol></div><div id="viajantes" class="travellers" data-travellers="${String(quote.adults + quote.children)}"></div></section>`;
+      : `<li>O saldo de ${e(balance)} é pago até ${e(formatLongDate(dueDate))}.</li>`
+  }<li>Preencha os dados dos viajantes e envie uma cópia de cada documento (PDF, JPG ou PNG, até 10 MB cada).</li></ol></div><div id="viajantes" class="travellers" data-travellers="${String(Number.isInteger(count) && count > 0 ? count : 1)}"></div></section>`;
 };
 
 const renderAccept = (view: ProposalPageView): string => {
@@ -264,7 +310,7 @@ export const renderProposalBody = (view: ProposalPageView): string => {
   ]
     .filter((x) => x !== "")
     .join(" + ");
-  const total = quote.adults + quote.children;
+  const total = Number(quote.adults) + Number(quote.children);
   const outbound = payload.flights.find((f) => f.direction === "OUTBOUND");
   const origin = outbound?.fromIata ?? null;
   const dest = outbound?.toIata ?? null;
@@ -354,7 +400,7 @@ export const renderProposalBody = (view: ProposalPageView): string => {
       : `<img src="${e(heroImg)}" alt="${e(quote.destination ?? quote.title)}" referrerpolicy="no-referrer">`
   }<div class="in"><p class="eyebrow">${e(quote.destination ?? "A sua viagem")} · Proposta ${e(quote.number)}</p><h1>${e(quote.title)}</h1>${p(quote.intro, "lead")}</div></section>
 <dl class="facts">${fact("Datas", dates)}${fact("Duração", quote.nights === null ? null : plural(quote.nights, "noite", "noites"))}${fact("Viajantes", travellers)}${fact("Percurso", route)}</dl>
-<section class="sec" id="resumo">${sectionHead("Resumo e preço", "O essencial, num relance")}<div class="price"><div class="total"><p class="eyebrow">Preço total</p><p class="big">${e(formatMoney(totals.pvpFinal))}</p><p>Preço total para ${plural(total, "viajante", "viajantes")}.</p></div><div class="card"><dl class="kv"><dt>Por pessoa</dt><dd>${e(formatMoney(totals.perPerson))}</dd><dt>Sinal<span class="sub">Para confirmar a reserva</span></dt><dd>${e(formatMoney(totals.deposit))}</dd><dt>Saldo${totals.balanceDueDate === null ? "" : `<span class="sub">Até ${e(formatLongDate(totals.balanceDueDate))}</span>`}</dt><dd>${e(formatMoney(totals.balance))}</dd></dl></div></div></section>
+<section class="sec" id="resumo">${sectionHead("Resumo e preço", "O essencial, num relance")}<div class="price"><div class="total"><p class="eyebrow">Preço total</p><p class="big">${e(formatMoney(totals.pvpFinal))}</p><p>Preço total para ${e(plural(total, "viajante", "viajantes"))}.</p></div><div class="card"><dl class="kv"><dt>Por pessoa</dt><dd>${e(formatMoney(totals.perPerson))}</dd><dt>Sinal<span class="sub">Para confirmar a reserva</span></dt><dd>${e(formatMoney(totals.deposit))}</dd><dt>Saldo${totals.balanceDueDate === null ? "" : `<span class="sub">Até ${e(formatLongDate(totals.balanceDueDate))}</span>`}</dt><dd>${e(formatMoney(totals.balance))}</dd></dl></div></div></section>
 ${flights}${stays}${days}${services}${options}
 <section class="sec" id="informacoes">${sectionHead("Informações", "O que está e não está incluído")}${inex}${conditions}</section>
 ${status.canAccept ? renderAccept(view) : ""}${view.mode === "public" && status.canAccept ? renderChanges() : ""}${view.mode === "public" && status.accepted ? renderNextSteps(view) : ""}
@@ -376,5 +422,16 @@ export const renderProposalPage = (view: ProposalPageView): string => {
  * The page for a proposal the public site can no longer show (superseded or expired links carry no
  * proposal content). The sentences are the same as the LAN page's banners.
  */
-export const renderProposalNotice = (kind: "superseded" | "expired"): string =>
-  `<main class="wrap"><div class="banner info" role="status">${e(PROPOSAL_TEXT[kind])}</div></main>`;
+export const renderProposalNotice = (
+  kind: "superseded" | "expired" | "unavailable",
+  /** For "expired": the day the link expired (YYYY-MM-DD), when known. */
+  expiredOn?: string,
+): string => {
+  const text =
+    kind === "unavailable"
+      ? PROPOSAL_TEXT.unavailable
+      : kind === "expired" && expiredOn !== undefined
+        ? PROPOSAL_TEXT.expiredOn(formatLongDate(expiredOn))
+        : PROPOSAL_TEXT[kind];
+  return `<main class="wrap"><div class="banner info" role="status">${e(text)}</div></main>`;
+};

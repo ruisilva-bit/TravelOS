@@ -17,6 +17,10 @@ O servidor CT200 nunca fica exposto; fala com o Supabase só pelo utilizador de 
    - `TURNSTILE_SECRET`: chave secreta do Cloudflare Turnstile (criada pelo Rui).
    - `IP_HASH_SALT`: texto aleatório longo, gerado no momento. Serve para o `ip_hash`.
    - `PUBLIC_SITE_ORIGIN`: origem exata das páginas públicas, por exemplo `https://propostas.<dominio-da-agencia>`.
+   - `ALLOWED_ORIGINS`: origens exatas separadas por vírgulas (sem `*`, sem caminho): o site da agência onde está o formulário
+     (por exemplo `https://www.<dominio-da-agencia>`) e as páginas públicas. O CORS devolve a origem do pedido só se estiver na lista
+     (`Vary: Origin`); sem estar, não envia `Access-Control-Allow-Origin`. `submit-form` e `form-definition` aceitam todas as origens
+     da lista; `page-data`, `public-action`, `upload` e `download` aceitam só `PUBLIC_SITE_ORIGIN`.
      O `SUPABASE_DB_URL` já existe automaticamente.
 5. **Publicar as seis funções** com a CLI, sem verificação de JWT (o site não tem login):
    `submit-form`, `public-action`, `upload`, `download`, `page-data`, `form-definition`. Por exemplo:

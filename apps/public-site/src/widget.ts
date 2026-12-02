@@ -5,7 +5,7 @@ import { readConfig, type SiteConfig } from "./config.js";
 import { h } from "./dom.js";
 import { clearDraft, fillDraft, loadDraft, saveDraft } from "./draft.js";
 import { failureMessage, SEND_FAILED } from "./messages.js";
-import { createTokenSource, type TokenSource } from "./turnstile.js";
+import { createTokenSource, tokenFailureKind, type TokenSource } from "./turnstile.js";
 
 export const FORM_ATTRIBUTE = "data-travelos-form";
 const MOUNTED = "data-travelos-mounted";
@@ -50,13 +50,20 @@ const mountOne = async (host: HTMLElement, slug: string, deps: WidgetDeps): Prom
   }
 
   const onSubmit = async (answers: Record<string, unknown>): Promise<SubmitResult> => {
-    let token: string;
-    try {
-      token = await tokens.getToken();
-    } catch {
-      return { ok: false, message: failureMessage("captcha") };
+    // Offline: keep what was typed and say so, without waiting for a script that cannot load.
+    if (navigator.onLine === false) {
+      saveDraft(slug, answers);
+      return { ok: false, message: failureMessage("network") };
     }
-    const result = await deps.api.submitForm(slug, answers, token);
+    let proof: string;
+    try {
+      proof = await tokens.getToken();
+    } catch (error) {
+      const kind = tokenFailureKind(error);
+      if (kind === "network") saveDraft(slug, answers);
+      return { ok: false, message: failureMessage(kind) };
+    }
+    const result = await deps.api.submitForm(slug, answers, proof);
     if (result.ok) {
       clearDraft(slug);
       return { ok: true };

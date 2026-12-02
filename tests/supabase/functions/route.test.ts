@@ -3,7 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { webCrypto } from "../../../supabase/functions/_shared/crypto.ts";
 import type { ExchangeDb } from "../../../supabase/functions/_shared/db.ts";
 import type { ExchangeDeps } from "../../../supabase/functions/_shared/deps.ts";
-import { rateKey, stripNul } from "../../../supabase/functions/_shared/http.ts";
+import {
+  parseAllowedOrigins,
+  rateKey,
+  stripNul,
+} from "../../../supabase/functions/_shared/http.ts";
 import { route } from "../../../supabase/functions/_shared/runtime.ts";
 
 const deps: ExchangeDeps = {
@@ -12,6 +16,7 @@ const deps: ExchangeDeps = {
   turnstile: async () => true,
   now: () => new Date(),
   siteOrigin: "https://propostas.example.com",
+  allowedOrigins: ["https://www.agencia.example.com"],
   ipHashKey: "synthetic-ip-salt",
 };
 
@@ -26,7 +31,10 @@ describe("route guard", () => {
       throw new Error("secret detail about token abc");
     });
     const response = await failing(
-      new Request("https://exchange.example.test/x", { method: "POST" }),
+      new Request("https://exchange.example.test/x", {
+        method: "POST",
+        headers: { origin: "https://propostas.example.com" },
+      }),
     );
     expect(response.status).toBe(500);
     expect(await response.text()).toBe(JSON.stringify({ error: "internal" }));
@@ -53,5 +61,15 @@ describe("NUL stripping", () => {
     expect(stripNul({ "a\u0000": ["b\u0000c", { d: "e\u0000" }] })).toEqual({
       a: ["bc", { d: "e" }],
     });
+  });
+});
+
+describe("allowed origins secret", () => {
+  it("parses comma-separated bare origins and drops wildcards and blanks", () => {
+    expect(parseAllowedOrigins(" https://a.example.com, https://b.example.com/ ,*,")).toEqual([
+      "https://a.example.com",
+      "https://b.example.com",
+    ]);
+    expect(() => parseAllowedOrigins("https://a.example.com/path")).toThrow();
   });
 });

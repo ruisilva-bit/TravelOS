@@ -2,7 +2,7 @@ import { vi } from "vitest";
 
 import type { ApiResult, PageDataReply, PublicApi } from "../src/api.js";
 import type { TokenSource } from "../src/turnstile.js";
-import { sampleProposal } from "../../admin-api/test/proposal-fixture.js";
+import { sampleProposal } from "../../../packages/proposal-renderer/test/proposal-fixture.js";
 
 export const TOKEN = "A".repeat(43);
 
@@ -25,7 +25,7 @@ export const tokens = (): TokenSource => ({ getToken: vi.fn(async () => "turnsti
 export const quoteReply = (over: Partial<PageDataReply["state"]> = {}): PageDataReply => ({
   kind: "QUOTE",
   payload: sampleProposal(),
-  state: { latest: true, expired: false, accepted: false, ...over },
+  state: { latest: true, expired: false, accepted: false, expiresAt: null, ...over },
 });
 
 export const file = (name: string, size = 10, type = ""): File =>

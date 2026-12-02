@@ -53,6 +53,10 @@
     {
       "file": "0013_traveller_documents.cjs",
       "sha256": "7c9c753ef11c0fafb7de41bf030710951d3153a8fb9218fb1b38c285d82ba564"
+    },
+    {
+      "file": "0014_gateway_payment_info.cjs",
+      "sha256": "c7144fb2c95cfdbd5bc87d99e5aa8677ee6251e85a59699f269a96de9fdfd7ad"
     }
   ]
 }

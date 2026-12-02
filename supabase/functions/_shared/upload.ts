@@ -11,6 +11,7 @@ import {
   readCappedBody,
   refusedResponse,
   tooManyResponse,
+  corsContext,
 } from "./http.ts";
 import { hashToken, isWellFormedToken } from "./token.ts";
 
@@ -52,7 +53,7 @@ export const cleanFilename = (raw: string | null): string | null => {
 };
 
 export const handleUpload = async (req: Request, deps: ExchangeDeps): Promise<Response> => {
-  const ctx = { siteOrigin: deps.siteOrigin };
+  const ctx = corsContext(req, deps, "public");
   if (req.method !== "POST") return jsonResponse(ctx, 405, { error: "method_not_allowed" });
 
   const declared = req.headers.get("content-length");

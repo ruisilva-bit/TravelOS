@@ -10,9 +10,21 @@ Sem login. Tudo o que é público passa pelas Edge Functions do Supabase (`supab
   O token vem do fragmento (`#`), que o navegador nunca envia a ninguém. `Referrer-Policy: no-referrer`.
   Único script de terceiros: Cloudflare Turnstile.
 
+## Site da agência que mostra o formulário (CSP)
+
+O `widget.js` corre no site da agência. Se esse site tiver Content-Security-Policy, tem de permitir:
+
+- `script-src`: a origem do site público (`https://propostas.<dominio>`, onde está o `widget.js`) e `https://challenges.cloudflare.com` (Turnstile);
+- `frame-src`: `https://challenges.cloudflare.com`;
+- `connect-src`: a origem das funções (`VITE_FUNCTIONS_ORIGIN`, por exemplo `https://<ref>.functions.supabase.co`);
+- `style-src`: nada de especial (o widget não usa `<style>` em linha nem atributos `style`; só propriedades CSS por script).
+
+Essa origem do site da agência tem de constar também em `ALLOWED_ORIGINS` nas funções (ver `supabase/README.md`), senão o
+navegador bloqueia o envio.
+
 ## Variáveis (build, públicas, sem segredos)
 
-Ver `.env.example`.
+Ver `.env.example`. O build de produção falha se faltarem (`pnpm check` passa valores falsos só para compilar).
 
 - `VITE_FUNCTIONS_ORIGIN`: endereço das funções, sem `/` final (ex.: `https://<ref>.functions.supabase.co`).
   Também entra na `connect-src` do `_headers` (substituído no build).

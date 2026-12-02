@@ -3,7 +3,13 @@
 import { webCrypto } from "./crypto.ts";
 import type { ExchangeDeps } from "./deps.ts";
 import { createExchangeDb, type SqlQuery } from "./exchange-db.ts";
-import { internalErrorResponse, preflightResponse } from "./http.ts";
+import {
+  type CorsScope,
+  corsContext,
+  internalErrorResponse,
+  parseAllowedOrigins,
+  preflightResponse,
+} from "./http.ts";
 import { createTurnstileVerifier } from "./turnstile.ts";
 
 export type EnvLookup = (name: string) => string | undefined;
@@ -29,6 +35,7 @@ export const createRuntimeDeps = (options: {
   }),
   now: () => new Date(),
   siteOrigin: requireEnv(options.env, "PUBLIC_SITE_ORIGIN"),
+  allowedOrigins: parseAllowedOrigins(requireEnv(options.env, "ALLOWED_ORIGINS")),
   ipHashKey: requireEnv(options.env, "IP_HASH_SALT"),
 });
 
@@ -37,9 +44,9 @@ export const createRuntimeDeps = (options: {
  * constant 500 body; only the error class is logged, never the request, the token or the message.
  */
 export const route =
-  (deps: ExchangeDeps, handler: ExchangeHandler) =>
+  (deps: ExchangeDeps, handler: ExchangeHandler, scope: CorsScope = "public") =>
   async (req: Request): Promise<Response> => {
-    const ctx = { siteOrigin: deps.siteOrigin };
+    const ctx = corsContext(req, deps, scope);
     if (req.method === "OPTIONS") return preflightResponse(ctx);
     try {
       return await handler(req, deps);

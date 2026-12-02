@@ -680,6 +680,38 @@ describe.sequential("gateway events, push queue and status (0011)", () => {
     expect(await sweep.run()).toBe(0);
   });
 
+  it("an accepted quote is pushed with the public payment block, with the agency IBAN when it has one", async () => {
+    const leadId = await seedLead("Cliente Pagamento");
+    const { token } = await sendPoisonedQuote(leadId);
+    const local = createPostgresGatewayLocal(localPersistence);
+    const remotePayload = async (): Promise<Record<string, unknown>> =>
+      (
+        await supabase.query<{ payload: Record<string, unknown> }>(
+          `SELECT payload FROM public_documents WHERE token_hash = decode($1, 'hex')`,
+          [hashHex(token)],
+        )
+      ).rows[0]!.payload;
+    await runGatewaySync({ remote, local }, nextNow());
+    expect(await remotePayload()).not.toHaveProperty("payment");
+
+    await queryAsOwner(
+      `UPDATE organization.agency SET iban = 'PT50000201231234567890154', "paymentInstructions" = 'Indique o numero da proposta.'
+        WHERE id = ${sqlLiteral(agencyId as string)}::uuid`,
+    );
+    await insertEvent(token, "ACCEPT", {}, new Date().toISOString());
+    await runGatewaySync({ remote, local }, nextNow());
+    await runGatewaySync({ remote, local }, nextNow());
+    const payload = await remotePayload();
+    expect(payload["payment"]).toMatchObject({
+      iban: "PT50000201231234567890154",
+      paymentInstructions: "Indique o numero da proposta.",
+      currency: expect.stringMatching(/^[A-Z]{3}$/u),
+      beneficiary: expect.any(String),
+      depositMinor: expect.stringMatching(/^\d+$/u),
+    });
+    expect(JSON.stringify(payload)).not.toMatch(/supplier|margin|netCost/iu);
+  });
+
   const resetConversionBackoff = (): Promise<unknown> =>
     queryAsOwner(`UPDATE job_runtime.gateway_conversion SET "nextAttemptAt" = 'epoch'`);
 
