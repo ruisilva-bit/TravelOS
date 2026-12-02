@@ -483,6 +483,50 @@ describe.sequential("quotes schema, functions and privileges (0004)", () => {
     expect(row?.ok).toBe(true);
   });
 
+  it("bounds a link to 1100 days, refuses to extend an expired link, and a bare extension re-queues the push", async () => {
+    const quoteId = await seedQuote({ customerId: customerA, leadId: leadA });
+    await markSent(quoteId);
+    const versionId = await seedVersion(quoteId, 1);
+    const activeLink = await seedShareLink(quoteId, versionId, "token-bound-active", "7 days");
+    const expiredLink = await seedShareLink(quoteId, versionId, "token-bound-expired", "1 second");
+    await queryAsOwner(`SELECT pg_sleep(1.5)`);
+
+    expect(
+      await queryErrorConstraint(() =>
+        queryAsOwner(
+          `INSERT INTO "sales"."quote_share_link" ("shareLinkId", "agencyId", "quoteId", "versionId", "tokenHash",
+                                                   "createdByStaffPrincipalId", "idempotencyKey", "expiresAt")
+           VALUES ('${randomUUID()}'::uuid, ${agency}::uuid, '${quoteId}'::uuid, '${versionId}'::uuid,
+                   ${tokenHash("token-bound-too-long")}, ${staff}, '${randomUUID()}', now() + interval '1200 days')`,
+        ),
+      ),
+    ).toBe("quote_share_link_expiry_check");
+
+    expect(
+      await callText(`sales.accept_quote_share(${tokenHash("token-bound-active")}, 'Ana Quotes')`),
+    ).toBe("ACCEPTED");
+    expect(
+      await queryErrorConstraint(() =>
+        queryAsOwner(
+          `UPDATE "sales"."quote_share_link" SET "expiresAt" = now() + interval '10 days' WHERE "shareLinkId" = '${expiredLink}'::uuid`,
+        ),
+      ),
+    ).toBe("quote_share_link_immutable");
+
+    // A bare extension of an accepted quote's link: the quote state does not change, so only the link trigger runs.
+    const pushBefore = await queryAsOwner<{ version: string }>(
+      `SELECT version::text AS version FROM job_runtime.gateway_push WHERE "subjectId" = '${quoteId}'::uuid`,
+    );
+    await queryAsOwner(
+      `UPDATE "sales"."quote_share_link" SET "expiresAt" = now() + interval '120 days' WHERE "shareLinkId" = '${activeLink}'::uuid`,
+    );
+    const pushAfter = await queryAsOwner<{ version: string; state: string }>(
+      `SELECT version::text AS version, state FROM job_runtime.gateway_push WHERE "subjectId" = '${quoteId}'::uuid`,
+    );
+    expect(pushAfter[0]?.state).toBe("PENDING");
+    expect(Number(pushAfter[0]?.version)).toBeGreaterThan(Number(pushBefore[0]?.version));
+  });
+
   it("refuses to accept a superseded version, reports isLatest, and keeps the link readable after revision", async () => {
     const quoteId = await seedQuote({ customerId: customerA, leadId: leadA });
     await markSent(quoteId);

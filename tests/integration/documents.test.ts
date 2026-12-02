@@ -721,6 +721,33 @@ describe.sequential("upload paging, stale uploads and link caps", () => {
     await sync();
   });
 
+  it("gives an acceptance-message link the trip-end floor (trip end + 30 days), capped at 1100 days", async () => {
+    const lead = await acceptedLead("Vida");
+    await queryAsOwner(
+      `UPDATE "sales"."quote" SET "startDate" = (clock_timestamp() AT TIME ZONE 'UTC')::date + 400, "endDate" = (clock_timestamp() AT TIME ZONE 'UTC')::date + 400 WHERE id = '${lead.quoteId}'::uuid`,
+    );
+    const messages = createStaffReadyMessageOperations({
+      repository: createPostgresReadyMessageRepository(adminPersistence, {
+        shareTokens,
+        lanBaseUrl: "https://propostas.test",
+        gatewayPublicBaseUrl: GATEWAY_BASE,
+      }),
+      authorizationRepository: createStaffAccessRepository(adminPersistence),
+      sessionResolver,
+    });
+    await messages.acceptanceMessage(fullCookie, asOpaqueId(lead.leadId));
+    const [minted] = await queryAsOwner<{ floorOk: boolean; capOk: boolean }>(
+      `SELECT link."expiresAt" >= ((quote."endDate" + 30)::timestamp AT TIME ZONE 'UTC') AS "floorOk",
+              link."expiresAt" <= link."createdAt" + interval '1100 days' AS "capOk"
+         FROM "sales"."quote_share_link" AS link
+         JOIN "sales"."quote" AS quote ON quote.id = link."quoteId" AND quote."agencyId" = link."agencyId"
+        WHERE link."quoteId" = '${lead.quoteId}'::uuid
+        ORDER BY link."createdAt" DESC
+        LIMIT 1`,
+    );
+    expect(minted).toEqual({ floorOk: true, capOk: true });
+  });
+
   it("judges a link at the website's time: the first link still works after many were minted, and a revoked one still counts for what happened before", async () => {
     const lead = await acceptedLead("Validade");
     const messages = createStaffReadyMessageOperations({

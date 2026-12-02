@@ -4,8 +4,8 @@
 //   * an AFTER trigger on the quote state extends every unrevoked, still-active link of that quote to
 //     GREATEST(expiresAt, now() + 90 days, trip end date + 30 days). A link that was already expired or revoked
 //     before the acceptance is not revived;
-//   * the upper bound of quote_share_link_expiry_check (366 days after creation) is dropped: an extended link
-//     may outlive it. Lower bound (expiresAt after createdAt) stays;
+//   * quote_share_link_expiry_check becomes: expiresAt after createdAt and at most 1100 days after it (an
+//     extended link may outlive the old 366-day bound). Every extension and floor is capped to that bound;
 //   * the gateway push trigger on links also fires on expiresAt, so the website gets the new expiry.
 // Applied migrations are never edited.
 
@@ -23,7 +23,9 @@ exports.up = (pgm) => {
         END IF;
         IF TG_OP = 'UPDATE'
            AND OLD."revokedAt" IS NULL AND NEW."revokedAt" IS NULL
+           AND OLD."expiresAt" > pg_catalog.now()
            AND NEW."expiresAt" > OLD."expiresAt"
+           AND NEW."expiresAt" <= NEW."createdAt" + interval '1100 days'
            AND (pg_catalog.to_jsonb(NEW) - 'expiresAt') = (pg_catalog.to_jsonb(OLD) - 'expiresAt')
            AND EXISTS (
              SELECT 1 FROM sales.quote AS quote
@@ -42,13 +44,14 @@ exports.up = (pgm) => {
       AS $$
       BEGIN
         UPDATE sales.quote_share_link AS link
-           SET "expiresAt" = GREATEST(
-                 link."expiresAt",
-                 now() + make_interval(days => 90),
-                 ((NEW."endDate" + 30)::timestamp AT TIME ZONE 'UTC')
-               )
+           SET "expiresAt" = GREATEST(link."expiresAt", LEAST(
+                 GREATEST(now() + make_interval(days => 90), ((NEW."endDate" + 30)::timestamp AT TIME ZONE 'UTC')),
+                 link."createdAt" + interval '1100 days'))
          WHERE link."quoteId" = NEW."id" AND link."agencyId" = NEW."agencyId"
-           AND link."revokedAt" IS NULL AND link."expiresAt" > now();
+           AND link."revokedAt" IS NULL AND link."expiresAt" > now()
+           AND link."expiresAt" < LEAST(
+                 GREATEST(now() + make_interval(days => 90), ((NEW."endDate" + 30)::timestamp AT TIME ZONE 'UTC')),
+                 link."createdAt" + interval '1100 days');
         RETURN NULL;
       END
       $$;
@@ -61,7 +64,8 @@ exports.up = (pgm) => {
       EXECUTE FUNCTION sales.extend_quote_links_on_acceptance();
 
     ALTER TABLE sales.quote_share_link DROP CONSTRAINT quote_share_link_expiry_check;
-    ALTER TABLE sales.quote_share_link ADD CONSTRAINT quote_share_link_expiry_check CHECK ("expiresAt" > "createdAt");
+    ALTER TABLE sales.quote_share_link ADD CONSTRAINT quote_share_link_expiry_check
+      CHECK ("expiresAt" > "createdAt" AND "expiresAt" <= "createdAt" + interval '1100 days');
 
     DROP TRIGGER gateway_push_quote_link_trigger ON sales.quote_share_link;
     CREATE TRIGGER gateway_push_quote_link_trigger AFTER INSERT OR UPDATE OF "revokedAt", "expiresAt" ON sales.quote_share_link

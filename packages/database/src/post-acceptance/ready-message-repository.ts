@@ -101,6 +101,8 @@ export interface ReadyMessageRepositoryOptions {
 
 /** Days a link minted for a message stays valid; the trip end date + 30 days is the floor when it is later. */
 const ACCEPTANCE_LINK_DAYS = 90;
+/** Hard cap of any link lifetime, the same bound as quote_share_link_expiry_check (migration 0015). */
+const ACCEPTANCE_LINK_MAX_DAYS = 1100;
 
 /**
  * Reads for the ready messages, inside the caller's permissions. Raw share tokens are never stored, so a link
@@ -160,9 +162,10 @@ export const createPostgresReadyMessageRepository = (
             "createdByStaffPrincipalId", "idempotencyKey", "expiresAt")
           VALUES (${shareLinkId}::uuid, ${agencyId}::uuid, ${accepted.quoteId}::uuid, ${accepted.versionId}::uuid,
             ${Buffer.from(generated.tokenHash)}, ${authorization.session.staffPrincipalId}, ${shareLinkId},
-            GREATEST(now() + make_interval(days => ${ACCEPTANCE_LINK_DAYS}),
-                     ((SELECT quote."endDate" FROM "sales"."quote" AS quote
-                        WHERE quote."id" = ${accepted.quoteId}::uuid) + 30)::timestamp AT TIME ZONE 'UTC'))
+            LEAST(GREATEST(now() + make_interval(days => ${ACCEPTANCE_LINK_DAYS}),
+                           ((SELECT quote."endDate" FROM "sales"."quote" AS quote
+                              WHERE quote."id" = ${accepted.quoteId}::uuid) + 30)::timestamp AT TIME ZONE 'UTC'),
+                  now() + make_interval(days => ${ACCEPTANCE_LINK_MAX_DAYS})))
         `.execute(database);
         return options.gatewayPublicBaseUrl === undefined
           ? `${options.lanBaseUrl}/v/${generated.token}`
