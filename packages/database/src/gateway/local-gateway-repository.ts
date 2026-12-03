@@ -213,6 +213,11 @@ export const createPostgresGatewayLocal = (
             ${new Date(run.at).toISOString()}::timestamptz, ${run.outcome}::text, ${run.errorKind}::text
           )
         `.execute(database);
+        if (run.outcome === "FAILED" && run.errorDetail) {
+          await sql`
+            SELECT job_runtime.record_gateway_sync_error_detail(${run.errorDetail}::text)
+          `.execute(database);
+        }
       }),
 
     deadLetterRefs: (kind) =>
@@ -428,13 +433,14 @@ export const readGatewayStateRow = (
         await sql<{
           lastSuccessAt: Date | null;
           lastErrorKind: GatewayStateRow["lastErrorKind"];
+          lastErrorDetail: string | null;
           pendingPush: number;
           deadLetterCount: number;
           oldestDeadLetterAgeSeconds: string | number | null;
           pendingUploads: number;
           oldestUploadAgeSeconds: string | number | null;
         }>`
-          SELECT "lastSuccessAt", "lastErrorKind", "pendingPush", "deadLetterCount",
+          SELECT "lastSuccessAt", "lastErrorKind", "lastErrorDetail", "pendingPush", "deadLetterCount",
                  "oldestDeadLetterAgeSeconds", "pendingUploads", "oldestUploadAgeSeconds"
             FROM integration.read_gateway_sync_state()
         `.execute(database)
@@ -443,6 +449,7 @@ export const readGatewayStateRow = (
       return {
         lastSuccessAt: row.lastSuccessAt === null ? null : new Date(row.lastSuccessAt),
         lastErrorKind: row.lastErrorKind,
+        lastErrorDetail: row.lastErrorDetail,
         pendingPush: Number(row.pendingPush),
         deadLetterCount: Number(row.deadLetterCount),
         oldestDeadLetterAgeSeconds:

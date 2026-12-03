@@ -1,9 +1,11 @@
 // Customer links of an accepted quote keep working for the next steps (payment, traveller data).
 //   * the share-link guard allows one change after acceptance: a later expiresAt on an unrevoked link of an
-//     ACCEPTED quote. Everything else stays append-only (only revocation, as before);
+//     ACCEPTED quote that was still live at the acceptance time (the customer's click time, not the import
+//     time). Everything else stays append-only (only revocation, as before);
 //   * an AFTER trigger on the quote state extends every unrevoked, still-active link of that quote to
-//     GREATEST(expiresAt, now() + 90 days, trip end date + 30 days). A link that was already expired or revoked
-//     before the acceptance is not revived;
+//     GREATEST(expiresAt, now() + 90 days, trip end date + 30 days). "Still active" means live at the acceptance
+//     time (the click), so a link that expired between the click and the import is extended too. A link that was
+//     already expired or revoked before the acceptance is not revived;
 //   * quote_share_link_expiry_check becomes: expiresAt after createdAt and at most 1100 days after it (an
 //     extended link may outlive the old 366-day bound). Every extension and floor is capped to that bound;
 //   * the gateway push trigger on links also fires on expiresAt, so the website gets the new expiry.
@@ -23,7 +25,12 @@ exports.up = (pgm) => {
         END IF;
         IF TG_OP = 'UPDATE'
            AND OLD."revokedAt" IS NULL AND NEW."revokedAt" IS NULL
-           AND OLD."expiresAt" > pg_catalog.now()
+           AND OLD."expiresAt" > COALESCE((
+             SELECT pg_catalog.max(acceptance."acceptedAt")
+               FROM sales.quote_acceptance AS acceptance
+               JOIN sales.quote_version AS version
+                 ON version."id" = acceptance."versionId" AND version."agencyId" = acceptance."agencyId"
+              WHERE version."quoteId" = NEW."quoteId" AND version."agencyId" = NEW."agencyId"), pg_catalog.now())
            AND NEW."expiresAt" > OLD."expiresAt"
            AND NEW."expiresAt" <= NEW."createdAt" + interval '1100 days'
            AND (pg_catalog.to_jsonb(NEW) - 'expiresAt') = (pg_catalog.to_jsonb(OLD) - 'expiresAt')
@@ -42,13 +49,22 @@ exports.up = (pgm) => {
       LANGUAGE plpgsql SECURITY DEFINER
       SET search_path TO 'pg_catalog'
       AS $$
+      DECLARE
+        v_accepted_at timestamptz;
       BEGIN
+        -- The decision time is the customer's click (the acceptance row), not the moment of the import.
+        SELECT max(acceptance."acceptedAt") INTO v_accepted_at
+          FROM sales.quote_acceptance AS acceptance
+          JOIN sales.quote_version AS version
+            ON version."id" = acceptance."versionId" AND version."agencyId" = acceptance."agencyId"
+         WHERE version."quoteId" = NEW."id" AND version."agencyId" = NEW."agencyId";
+        v_accepted_at := COALESCE(v_accepted_at, now());
         UPDATE sales.quote_share_link AS link
            SET "expiresAt" = GREATEST(link."expiresAt", LEAST(
                  GREATEST(now() + make_interval(days => 90), ((NEW."endDate" + 30)::timestamp AT TIME ZONE 'UTC')),
                  link."createdAt" + interval '1100 days'))
          WHERE link."quoteId" = NEW."id" AND link."agencyId" = NEW."agencyId"
-           AND link."revokedAt" IS NULL AND link."expiresAt" > now()
+           AND link."revokedAt" IS NULL AND link."expiresAt" > v_accepted_at
            AND link."expiresAt" < LEAST(
                  GREATEST(now() + make_interval(days => 90), ((NEW."endDate" + 30)::timestamp AT TIME ZONE 'UTC')),
                  link."createdAt" + interval '1100 days');

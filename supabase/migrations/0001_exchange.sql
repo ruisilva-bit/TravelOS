@@ -171,6 +171,9 @@ CREATE POLICY travelos_sync_delete ON public_document_files FOR DELETE TO travel
 
 -- Purge, run by the CT200 sync (Task 9). SECURITY DEFINER so that travelos_sync needs no table rights on the
 -- rate ledger; only travelos_sync may execute it. It removes:
+--   * the payload and published file links of every document whose link has expired (expires_at < now). The row
+--     stays as a stub (kind, expires_at, accepted_at) so page-data still answers "expired on <date>" instead of
+--     "not found"; files no link shows any more go with them. A revoked link is never a stub: it is deleted;
 --   * uncollected uploads, submissions and events older than 30 days;
 --   * documents whose link expired or was revoked more than 30 days ago, with their files, uploads and events
 --     (backstop for a sync that stopped publishing);
@@ -190,7 +193,15 @@ DECLARE
   v_documents integer := 0;
   v_files integer := 0;
   v_rate integer := 0;
+  v_expired integer := 0;
 BEGIN
+  -- Expired pages become stubs: no payload and no files, but the expiry date is still answered.
+  DELETE FROM public_document_files WHERE token_hash IN (
+    SELECT token_hash FROM public_documents WHERE expires_at < p_now);
+  UPDATE public_documents SET payload = '{}'::jsonb, latest = false
+   WHERE expires_at < p_now AND (payload <> '{}'::jsonb OR latest);
+  GET DIAGNOSTICS v_expired = ROW_COUNT;
+
   -- Backstop first: children of stale documents, then the documents themselves.
   DELETE FROM upload_blobs WHERE token_hash IN (
     SELECT token_hash FROM public_documents WHERE expires_at < v_cutoff OR revoked_at < v_cutoff);
@@ -232,6 +243,7 @@ BEGIN
     'public_events', v_events,
     'public_documents', v_documents,
     'published_files', v_files,
+    'expired_documents', v_expired,
     'rate_events', v_rate
   );
 END;

@@ -231,6 +231,31 @@ describe.sequential("gateway sync against the emulated Supabase (0011)", () => {
     expect(state?.lastErrorKind).toBeNull();
   });
 
+  it("keeps a sanitized error class of an unreachable website, and clears it on the next good run", async () => {
+    const local = createPostgresGatewayLocal(localPersistence);
+    // Nothing listens on port 1: the driver reports ECONNREFUSED, which becomes HOST_UNREACHABLE.
+    const unreachable = createSupabaseSyncRepository(
+      `postgres://travelos_sync@127.0.0.1:1/${SUPABASE_DATABASE}`,
+    );
+    try {
+      const failed = await runGatewaySync(
+        { remote: unreachable, local },
+        Date.parse("2026-11-30T10:10:00.000Z"),
+      );
+      expect(failed.errors).toBe(1);
+    } finally {
+      await unreachable.close();
+    }
+    const state = await readGatewayStateRow(adminPersistence);
+    expect(state?.lastErrorKind).toBe("REMOTE_UNAVAILABLE");
+    expect(state?.lastErrorDetail).toBe("HOST_UNREACHABLE");
+
+    await runGatewaySync({ remote, local }, Date.parse("2026-11-30T10:11:00.000Z"));
+    const cleared = await readGatewayStateRow(adminPersistence);
+    expect(cleared?.lastErrorKind).toBeNull();
+    expect(cleared?.lastErrorDetail).toBeNull();
+  });
+
   it("reimport is idempotent across a crash between the local commit and the remote delete", async () => {
     const remoteId = createUuidV7();
     await insertRemoteSubmission(remoteId, FORM_SLUG);
@@ -321,7 +346,7 @@ const POISON = {
 };
 
 /** Creates a quote with poisoned internal fields and sends it. */
-const sendPoisonedQuote = async (leadId: string) => {
+const sendPoisonedQuote = async (leadId: string, expiresAt: string | null = null) => {
   const quote = await quotes.createQuote(editorCookie, asOpaqueId(leadId), {
     destination: "Porto",
     startDate: "2027-05-01",
@@ -361,7 +386,7 @@ const sendPoisonedQuote = async (leadId: string) => {
   });
   const sent = await quotes.sendQuote(editorCookie, quote.id as OpaqueId, {
     expectedLockVersion: withNote.quote.lockVersion,
-    expiresAt: null,
+    expiresAt,
   });
   return { quoteId: quote.id as string, token: sent.token };
 };
@@ -469,6 +494,33 @@ describe.sequential("gateway events, push queue and status (0011)", () => {
     expect(
       (await supabase.query(`SELECT 1 FROM public_events WHERE id = $1::uuid`, [eventId])).rowCount,
     ).toBe(0);
+  });
+
+  it("a link that expired between the click and the import is still extended, and its page is pushed again", async () => {
+    const leadId = await seedLead("Cliente Expirou");
+    const sent = await sendPoisonedQuote(leadId, new Date(Date.now() + 2_000).toISOString());
+    const quote = { id: sent.quoteId };
+    const local = createPostgresGatewayLocal(localPersistence);
+    const clickedAt = new Date(Date.now() - 1_000).toISOString();
+    await insertEvent(sent.token, "ACCEPT", {}, clickedAt);
+    await queryAsOwner(`SELECT pg_sleep(2.5)`);
+
+    const result = await runGatewaySync({ remote, local }, nextNow());
+    expect(result).toMatchObject({ pulledEvents: 1, errors: 0 });
+    expect((await quoteState(quote.id))?.state).toBe("ACCEPTED");
+    const [link] = await queryAsOwner<{ extended: boolean }>(
+      `SELECT "expiresAt" > now() + interval '80 days' AS extended
+         FROM sales.quote_share_link WHERE "quoteId" = '${quote.id}'::uuid`,
+    );
+    expect(link?.extended).toBe(true);
+
+    await runGatewaySync({ remote, local }, nextNow());
+    const expiry = await supabase.query<{ live: boolean }>(
+      `SELECT expires_at > now() + interval '80 days' AS live
+         FROM public_documents WHERE token_hash = decode($1, 'hex')`,
+      [hashHex(sent.token)],
+    );
+    expect(expiry.rows[0]?.live).toBe(true);
   });
 
   it("records a local refusal without failing and still deletes the remote event", async () => {

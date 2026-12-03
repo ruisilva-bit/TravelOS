@@ -16,6 +16,11 @@ export const AdminGatewayStatusV1ResponseSchema = z
         "DOCUMENT_KEY_MISSING",
       ])
       .optional(),
+    /** Short class of the last unreachable failure, to debug the first setup (no driver text). */
+    lastErrorDetail: z
+      .string()
+      .regex(/^[A-Z_]{3,30}$/u)
+      .optional(),
     pendingPush: z.number().int().min(0),
     deadLetters: z.number().int().min(0),
     oldestDeadLetterAgeSeconds: z.number().int().min(0).nullable(),

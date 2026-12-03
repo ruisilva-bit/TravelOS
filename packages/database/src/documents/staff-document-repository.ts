@@ -130,6 +130,11 @@ export const createPostgresStaffDocumentRepository = (
               SELECT complete, expected FROM integration.lead_traveller_data_status(${agencyId}::uuid, ${leadId}::uuid)
             `.execute(database)
           ).rows[0];
+          const rejected = (
+            await sql<{ readonly count: number }>`
+              SELECT integration.lead_rejected_traveller_data(${agencyId}::uuid, ${leadId}::uuid) AS count
+            `.execute(database)
+          ).rows[0];
           const complete = status?.complete === true;
           const expected = status?.expected;
           const views = travellers.map((traveller): TravellerView => {
@@ -153,7 +158,12 @@ export const createPostgresStaffDocumentRepository = (
               documents: own.map(metaOf),
             };
           });
-          return { expected: Number(expected ?? 1), complete, travellers: views };
+          return {
+            expected: Number(expected ?? 1),
+            complete,
+            rejectedSubmissions: Number(rejected?.count ?? 0),
+            travellers: views,
+          };
         },
       ),
 

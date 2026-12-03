@@ -60,7 +60,11 @@
     },
     {
       "file": "0015_quote_link_acceptance.cjs",
-      "sha256": "a61285d632f3da481de5dbf4361bc8ba1330b56e00f5b534a3e142d5d98a375a"
+      "sha256": "9331fb53a1604abc534939fbb0027b90f18e03bb3e00105b001a4282a7fdf927"
+    },
+    {
+      "file": "0016_gateway_followups.cjs",
+      "sha256": "7005f1d5e20a7b5db7aa2f8329b11fbc096ccb77b1757a33a084b8162c242c62"
     }
   ]
 }

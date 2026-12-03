@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { detectUploadMime } from "../../../supabase/functions/_shared/upload.ts";
+import { HEIC_BRANDS as BACKEND_HEIC_BRANDS } from "../../../packages/backend-core/src/modules/documents/domain/document-file.js";
+import { detectUploadMime, HEIC_BRANDS } from "../../../supabase/functions/_shared/upload.ts";
 
 const bytes = (...values: number[]): Uint8Array => new Uint8Array(values);
 const ascii = (text: string): number[] => Array.from(text, (character) => character.charCodeAt(0));
@@ -21,5 +22,14 @@ describe("upload type detection", () => {
     expect(detectUploadMime(bytes(0xff, 0xd8))).toBeNull();
     expect(detectUploadMime(bytes(0, 0, 0, 0x18, ...ascii("ftypmp42")))).toBeNull();
     expect(detectUploadMime(new Uint8Array(0))).toBeNull();
+  });
+});
+
+describe("HEIC brands", () => {
+  it("are the same set on the website and on the CT200", () => {
+    expect([...HEIC_BRANDS].sort()).toEqual([...BACKEND_HEIC_BRANDS].sort());
+    for (const brand of HEIC_BRANDS) {
+      expect(detectUploadMime(bytes(0, 0, 0, 0x18, ...ascii(`ftyp${brand}`)))).toBe("image/heic");
+    }
   });
 });

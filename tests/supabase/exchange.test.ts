@@ -380,6 +380,52 @@ describe("Supabase exchange schema", () => {
     expect(left.rows[0]).toEqual({ docs: 0, files: 0, events: 0 });
   });
 
+  it("purge turns an expired page into a stub: no payload, no file links, page-data still says when it expired", async () => {
+    const token = newToken();
+    const expiresAt = new Date(Date.now() - 3600_000);
+    const hash = await insertDocument(token, { kind: "TRIP_DOCS", expiresAt });
+    await insertFile(hash, "voucher.pdf");
+    const live = newToken();
+    const liveHash = await insertDocument(live, { kind: "TRIP_DOCS" });
+    await insertFile(liveHash, "ainda-vale.pdf");
+
+    const purged = await sync.query(`SELECT purge_stale_exchange(now()) AS counts`);
+    expect(purged.rows[0]?.["counts"]).toMatchObject({ expired_documents: 1, published_files: 1 });
+    const stub = await admin.query(
+      `SELECT kind, payload, latest, expires_at,
+              (SELECT count(*) FROM public_document_files WHERE token_hash = $1::bytea)::int AS files
+         FROM public_documents WHERE token_hash = $1::bytea`,
+      [hash],
+    );
+    expect(stub.rows[0]).toMatchObject({ kind: "TRIP_DOCS", payload: {}, latest: false, files: 0 });
+    expect((stub.rows[0]?.["expires_at"] as Date).getTime()).toBe(expiresAt.getTime());
+
+    const reply = await handlePageData(
+      new Request(`${EXCHANGE}/page-data?token=${token}`),
+      serviceDeps,
+    );
+    expect(reply.status).toBe(200);
+    const body = (await reply.json()) as {
+      kind: string;
+      payload: unknown;
+      state: { expired: boolean; expiresAt: string };
+    };
+    expect(body.kind).toBe("TRIP_DOCS");
+    expect(body.payload).toBeNull();
+    expect(body.state).toMatchObject({ expired: true, expiresAt: expiresAt.toISOString() });
+    // The live page keeps its file; running the purge again changes nothing for the stub.
+    expect(
+      (
+        await admin.query(
+          `SELECT count(*)::int AS n FROM public_document_files WHERE token_hash = $1::bytea`,
+          [liveHash],
+        )
+      ).rows[0]?.["n"],
+    ).toBe(1);
+    const again = await sync.query(`SELECT purge_stale_exchange(now()) AS counts`);
+    expect(again.rows[0]?.["counts"]).toMatchObject({ expired_documents: 0 });
+  });
+
   it("submit-form stores a valid submission with an HMAC ip_hash and no raw IP", async () => {
     const before = await countRows("form_submissions");
     const { ip, body } = submitBody("203.0.113.20");

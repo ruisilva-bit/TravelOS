@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  GATEWAY_PULL_BATCH_SIZE,
   GATEWAY_PULL_MAX_FAILURES,
   GatewayRemoteRejectedError,
   GATEWAY_PUSH_MAX_ATTEMPTS,
@@ -96,6 +97,19 @@ const fakeRemote = (
       guardWrite();
       calls.push("putDocument");
       documents.set(document.tokenHash, document);
+    },
+    expireDocument: async (document) => {
+      guardWrite();
+      calls.push("expireDocument");
+      const existing = documents.get(document.tokenHash);
+      if (existing !== undefined) {
+        documents.set(document.tokenHash, {
+          ...existing,
+          payload: {},
+          latest: false,
+          expiresAt: document.expiresAt,
+        });
+      }
     },
     deleteDocument: async (tokenHash) => {
       guardWrite();
@@ -363,12 +377,35 @@ describe("gateway sync push", () => {
 
   it("plans: expired link, closed quote and superseded version", () => {
     const now = Date.parse("2026-12-31T00:00:00.000Z");
+    // An expired link keeps a stub with its own expiry, so the customer is told when it expired.
     expect(planQuotePush([quoteRow()], now)).toEqual([
-      { type: "DELETE_DOCUMENT", tokenHash: HASH },
+      {
+        type: "EXPIRE_DOCUMENT",
+        document: {
+          tokenHash: HASH,
+          kind: "QUOTE",
+          expiresAt: quoteRow().linkExpiresAt,
+          acceptedAt: null,
+        },
+      },
     ]);
-    expect(planQuotePush([quoteRow({ quoteState: "EXPIRED" })], 0)).toEqual([
-      { type: "DELETE_DOCUMENT", tokenHash: HASH },
-    ]);
+    // An EXPIRED quote whose link is still open: the stub carries the end of the validity day, never the future.
+    const [expiredQuote] = planQuotePush(
+      [quoteRow({ quoteState: "EXPIRED" })],
+      Date.parse("2026-12-05T00:00:00.000Z"),
+    );
+    expect(expiredQuote).toMatchObject({
+      type: "EXPIRE_DOCUMENT",
+      document: { kind: "QUOTE" },
+    });
+    expect(
+      Date.parse((expiredQuote as { document: { expiresAt: string } }).document.expiresAt),
+    ).toBeLessThanOrEqual(Date.parse("2026-12-05T00:00:00.000Z"));
+    for (const quoteState of ["DECLINED", "ARCHIVED"]) {
+      expect(planQuotePush([quoteRow({ quoteState })], 0)).toEqual([
+        { type: "DELETE_DOCUMENT", tokenHash: HASH },
+      ]);
+    }
     const [older] = planQuotePush([quoteRow({ isLatest: false })], 0);
     expect(older).toMatchObject({ type: "PUT_DOCUMENT", document: { latest: false } });
     const [reopened] = planQuotePush([quoteRow({ quoteState: "DRAFT" })], 0);
@@ -591,6 +628,108 @@ describe("gateway sync purge", () => {
     });
     expect(failed).toMatchObject({ purged: false, errors: 1 });
     expect(other.runs.at(-1)).toMatchObject({ outcome: "FAILED", errorKind: "REMOTE_UNAVAILABLE" });
+  });
+});
+
+describe("gateway sync error detail and refused traveller data", () => {
+  it("records the sanitized class of an unreachable website on the failed run, once", async () => {
+    const { remote } = fakeRemote({ rows: [REMOTE_ROW] });
+    let pending: string | null = "TLS_ERROR";
+    const broken: GatewayRemotePort = {
+      ...remote,
+      listSubmissions: async () => {
+        throw new Error("self-signed certificate in certificate chain");
+      },
+      takeErrorDetail: () => {
+        const detail = pending;
+        pending = null;
+        return detail;
+      },
+    };
+    const first = fakeLocal();
+    // The detail left over from before the run is dropped; this run sets its own.
+    const withRunDetail: GatewayRemotePort = {
+      ...broken,
+      listSubmissions: async () => {
+        pending = "AUTH_FAILED";
+        throw new Error("boom");
+      },
+    };
+    await runGatewaySync({ remote: withRunDetail, local: first.local }, 1_000);
+    expect(first.runs.at(-1)).toMatchObject({
+      outcome: "FAILED",
+      errorKind: "REMOTE_UNAVAILABLE",
+      errorDetail: "AUTH_FAILED",
+    });
+    const quiet = fakeLocal();
+    await runGatewaySync({ remote: fakeRemote().remote, local: quiet.local }, 2_000);
+    expect(quiet.runs.at(-1)).toMatchObject({ outcome: "SUCCEEDED", errorKind: null });
+    expect(quiet.runs.at(-1)?.errorDetail ?? null).toBeNull();
+  });
+
+  it("shows the detail in the status only when there is an error", () => {
+    const base = {
+      lastSuccessAt: null,
+      lastErrorKind: "REMOTE_UNAVAILABLE" as const,
+      lastErrorDetail: "TLS_ERROR",
+      pendingPush: 0,
+      deadLetterCount: 0,
+      oldestDeadLetterAgeSeconds: null,
+      pendingUploads: 0,
+      oldestUploadAgeSeconds: null,
+    };
+    expect(toGatewayStatus(true, base)).toMatchObject({
+      lastError: "REMOTE_UNAVAILABLE",
+      lastErrorDetail: "TLS_ERROR",
+    });
+    expect(toGatewayStatus(true, { ...base, lastErrorKind: null })).not.toHaveProperty(
+      "lastErrorDetail",
+    );
+  });
+
+  it("keeps refused traveller data on the website as a dead letter instead of deleting it", async () => {
+    const event: RemoteEvent = {
+      ...EVENT,
+      kind: "TRAVELLER_DATA",
+      payload: { travellers: [{ name: "x" }] },
+    };
+    const { remote, events } = fakeRemote({ events: [event] });
+    const { local, deadLetters } = fakeLocal({ eventOutcome: "INVALID" });
+    const result = await runGatewaySync({ remote, local }, 1_000);
+    expect(events).toHaveLength(1);
+    expect(deadLetters).toEqual([
+      { kind: "EVENT", ref: EVENT.id, errorKind: "TRAVELLER_DATA_INVALID" },
+    ]);
+    expect(result).toMatchObject({ pulledEvents: 0, deadLetters: 1 });
+    // The dead letter is skipped on the next run: no second record, the row stays.
+    const again = await runGatewaySync({ remote, local }, 2_000);
+    expect(again.deadLetters).toBe(0);
+    expect(events).toHaveLength(1);
+
+    // A refused change request (not traveller data) is still answered and removed.
+    const comment = fakeRemote({ events: [{ ...EVENT, kind: "REQUEST_CHANGES" }] });
+    await runGatewaySync(
+      { remote: comment.remote, local: fakeLocal({ eventOutcome: "INVALID" }).local },
+      3_000,
+    );
+    expect(comment.events).toHaveLength(0);
+  });
+});
+
+describe("gateway sync purge with a backlog", () => {
+  it("skips the purge in a run whose pull returned a full batch, and purges once it is short", async () => {
+    const full = Array.from({ length: GATEWAY_PULL_BATCH_SIZE }, (_, index) => ({
+      ...REMOTE_ROW,
+      id: `22222222-2222-4222-8222-${String(index).padStart(12, "0")}`,
+    }));
+    const backlog = fakeRemote({ rows: full });
+    const { local } = fakeLocal();
+    const first = await runGatewaySync({ remote: backlog.remote, local }, 1_000, { purge: true });
+    expect(first.purged).toBe(false);
+    expect(backlog.calls).not.toContain("purge");
+    const second = await runGatewaySync({ remote: backlog.remote, local }, 2_000, { purge: true });
+    expect(second.purged).toBe(true);
+    expect(backlog.calls).toContain("purge");
   });
 });
 

@@ -80,6 +80,8 @@ export interface LeadTravellers {
   readonly expected: number;
   /** True when every expected traveller is complete (the rule that lets READY_FOR_BOOKING fire). */
   readonly complete: boolean;
+  /** Data the customer sent through the link that the rules refused (kept on the website, to be retried). */
+  readonly rejectedSubmissions: number;
   readonly travellers: readonly TravellerView[];
 }
 

@@ -25,7 +25,17 @@ const startsWith = (bytes: Uint8Array, signature: readonly number[], offset = 0)
   bytes.length >= offset + signature.length &&
   signature.every((value, index) => bytes[offset + index] === value);
 
-const HEIC_BRANDS = ["heic", "heix", "hevc", "hevx", "mif1", "msf1"];
+/** The same set as the website's upload check (supabase/functions/_shared/upload.ts): a file the website accepted must be accepted here. */
+export const HEIC_BRANDS: readonly string[] = [
+  "heic",
+  "heix",
+  "hevc",
+  "hevx",
+  "heim",
+  "heis",
+  "mif1",
+  "msf1",
+];
 
 /** The type the bytes say they are, or null when they are none of the allowed types. */
 export const sniffDocumentMime = (bytes: Uint8Array): DocumentMime | null => {

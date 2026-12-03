@@ -49,6 +49,7 @@ const harness = (options: {
     deleteEvent: async () => undefined,
     putDocument: async () => undefined,
     deleteDocument: async () => undefined,
+    expireDocument: async () => undefined,
     putFormDefinition: async () => undefined,
     deleteFormDefinition: async () => undefined,
     purgeStale: async () => undefined,
@@ -364,7 +365,17 @@ describe("trip documents push plan", () => {
       }),
       NOW,
     );
-    expect(expired[0]?.type).toBe("DELETE_DOCUMENT");
+    expect(expired).toEqual([
+      {
+        type: "EXPIRE_DOCUMENT",
+        document: {
+          tokenHash: HASH,
+          kind: "TRIP_DOCS",
+          expiresAt: "2026-11-01T00:00:00.000Z",
+          acceptedAt: null,
+        },
+      },
+    ]);
     expect(planTripDocsPush(content({ summary: null }), NOW)[0]?.type).toBe("DELETE_DOCUMENT");
   });
 });

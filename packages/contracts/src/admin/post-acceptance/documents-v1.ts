@@ -35,6 +35,8 @@ export const AdminLeadTravellersV1ResponseSchema = z
   .object({
     expected: z.number().int().min(1),
     complete: z.boolean(),
+    /** Times the customer sent data that could not be accepted, since data was last accepted. */
+    rejectedSubmissions: z.number().int().min(0).default(0),
     travellers: z.array(AdminTravellerV1Schema),
   })
   .strict();

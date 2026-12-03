@@ -7,15 +7,62 @@ import {
   type GatewayRemotePort,
   type RemoteUploadPort,
 } from "@travelos/backend-core";
-import { Pool, type PoolClient, type QueryResultRow } from "pg";
+import { Pool, type PoolClient, type PoolConfig, type QueryResultRow } from "pg";
 
 /** SQLSTATE classes in which the server read the statement and refused it: data, constraint, syntax. */
 const REJECTED_CLASSES: readonly string[] = ["21", "22", "23", "42", "44"];
 
+/** A short, fixed class of a connection failure, for the first setup. Never the driver's text. */
+export type RemoteErrorDetail =
+  | "TLS_ERROR"
+  | "AUTH_FAILED"
+  | "HOST_UNREACHABLE"
+  | "TIMEOUT"
+  | "CONNECTION_RESET"
+  | "TOO_MANY_CONNECTIONS";
+
+const TLS_CODE =
+  /^(ERR_TLS_|ERR_SSL_|ERR_OSSL|CERT_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT|UNABLE_TO_(VERIFY|GET)_|HOSTNAME_MISMATCH)/u;
+const HOST_CODES: readonly string[] = [
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ECONNREFUSED",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+];
+
+/**
+ * Sorts a driver error into one of the fixed classes above, from its code (and, for two cases that carry no code,
+ * its text, which is read here and dropped). Null: nothing recognisable, the kind alone is recorded.
+ */
+export const classifyRemoteErrorDetail = (error: unknown): RemoteErrorDetail | null => {
+  const record =
+    typeof error === "object" && error !== null
+      ? (error as { code?: unknown; message?: unknown })
+      : {};
+  const code = typeof record.code === "string" ? record.code : "";
+  const message = typeof record.message === "string" ? record.message : "";
+  if (TLS_CODE.test(code)) return "TLS_ERROR";
+  if (code.startsWith("28") || /tenant or user not found/iu.test(message)) return "AUTH_FAILED";
+  if (HOST_CODES.includes(code)) return "HOST_UNREACHABLE";
+  if (code === "53300") return "TOO_MANY_CONNECTIONS";
+  if (code === "ETIMEDOUT" || /timeout/iu.test(message)) return "TIMEOUT";
+  if (code === "ECONNRESET" || code === "EPIPE") return "CONNECTION_RESET";
+  return null;
+};
+
+/** An unreachable-website error that carries the sanitized class, if there is one. */
+export class RemoteUnavailableError extends Error {
+  constructor(readonly detail: RemoteErrorDetail | null) {
+    super("REMOTE_UNAVAILABLE");
+    this.name = "RemoteUnavailableError";
+  }
+}
+
 /**
  * Turns a driver error into a kind: a statement the website's database refused (retrying the same payload will
  * not help; statement timeout included) versus anything else (connection, DNS, TLS, pool), which is retried.
- * The driver's text is dropped: it can name hosts or values.
+ * The driver's text is dropped: it can name hosts or values. The second kind keeps a sanitized class.
  */
 export const classifyRemoteError = (error: unknown): Error => {
   const code =
@@ -27,8 +74,21 @@ export const classifyRemoteError = (error: unknown): Error => {
   ) {
     return new GatewayRemoteRejectedError();
   }
-  return new Error("REMOTE_UNAVAILABLE");
+  return new RemoteUnavailableError(classifyRemoteErrorDetail(error));
 };
+
+/**
+ * The connection settings of the website database. sslmode and sslrootcert in the URL are honoured by the
+ * driver (verify-full with the Supabase CA file gives ssl.ca and rejectUnauthorized true).
+ */
+export const remotePoolConfig = (connectionString: string): PoolConfig => ({
+  connectionString,
+  // One connection: the sync runs one submission at a time, and travelos_sync allows five in total.
+  max: 1,
+  connectionTimeoutMillis: 10_000,
+  idleTimeoutMillis: 30_000,
+  statement_timeout: 10_000,
+});
 
 export interface SupabaseSyncRepository extends GatewayRemotePort {
   readonly close: () => Promise<void>;
@@ -42,20 +102,20 @@ const ORPHAN_FILES_SQL = `DELETE FROM published_files AS file
    WHERE NOT EXISTS (SELECT 1 FROM public_document_files AS link WHERE link.file_id = file.id)`;
 
 export const createSupabaseSyncRepository = (connectionString: string): SupabaseSyncRepository => {
-  // One connection: the sync runs one submission at a time, and travelos_sync allows five in total.
-  const pool = new Pool({
-    connectionString,
-    max: 1,
-    connectionTimeoutMillis: 10_000,
-    idleTimeoutMillis: 30_000,
-    statement_timeout: 10_000,
-  });
+  const pool = new Pool(remotePoolConfig(connectionString));
+  // The class of the latest unreachable-website failure, handed to the sync once per run.
+  let lastDetail: string | null = null;
+  const classify = (error: unknown): Error => {
+    const classified = classifyRemoteError(error);
+    if (classified instanceof RemoteUnavailableError) lastDetail = classified.detail;
+    return classified;
+  };
   // An idle client error must not crash the worker; the next query reports the failure as a kind.
   pool.on("error", () => undefined);
 
   const query = <Row extends QueryResultRow>(text: string, values?: unknown[]) =>
     pool.query<Row>(text, values).catch((error: unknown) => {
-      throw classifyRemoteError(error);
+      throw classify(error);
     });
 
   /** Several statements as one unit (the connection is the pool's only one, so nothing interleaves). */
@@ -64,7 +124,7 @@ export const createSupabaseSyncRepository = (connectionString: string): Supabase
     try {
       client = await pool.connect();
     } catch (error) {
-      throw classifyRemoteError(error);
+      throw classify(error);
     }
     try {
       await client.query("BEGIN");
@@ -72,7 +132,7 @@ export const createSupabaseSyncRepository = (connectionString: string): Supabase
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
-      throw classifyRemoteError(error);
+      throw classify(error);
     } finally {
       client.release();
     }
@@ -264,6 +324,25 @@ export const createSupabaseSyncRepository = (connectionString: string): Supabase
         await client.query(ORPHAN_FILES_SQL);
       });
     },
+    expireDocument: async (document) => {
+      // A stub keeps the kind, the expiry and the accepted time; the payload and the file links go. A revoked
+      // row is left revoked (it answers 404 and is deleted by the sync, never turned into a stub).
+      await transaction(async (client) => {
+        await client.query(
+          `INSERT INTO public_documents (token_hash, kind, payload, latest, expires_at, revoked_at, accepted_at)
+           VALUES (decode($1, 'hex'), $2, '{}'::jsonb, false, $3::timestamptz, NULL, $4::timestamptz)
+           ON CONFLICT (token_hash) DO UPDATE
+             SET payload = '{}'::jsonb, latest = false, expires_at = EXCLUDED.expires_at,
+                 accepted_at = EXCLUDED.accepted_at`,
+          [document.tokenHash, document.kind, document.expiresAt, document.acceptedAt],
+        );
+        await client.query(
+          `DELETE FROM public_document_files WHERE token_hash = decode($1, 'hex')`,
+          [document.tokenHash],
+        );
+        await client.query(ORPHAN_FILES_SQL);
+      });
+    },
     putFormDefinition: async (form) => {
       await query(
         `INSERT INTO form_definitions (slug, version, definition, published_at)
@@ -280,6 +359,11 @@ export const createSupabaseSyncRepository = (connectionString: string): Supabase
       await query(`SELECT purge_stale_exchange($1::timestamptz)`, [new Date(now).toISOString()]);
     },
     uploads,
+    takeErrorDetail: () => {
+      const detail = lastDetail;
+      lastDetail = null;
+      return detail;
+    },
     close: () => pool.end(),
   };
 };

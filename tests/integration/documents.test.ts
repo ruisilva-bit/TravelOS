@@ -31,6 +31,7 @@ import {
   createSupabaseSyncRepository,
   createUuidV7,
   readGatewayStateRow,
+  retryGatewayDeadLetters,
   type PostgresPersistence,
 } from "../../packages/database/src/index.js";
 import {
@@ -659,13 +660,46 @@ describe.sequential("upload paging, stale uploads and link caps", () => {
 
     // A link whose traveller data was refused: its uploads will never find their traveller.
     const refused = await acceptedLead("Recusado");
-    await insertEvent(refused.token, "TRAVELLER_DATA", { travellers: [] });
+    const refusedEvent = await insertEvent(refused.token, "TRAVELLER_DATA", { travellers: [] });
     const upload = await insertUpload(refused.token, 0, PDF("recusado"));
-    expect((await sync()).deadLetters).toBe(1);
+    // The refused data itself stays on the website as a dead letter, and so does the upload.
+    expect((await sync()).deadLetters).toBe(2);
+    await supabase.query(`DELETE FROM public_events WHERE id = $1::uuid`, [refusedEvent]);
     expect(
       (await supabase.query(`SELECT 1 FROM upload_blobs WHERE id = $1::uuid`, [upload])).rowCount,
     ).toBe(1);
     await supabase.query(`DELETE FROM upload_blobs WHERE id = $1::uuid`, [upload]);
+  });
+
+  it("refused traveller data stays on the website, warns on the Lead, and a retry applies it again", async () => {
+    const lead = await acceptedLead("Recusada");
+    const eventId = await insertEvent(lead.token, "TRAVELLER_DATA", { travellers: [] });
+    expect((await sync()).deadLetters).toBe(1);
+    const remoteCount = async () =>
+      (await supabase.query(`SELECT 1 FROM public_events WHERE id = $1::uuid`, [eventId])).rowCount;
+    expect(await remoteCount()).toBe(1);
+    const warned = await documents.readLeadTravellers(sensitiveCookie, asOpaqueId(lead.leadId));
+    expect(warned?.rejectedSubmissions).toBe(1);
+
+    // "Try again" forgets the refusal: the event is applied once more (and refused again here), not skipped.
+    const retried = await retryGatewayDeadLetters(adminPersistence);
+    expect(retried.pulls).toBeGreaterThanOrEqual(1);
+    expect((await sync()).deadLetters).toBe(1);
+    expect(await remoteCount()).toBe(1);
+    expect(
+      (await documents.readLeadTravellers(sensitiveCookie, asOpaqueId(lead.leadId)))
+        ?.rejectedSubmissions,
+    ).toBe(1);
+
+    // Data that is accepted afterwards clears the warning.
+    await insertEvent(lead.token, "TRAVELLER_DATA", travellerPayload("Recusada"));
+    expect((await sync()).errors).toBe(0);
+    expect(
+      (await documents.readLeadTravellers(sensitiveCookie, asOpaqueId(lead.leadId)))
+        ?.rejectedSubmissions,
+    ).toBe(0);
+    await supabase.query(`DELETE FROM public_events WHERE id = $1::uuid`, [eventId]);
+    await retryGatewayDeadLetters(adminPersistence);
   });
 
   it("never revokes links by itself: it caps active links at ten and refuses the eleventh", async () => {
@@ -1008,6 +1042,21 @@ describe.sequential("trip documentation", () => {
       [hashHex(token)],
     );
     expect(again.rowCount).toBe(2);
+  });
+
+  it("pushes the page again when the trip title, dates or itinerary lines change", async () => {
+    const titles = async (): Promise<(string | undefined)[]> =>
+      (
+        await supabase.query<{ title: string }>(
+          `SELECT payload -> 'trip' ->> 'title' AS title FROM public_documents WHERE kind = 'TRIP_DOCS'`,
+        )
+      ).rows.map((row) => row.title);
+    expect(await titles()).toHaveLength(1);
+    await queryAsOwner(
+      `UPDATE trip_ops.trip SET title = 'Título alterado depois' WHERE id = '${lead.tripId}'::uuid`,
+    );
+    expect((await sync()).errors).toBe(0);
+    expect(await titles()).toEqual(["Título alterado depois"]);
   });
 
   it("prepares the trip documents message with a fresh link once published", async () => {

@@ -22,7 +22,17 @@ export const MAX_UPLOADS_PER_TOKEN = 20;
 
 export type UploadMime = "application/pdf" | "image/jpeg" | "image/png" | "image/heic";
 
-const HEIC_BRANDS = new Set(["heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1"]);
+/** Copy of HEIC_BRANDS in packages/backend-core/.../document-file.ts: tests/supabase/functions/upload-type.test.ts keeps them equal. */
+export const HEIC_BRANDS: readonly string[] = [
+  "heic",
+  "heix",
+  "hevc",
+  "hevx",
+  "heim",
+  "heis",
+  "mif1",
+  "msf1",
+];
 
 const startsWith = (bytes: Uint8Array, signature: readonly number[]): boolean =>
   bytes.length >= signature.length && signature.every((value, index) => bytes[index] === value);
@@ -35,7 +45,11 @@ export const detectUploadMime = (bytes: Uint8Array): UploadMime | null => {
   if (startsWith(bytes, [0x25, 0x50, 0x44, 0x46, 0x2d])) return "application/pdf"; // %PDF-
   if (startsWith(bytes, [0xff, 0xd8, 0xff])) return "image/jpeg";
   if (startsWith(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return "image/png";
-  if (bytes.length >= 12 && ascii(bytes, 4, 8) === "ftyp" && HEIC_BRANDS.has(ascii(bytes, 8, 12))) {
+  if (
+    bytes.length >= 12 &&
+    ascii(bytes, 4, 8) === "ftyp" &&
+    HEIC_BRANDS.includes(ascii(bytes, 8, 12))
+  ) {
     return "image/heic";
   }
   return null;

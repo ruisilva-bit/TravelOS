@@ -84,6 +84,8 @@ export type GatewayDeadLetterKind =
   | "INVALID_DEFINITION"
   | "UNKNOWN_LINK"
   | "UPLOAD_REJECTED"
+  /** Traveller data from the customer's link that the rules refused: kept on the website, retryable. */
+  | "TRAVELLER_DATA_INVALID"
   /** The data of the upload's link was refused or invalid, so its traveller will never appear. */
   | "TRAVELLER_REFUSED"
   /** Waiting for its traveller's data for more than a week. */
@@ -138,6 +140,14 @@ export interface RemoteDocument {
   readonly files?: readonly RemoteFile[];
 }
 
+/** What stays on the website of an expired page: no payload, no files. */
+export interface RemoteExpiredDocument {
+  readonly tokenHash: string;
+  readonly kind: "QUOTE" | "TRIP_DOCS";
+  readonly expiresAt: string;
+  readonly acceptedAt: string | null;
+}
+
 /** An upload waiting on the website: metadata only, the bytes are fetched on demand. */
 export interface RemoteUpload {
   readonly id: string;
@@ -189,18 +199,27 @@ export interface GatewayRemotePort {
   readonly deleteEvent: (id: string) => Promise<void>;
   readonly putDocument: (document: RemoteDocument) => Promise<void>;
   readonly deleteDocument: (tokenHash: string) => Promise<void>;
+  /** Replaces a page by its expired stub (never un-revokes). */
+  readonly expireDocument: (document: RemoteExpiredDocument) => Promise<void>;
   readonly putFormDefinition: (definition: RemoteFormDefinition) => Promise<void>;
   readonly deleteFormDefinition: (slug: string) => Promise<void>;
   /** purge_stale_exchange(now) on the website database. */
   readonly purgeStale: (now: number) => Promise<void>;
   /** Customer uploads. Absent in remotes that do not support them. */
   readonly uploads?: RemoteUploadPort;
+  /**
+   * The sanitized class (TLS_ERROR, AUTH_FAILED, HOST_UNREACHABLE, ...) of the latest unreachable failure since
+   * the last call, then forgotten. Never driver text.
+   */
+  readonly takeErrorDetail?: () => string | null;
 }
 
 export interface GatewayRunRecord {
   readonly at: number;
   readonly outcome: "SUCCEEDED" | "FAILED" | "PARTIAL";
   readonly errorKind: GatewayErrorKind | null;
+  /** Short sanitized class of an unreachable-website failure, for the first setup. */
+  readonly errorDetail?: string | null;
 }
 
 /** What the local database did with a public event. Refusals are normal outcomes, not errors. */
@@ -377,6 +396,8 @@ export const gatewayPushDelaySeconds = (failedAttempts: number): number =>
 export type GatewayPushAction =
   | { readonly type: "PUT_DOCUMENT"; readonly document: RemoteDocument }
   | { readonly type: "DELETE_DOCUMENT"; readonly tokenHash: string }
+  /** The link expired: payload and files go, a stub (kind, expiry, accepted) stays so the page can say when. */
+  | { readonly type: "EXPIRE_DOCUMENT"; readonly document: RemoteExpiredDocument }
   | { readonly type: "PUT_FORM"; readonly form: RemoteFormDefinition }
   | { readonly type: "DELETE_FORM"; readonly slug: string };
 
@@ -482,8 +503,24 @@ const PUSHED_PROPOSAL_SHAPE: ProposalShape = {
 export const isCustomerProposalShape = (payload: unknown): boolean =>
   matchesShape(payload, QUOTE_PROPOSAL_SHAPE);
 
-/** Quote states in which no page may stay on the website. */
-const CLOSED_QUOTE_STATES: ReadonlySet<string> = new Set(["EXPIRED", "DECLINED", "ARCHIVED"]);
+/** Quote states in which no page may stay on the website (a customer who follows the link sees "not found"). */
+const CLOSED_QUOTE_STATES: ReadonlySet<string> = new Set(["DECLINED", "ARCHIVED"]);
+
+/**
+ * The expiry date a stub carries. A link that ran out keeps its own; a quote the sweep marked EXPIRED, whose link
+ * may still be open, gets its validity date (end of that UTC day) when it is already past, else the current time.
+ */
+const quoteStubExpiry = (row: QuotePushRow, now: number): string => {
+  const linkExpiry = Date.parse(row.linkExpiresAt);
+  if (linkExpiry <= now) return row.linkExpiresAt;
+  const quote = isRecord(row.payload) && isRecord(row.payload["quote"]) ? row.payload["quote"] : {};
+  const validUntil = typeof quote["validUntil"] === "string" ? quote["validUntil"] : "";
+  const endOfValidity = /^\d{4}-\d{2}-\d{2}$/u.test(validUntil)
+    ? Date.parse(`${validUntil}T23:59:59.000Z`)
+    : Number.NaN;
+  const stamp = Number.isNaN(endOfValidity) ? now : Math.min(endOfValidity, now);
+  return new Date(Math.min(stamp, linkExpiry)).toISOString();
+};
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -517,17 +554,24 @@ const withPaymentBlock = (
 };
 
 /**
- * One action per share link of a quote. Revoked, expired and closed quotes are removed; a live link
- * is published with the frozen allowlisted proposal and its state (latest, expiry, accepted).
+ * One action per share link of a quote. Revoked links and declined or archived quotes are removed; an expired
+ * link or quote becomes a stub that still says when it expired; a live link is published with the frozen allowlisted proposal and its state (latest, expiry, accepted).
  */
 export const planQuotePush = (rows: readonly QuotePushRow[], now: number): GatewayPushAction[] =>
   rows.map((row): GatewayPushAction => {
-    if (
-      row.revokedAt !== null ||
-      CLOSED_QUOTE_STATES.has(row.quoteState) ||
-      Date.parse(row.linkExpiresAt) <= now
-    ) {
+    if (row.revokedAt !== null || CLOSED_QUOTE_STATES.has(row.quoteState)) {
       return { type: "DELETE_DOCUMENT", tokenHash: row.tokenHash };
+    }
+    if (row.quoteState === "EXPIRED" || Date.parse(row.linkExpiresAt) <= now) {
+      return {
+        type: "EXPIRE_DOCUMENT",
+        document: {
+          tokenHash: row.tokenHash,
+          kind: "QUOTE",
+          expiresAt: quoteStubExpiry(row, now),
+          acceptedAt: row.acceptedAt,
+        },
+      };
     }
     if (!HASH_PATTERN.test(row.tokenHash) || !isCustomerProposalShape(row.payload)) {
       throw new GatewayPermanentError("UNSAFE_PAYLOAD");
@@ -592,14 +636,25 @@ const clip = (value: string, max: number): string =>
   value.length > max ? value.slice(0, max) : value;
 
 /**
- * The trip-documents page: one action per link. A revoked or expired link is removed (with its files); a live
- * one gets the allowlisted summary (title, dates, customer-facing itinerary lines) and the file list. The
+ * The trip-documents page: one action per link. A revoked link is removed (with its files); an expired one
+ * becomes a stub without files; a live one gets the allowlisted summary (title, dates, customer-facing itinerary lines) and the file list. The
  * payload is built key by key: nothing else of the trip (suppliers, costs, internal notes) is ever read.
  */
 export const planTripDocsPush = (content: TripDocsPushContent, now: number): GatewayPushAction[] =>
   content.links.map((link): GatewayPushAction => {
-    if (content.summary === null || link.revokedAt !== null || Date.parse(link.expiresAt) <= now) {
+    if (content.summary === null || link.revokedAt !== null) {
       return { type: "DELETE_DOCUMENT", tokenHash: link.tokenHash };
+    }
+    if (Date.parse(link.expiresAt) <= now) {
+      return {
+        type: "EXPIRE_DOCUMENT",
+        document: {
+          tokenHash: link.tokenHash,
+          kind: "TRIP_DOCS",
+          expiresAt: link.expiresAt,
+          acceptedAt: null,
+        },
+      };
     }
     if (!HASH_PATTERN.test(link.tokenHash)) throw new GatewayPermanentError("UNSAFE_PAYLOAD");
     const { summary } = content;
@@ -753,6 +808,11 @@ const handleEvent = async (
     outcome = await local.applyEvent(event);
   } catch {
     return localFailure(local, "EVENT", event.id);
+  }
+  // Traveller data the rules refused is not thrown away: the row stays on the website as a dead letter (the
+  // status counts it, the Lead's next steps warn, and "try again" applies it once more).
+  if (event.kind === "TRAVELLER_DATA" && outcome === "INVALID") {
+    return deadLetter(local, "EVENT", event.id, "TRAVELLER_DATA_INVALID");
   }
   // The local transaction is committed (applied, or refused and logged). Only now may the remote row go.
   try {
@@ -918,6 +978,8 @@ const applyAction = async (remote: GatewayRemotePort, action: GatewayPushAction)
       return remote.putDocument(action.document);
     case "DELETE_DOCUMENT":
       return remote.deleteDocument(action.tokenHash);
+    case "EXPIRE_DOCUMENT":
+      return remote.expireDocument(action.document);
     case "PUT_FORM":
       return remote.putFormDefinition(action.form);
     case "DELETE_FORM":
@@ -1045,8 +1107,16 @@ export const runGatewaySync = async (
   const maxRunMs = options.maxRunMs ?? GATEWAY_RUN_MAX_MS;
   const overTime = (): boolean => clock() - startedAt >= maxRunMs;
   let partial = false;
+  // Whatever an earlier run left behind is not this run's failure.
+  remote.takeErrorDetail?.();
+  const detailFor = (errorKind: GatewayErrorKind | null): { errorDetail?: string } => {
+    const detail = remote.takeErrorDetail?.() ?? null;
+    return errorKind === "REMOTE_UNAVAILABLE" && detail !== null ? { errorDetail: detail } : {};
+  };
   const fail = async (errorKind: GatewayErrorKind, partial: GatewaySyncResult) => {
-    await local.recordRun({ at: now, outcome: "FAILED", errorKind }).catch(() => undefined);
+    await local
+      .recordRun({ at: now, outcome: "FAILED", errorKind, ...detailFor(errorKind) })
+      .catch(() => undefined);
     return { ...partial, errors: partial.errors + 1 };
   };
 
@@ -1160,7 +1230,11 @@ export const runGatewaySync = async (
   }
 
   let purged = false;
-  if (options.purge === true && !partial) {
+  // A full batch means more rows may still wait: the purge (30-day backstop) must not run before they are
+  // collected, so a backlog is never deleted unseen.
+  const morePending =
+    rows.length >= GATEWAY_PULL_BATCH_SIZE || events.length >= GATEWAY_PULL_BATCH_SIZE;
+  if (options.purge === true && !partial && !morePending) {
     try {
       await remote.purgeStale(now);
       purged = true;
@@ -1170,11 +1244,13 @@ export const runGatewaySync = async (
     }
   }
 
+  const finalKind = tally.errors === 0 ? null : tally.errorKind;
   await local
     .recordRun({
       at: now,
       outcome: tally.errors > 0 ? "FAILED" : partial ? "PARTIAL" : "SUCCEEDED",
-      errorKind: tally.errors === 0 ? null : tally.errorKind,
+      errorKind: finalKind,
+      ...detailFor(finalKind),
     })
     .catch(() => undefined);
   return {
@@ -1200,6 +1276,8 @@ export interface GatewayStatus {
   readonly publicBaseUrl?: string;
   readonly lastSuccessAt: string | null;
   readonly lastError?: GatewayErrorKind;
+  /** Short class of the last unreachable failure (TLS_ERROR, AUTH_FAILED, HOST_UNREACHABLE, ...), if known. */
+  readonly lastErrorDetail?: string;
   /** Push queue rows waiting to be sent. */
   readonly pendingPush: number;
   /** Pull dead letters, push jobs that gave up and quotes whose trip could not be created. */
@@ -1215,6 +1293,7 @@ export interface GatewayStatus {
 export interface GatewayStateRow {
   readonly lastSuccessAt: Date | null;
   readonly lastErrorKind: GatewayErrorKind | null;
+  readonly lastErrorDetail?: string | null;
   readonly pendingPush: number;
   readonly deadLetterCount: number;
   readonly oldestDeadLetterAgeSeconds: number | null;
@@ -1232,7 +1311,10 @@ export const toGatewayStatus = (enabled: boolean, state: GatewayStateRow | null)
     pendingUploads: state?.pendingUploads ?? 0,
     oldestUploadAgeSeconds: state?.oldestUploadAgeSeconds ?? null,
   };
-  return state?.lastErrorKind ? { ...status, lastError: state.lastErrorKind } : status;
+  if (!state?.lastErrorKind) return status;
+  return state.lastErrorDetail
+    ? { ...status, lastError: state.lastErrorKind, lastErrorDetail: state.lastErrorDetail }
+    : { ...status, lastError: state.lastErrorKind };
 };
 
 export interface StaffGatewayStatusOperationsDependencies extends StaffAuthorizationDependencies {
