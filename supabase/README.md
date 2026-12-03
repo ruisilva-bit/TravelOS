@@ -11,8 +11,25 @@ O servidor CT200 nunca fica exposto; fala com o Supabase só pelo utilizador de 
 2. **Correr o SQL**: abrir o SQL Editor e colar o conteúdo de `migrations/0001_exchange.sql`.
    Só se corre uma vez. Se for preciso mudar algo, cria-se `0002_...`; nunca se edita este.
 3. **Criar o utilizador do CT200** (role `travelos_sync` já existe, sem senha). Escolher uma senha
-   longa e gerada no momento, e correr `ALTER ROLE travelos_sync LOGIN PASSWORD '<senha>';`.
-   A senha não vai para o repositório. O CT200 liga-se pelo _session pooler_ (IPv4).
+   longa e gerada no momento (sem `/ + = @ :`: `openssl rand -base64 32 | tr -d '\n=/+'`), e correr
+   `ALTER ROLE travelos_sync LOGIN PASSWORD '<senha>';`. A senha não vai para o repositório.
+   O CT200 liga-se pelo _session pooler_ (IPv4, porta 5432). O URL, numa só linha, é exatamente:
+
+   `postgresql://travelos_sync.<ref>:<senha>@<regiao>.pooler.supabase.com:5432/postgres?sslmode=verify-full&sslrootcert=/etc/travelos/credentials/supabase-ca.crt`
+
+   `<ref>` é o identificador do projeto (Settings, General) e `<regiao>` o servidor do pooler que o Supabase mostra em
+   Connect, Session pooler (por exemplo `aws-0-eu-west-1`). O utilizador do pooler é `travelos_sync.<ref>`, não só `travelos_sync`.
+   Guardar o URL em `/etc/travelos/credentials/supabase-sync-url` (`0640 root:travelos`; ver `docs/DEPLOYMENT_MODEL.md`, "Ligação ao site").
+
+   **Certificado (CA) do Supabase**: Settings, Database, SSL Configuration, "Download certificate"; copiar o ficheiro para o CT200 como
+   `/etc/travelos/credentials/supabase-ca.crt` (`0644`). Com `verify-full` o cliente confirma a cadeia e o nome do servidor;
+   nunca usar `sslmode=require` nem `no-verify`.
+
+   **Teste de uma linha, no CT200** (como `travelos`, sem mostrar a senha no histórico: ler o URL do ficheiro):
+   `psql "$(cat /etc/travelos/credentials/supabase-sync-url)" -c 'select current_user'`
+   deve responder `travelos_sync`. Se falhar, o estado do gateway em Definições mostra a classe do erro
+   (`TLS_ERROR`: CA errada ou em falta; `AUTH_FAILED`: utilizador/senha/ref; `HOST_UNREACHABLE`: região ou rede; `TIMEOUT`).
+
 4. **Definir os segredos** das Edge Functions (Settings, Edge Functions, Secrets):
    - `TURNSTILE_SECRET`: chave secreta do Cloudflare Turnstile (criada pelo Rui).
    - `IP_HASH_SALT`: texto aleatório longo, gerado no momento. Serve para o `ip_hash`.
@@ -29,6 +46,24 @@ O servidor CT200 nunca fica exposto; fala com o Supabase só pelo utilizador de 
    tráfego não passar pela Cloudflare, usa o último salto de `X-Forwarded-For`. Confirmar no deploy qual
    dos dois chega às funções; o limite de pedidos depende disso.
 7. **Testar à mão**: um formulário de teste deve devolver 201; um token inválido deve devolver 404.
+
+## Verificação antes de ligar
+
+As entradas `functions/<nome>/index.ts` são Deno e **não** são verificadas pelo `pnpm check` (nem o servidor CT200 tem o `deno`).
+Antes do primeiro `supabase functions deploy`, num computador com Deno e a CLI do Supabase:
+
+- [ ] `deno check supabase/functions/*/index.ts` sem erros;
+- [ ] `supabase functions serve --no-verify-jwt` (com os segredos do passo 4 num `.env` local) e, contra esse servidor:
+  - [ ] formulário de teste (`submit-form`) responde **201** e a linha aparece em `form_submissions`;
+  - [ ] token inexistente em `page-data?token=<43 caracteres>` responde **404** (igual para revogado);
+  - [ ] um link de teste publicado pelo CT200 responde a `page-data` com 200, `state.expired` falso e o resumo certo;
+        um link expirado responde 200 com `expired: true` e a data (a página mostra "expirou em …");
+  - [ ] `upload` de um PDF pequeno (depois de aceitar a proposta de teste) responde 201 e a linha aparece em `upload_blobs`;
+  - [ ] `download?token=…&file=<uuid>` devolve o ficheiro como anexo; com token revogado ou expirado devolve 404.
+- [ ] O `SUPABASE_DB_URL` das funções liga como `postgres` e as funções fazem `SET LOCAL ROLE service_role`. Isto só funciona se
+      `postgres` for membro de `service_role`; confirmar no SQL Editor:
+      `select pg_has_role('postgres', 'service_role', 'member');` tem de dar `true`. Se der `false`, as funções falham no primeiro pedido
+      (erro de permissão) em vez de usar os privilégios mínimos.
 
 ## Regras que o CT200 tem de cumprir (Tarefa 9)
 
@@ -56,13 +91,16 @@ O servidor CT200 nunca fica exposto; fala com o Supabase só pelo utilizador de 
   Supabase. Um ficheiro cujo viajante ainda não tem dados fica no Supabase até os dados chegarem (a limpeza dos 30 dias
   aplica-se). Uploads com mais de 7 dias à espera, ou de um link cujos dados foram recusados (`TRAVELLER_REFUSED`), ficam como
   dead letters no Supabase até a equipa usar "tentar de novo". O estado do gateway mostra quantos uploads esperam e a idade do mais antigo.
-- A chave vem da credencial systemd `document-key` (32 bytes em bruto ou base64). Sem chave, a recolha de uploads
-  pára com o erro `DOCUMENT_KEY_MISSING` no estado e nada é apagado. Pasta dos ficheiros: `TRAVELOS_DOCUMENTS_DIR`
-  (por omissão `/var/lib/travelos/documents`).
+- A chave é um **ficheiro simples** (32 bytes em bruto ou base64), por omissão `/etc/travelos/credentials/document-key`
+  (`TRAVELOS_DOCUMENT_KEY_FILE` muda o caminho). **Não** é uma credencial systemd (`LoadCredential`): sem ela os serviços arrancam na
+  mesma e a recolha de uploads pára com o erro `DOCUMENT_KEY_MISSING` no estado, sem apagar nada. Pasta dos ficheiros:
+  `TRAVELOS_DOCUMENTS_DIR` (por omissão `/var/lib/travelos/documents`). A chave guarda-se à parte, nunca dentro da cópia de segurança dos ficheiros.
 - Documentação da viagem: o CT200 publica `public_documents` com `kind = 'TRIP_DOCS'` e o payload
   `{schemaVersion: 1, trip: {title, startDate, endDate, items: [{title, description}]}, files: [{id, filename, mime, sizeBytes}]}`
   e os ficheiros em `published_files` (a chave é `(token_hash, id)`: o mesmo documento pode estar em vários links).
-  Revogar o link apaga a página e os ficheiros.
+  Revogar o link apaga a página e os ficheiros. Quando o link **expira**, a página fica só como esqueleto (tipo, data de expiração e
+  estado aceite; sem conteúdo nem ficheiros) para a pessoa ver "expirou em …" em vez de "não existe"; o esqueleto some 30 dias depois.
+  Uma proposta marcada como expirada no CT200 fica igualmente como esqueleto. Link revogado: sempre o mesmo 404.
 
 ## Ficheiros
 
@@ -72,7 +110,7 @@ O servidor CT200 nunca fica exposto; fala com o Supabase só pelo utilizador de 
 - Privilégios de `service_role`: só os que as funções usam (ver comentário no SQL). `travelos_sync` tem
   limite de 5 ligações e não pode criar objetos no esquema `public`.
 - `functions/_shared/`: lógica pura em TypeScript (testada em Node com Vitest).
-- `functions/<nome>/index.ts`: entradas Deno finas. Não são verificadas pelo `pnpm check`.
+- `functions/<nome>/index.ts`: entradas Deno finas. Não são verificadas pelo `pnpm check`: ver "Verificação antes de ligar".
 - `functions/_shared/form-answers.ts`: cópia byte a byte de `validateAnswers`; o teste
   `tests/supabase/functions/form-answers-sync.test.ts` falha se divergir da origem.
 

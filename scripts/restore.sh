@@ -2,6 +2,11 @@
 # Restore a TravelOS dump into a NEW database and print key row counts to compare.
 # Usage: scripts/restore.sh <dump-file> <target-db-name> [--replace]
 # Without --replace, an existing target database is never touched.
+# Documents: the dump's sibling archive (travelos-documents-<same stamp>.tar, made by backup.sh) is NOT unpacked
+# automatically, to never overwrite live files. The script prints the exact command; to restore, stop the services,
+# run it (it needs write access to the target folder, e.g. as the travelos user), and put the document key back
+# (/etc/travelos/credentials/document-key, from your separate copy): without the key the files stay unreadable.
+# Set TRAVELOS_RESTORE_DOCUMENTS_TO=<dir> to unpack the archive there right away (an empty or new folder).
 # Connects with the usual PG* variables (needs CREATEDB; e.g. run as the postgres user).
 set -euo pipefail
 
@@ -35,3 +40,20 @@ echo "Row counts in ${TARGET} (compare with the live database):"
 for table in crm.customer trip_ops.trip staff_access.staff_membership; do
   printf '%-28s %s\n' "${table}" "$(psql -d "${TARGET}" -Atc "SELECT count(*) FROM ${table}")"
 done
+
+# The documents archive made with this dump (same timestamp), if there is one next to it.
+ARCHIVE="$(dirname "${DUMP}")/$(basename "${DUMP}" .dump | sed 's/^travelos-/travelos-documents-/').tar"
+if [[ -f "${ARCHIVE}" ]]; then
+  if [[ -n "${TRAVELOS_RESTORE_DOCUMENTS_TO:-}" ]]; then
+    mkdir -p "${TRAVELOS_RESTORE_DOCUMENTS_TO}"
+    tar -C "${TRAVELOS_RESTORE_DOCUMENTS_TO}" --strip-components=1 -xf "${ARCHIVE}"
+    echo "Documents restored into ${TRAVELOS_RESTORE_DOCUMENTS_TO} (needs the document key to be readable)"
+  else
+    echo "Documents archive found: ${ARCHIVE}"
+    echo "To restore it (services stopped, live folder empty or moved aside):"
+    echo "  tar -C /var/lib/travelos -xf ${ARCHIVE}   # recreates /var/lib/travelos/documents"
+    echo "and put the document key back; without it the files cannot be read."
+  fi
+else
+  echo "No documents archive next to the dump (${ARCHIVE}): the database was restored without its files."
+fi

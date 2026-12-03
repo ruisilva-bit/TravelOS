@@ -83,3 +83,17 @@ describe("manifest gateway section", () => {
     ).toThrow();
   });
 });
+
+describe("gateway example fragment", () => {
+  it("is valid when added to the CT200 example manifest", () => {
+    const read = (name: string) =>
+      JSON.parse(
+        readFileSync(
+          fileURLToPath(new URL(`../../../deploy/manifests/${name}`, import.meta.url)),
+          "utf8",
+        ),
+      ) as Record<string, unknown>;
+    const merged = { ...read("travelos.example.json"), ...read("gateway.example.json") };
+    expect(() => parseDevelopmentInstanceManifest(merged)).not.toThrow();
+  });
+});

@@ -1,5 +1,5 @@
 [Unit]
-Description=TravelOS database backup (pg_dump)
+Description=TravelOS backup (pg_dump and the encrypted documents)
 After=postgresql.service
 
 [Service]
@@ -13,5 +13,10 @@ ExecStart=/srv/travelos/scripts/backup.sh
 NoNewPrivileges=true
 ProtectSystem=strict
 ReadWritePaths=/var/backups/travelos
+# The encrypted documents folder is archived next to the dump. It is 0700 and owned by `travelos`, the user this
+# unit runs as, so it is readable; ProtectSystem=strict would already allow reading it, the line only documents
+# it and keeps it read-only. The leading "-" skips it before the first document exists. The document key
+# (/etc/travelos/credentials) is not read here and not backed up: store it somewhere else.
+ReadOnlyPaths=-/var/lib/travelos
 ProtectHome=true
 PrivateTmp=true

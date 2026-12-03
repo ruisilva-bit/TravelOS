@@ -35,9 +35,15 @@ Ver `.env.example`. O build de produção falha se faltarem (`pnpm check` passa 
 1. Pages, ligar ao repositório, ramo de produção.
 2. Build command: `pnpm install --frozen-lockfile && pnpm --filter @travelos/public-site build`
 3. Build output directory: `apps/public-site/dist`
-4. Variáveis acima em Settings, Environment variables (Production).
+4. Variáveis acima em Settings, Environment variables (Production). Acrescentar também `NODE_VERSION=24.19.0`: o repositório
+   fixa Node 24.19.0 e o pnpm 11 (campo `packageManager`), e o build do Cloudflare Pages usa a versão pedida por esta variável.
+   O pnpm 11 vem pelo Corepack: se o build não o encontrar, usar como Build command
+   `corepack enable && pnpm install --frozen-lockfile && pnpm --filter @travelos/public-site build`.
 5. Domínio personalizado `propostas.<dominio-da-agencia>`. O registo DNS só se cria com o Rui (Tarefa 13).
 6. No Supabase, `PUBLIC_SITE_ORIGIN` tem de ser esse domínio.
+7. Cloudflare Turnstile: no widget (Turnstile, Hostname management) os nomes permitidos têm de incluir **o site da agência**
+   (`www.<dominio-da-agencia>`, onde corre o `widget.js`) **e** `propostas.<dominio-da-agencia>` (páginas dos clientes). Se faltar um,
+   o desafio falha nesse sítio.
 
 ## Testes
 

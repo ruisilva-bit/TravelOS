@@ -1,0 +1,7 @@
+{
+  "gateway": {
+    "enabled": true,
+    "syncCredentialReference": "systemd-credential:supabase-sync-url",
+    "publicBaseUrl": "https://propostas.example.com"
+  }
+}

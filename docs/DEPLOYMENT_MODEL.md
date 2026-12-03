@@ -50,7 +50,7 @@ The admin app and API are reachable on the LAN only. Nothing is public.
    and optionally `TRAVELOS_BACKUP_COPY_TO=user@nas:/path/`.
 7. Allow the deploy user to restart the services: `/etc/sudoers.d/travelos` containing
    `travelos ALL=(root) NOPASSWD: /usr/bin/systemctl restart travelos-api travelos-worker`.
-8. Install units and Caddy: `cp /srv/travelos/deploy/systemd/* /etc/systemd/system/`;
+8. Install units and Caddy: `cp /srv/travelos/deploy/systemd/*.service /srv/travelos/deploy/systemd/*.timer /etc/systemd/system/` (not the `*.service.d` folders: see "Ligação ao site");
    `cp /srv/travelos/deploy/caddy/Caddyfile /etc/caddy/Caddyfile` (edit the host name);
    `systemctl daemon-reload && systemctl enable travelos-api travelos-worker travelos-backup.timer && systemctl enable --now caddy`;
    `systemctl start travelos-backup.timer`. Let `postgres` read the dumps for the restore drill: `usermod -aG travelos postgres`.
@@ -76,15 +76,42 @@ Se uma atualização mudar permissões, as sessões abertas pedem para entrar de
 
 ## Backups and the restore drill
 
-The timer runs `scripts/backup.sh` every night at 02:30: a `pg_dump -Fc` to `/var/backups/travelos`, 14 days kept,
-then an rsync to `TRAVELOS_BACKUP_COPY_TO` if set (a warning if not; a backup on the same box is not enough).
+The timer runs `scripts/backup.sh` every night at 02:30: a `pg_dump -Fc` to `/var/backups/travelos` **and** a tar of the
+encrypted documents folder (`/var/lib/travelos/documents`, `TRAVELOS_DOCUMENTS_DIR`) with the same timestamp
+(`travelos-<stamp>.dump`, `travelos-documents-<stamp>.tar`), 14 days kept, then an rsync of both to `TRAVELOS_BACKUP_COPY_TO`
+if set (a warning if not; a backup on the same box is not enough). The unit runs as `travelos`, the owner of the 0700
+documents folder, so it can read it (`ReadOnlyPaths=-/var/lib/travelos`). The files are already encrypted, so the tar is not
+compressed. **The document key (`/etc/travelos/credentials/document-key`) is never in the backup**: keep a copy of it apart
+(password manager or another machine). Without the key the restored files cannot be read.
 Check: `systemctl list-timers travelos-backup.timer` and `journalctl -u travelos-backup -n 20`.
 
 Try a restore every few months, into a scratch database, never over the live one:
 `cd /tmp && sudo -u postgres /srv/travelos/scripts/restore.sh /var/backups/travelos/travelos-<stamp>.dump travelos_restore_test`.
 It prints row counts for `crm.customer`, `trip_ops.trip`, `staff_access.staff_membership`; compare with the live
-database, then `sudo -u postgres dropdb travelos_restore_test`. To recover for real, restore into a new name, stop
+database, then `sudo -u postgres dropdb travelos_restore_test`. If `travelos-documents-<same stamp>.tar` is next to the dump,
+the script prints the command to unpack it (it never overwrites the live folder by itself); to try it, set
+`TRAVELOS_RESTORE_DOCUMENTS_TO=/tmp/documents-test` and check that a file opens with the key. To recover for real, restore into a new name, stop
 the services, point the manifest at it (or rename databases), and start again.
+
+## Ligação ao site (Supabase)
+
+Só se faz quando o projeto Supabase já existe (`supabase/README.md`). Até lá, as unidades arrancam sem esta credencial.
+
+1. Instalar a credencial: o URL de ligação (um só linha, formato em `supabase/README.md`, passo 3) em
+   `/etc/travelos/credentials/supabase-sync-url`, `0640 root:travelos`; o certificado da CA do Supabase em
+   `/etc/travelos/credentials/supabase-ca.crt` (0644).
+2. Instalar as duas _drop-ins_ **só agora**: `install -D -m 644 /srv/travelos/deploy/systemd/travelos-api.service.d/gateway.conf /etc/systemd/system/travelos-api.service.d/gateway.conf`
+   e o mesmo para `travelos-worker`. Cada uma só acrescenta `LoadCredential=supabase-sync-url:/etc/travelos/credentials/supabase-sync-url`.
+   Se o ficheiro não existir, a unidade não arranca; por isso as drop-ins não fazem parte do `cp` do passo 8.
+3. No manifesto `/etc/travelos/travelos.json` acrescentar o bloco `gateway` (exemplo em `deploy/manifests/gateway.example.json`; copiar a chave `gateway` e ajustar o domínio): `{"enabled": true, "syncCredentialReference": "systemd-credential:supabase-sync-url", "publicBaseUrl": "https://propostas.<dominio>"}`.
+4. `systemctl daemon-reload && systemctl restart travelos-api travelos-worker`; o estado do gateway aparece em Definições.
+
+Chave dos documentos: ver o passo 4 do primeiro arranque. A chave é guardada à parte, nunca dentro do mesmo arquivo dos ficheiros.
+
+## Decisões conhecidas
+
+- Validade dos links e orçamentos: é avaliada em UTC, fim do dia (23:59:59 UTC da data de validade). É um desvio deliberado da
+  hora de Lisboa (até 1 h de diferença no verão); a rever mais tarde.
 
 ## Optional: public share links via Cloudflare Tunnel (later)
 
