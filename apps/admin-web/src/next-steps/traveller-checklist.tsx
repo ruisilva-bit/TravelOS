@@ -124,6 +124,11 @@ export function TravellerChecklist({
   const missing = Math.max(0, data.expected - data.travellers.length);
   return (
     <div className="ns-travellers">
+      {data.rejectedSubmissions > 0 ? (
+        <StateMessage tone="error" role="alert">
+          O cliente enviou dados que não foi possível aceitar.
+        </StateMessage>
+      ) : null}
       <p className="ns-muted">
         {data.complete
           ? "Dados e documentos de todos os viajantes recebidos."

@@ -19,6 +19,16 @@ const errorLabel: Record<NonNullable<Status["lastError"]>, string> = {
     "A chave dos documentos não está disponível: os carregamentos dos clientes ficam em espera.",
 };
 
+/** Why the site could not be reached, when the sync knows (first-setup debugging). */
+const detailLabel: Record<string, string> = {
+  TLS_ERROR: "Problema com o certificado (TLS): confirme o ficheiro da CA do Supabase.",
+  AUTH_FAILED: "Utilizador ou senha recusados: confirme o URL de ligação.",
+  HOST_UNREACHABLE: "Servidor não encontrado ou inacessível: confirme o endereço e a rede.",
+  TIMEOUT: "A ligação demorou demasiado.",
+  CONNECTION_RESET: "A ligação foi interrompida.",
+  TOO_MANY_CONNECTIONS: "O Supabase recusou por excesso de ligações.",
+};
+
 /** Read-only state of the website sync. Needs a ToastProvider. */
 export function GatewayStatusCard({
   onAuthenticationRequired,
@@ -122,6 +132,10 @@ export function GatewayStatusCard({
           {status.lastError === undefined ? null : (
             <StateMessage tone="error" role="alert">
               {errorLabel[status.lastError]}
+              {status.lastErrorDetail !== undefined &&
+              detailLabel[status.lastErrorDetail] !== undefined
+                ? ` ${detailLabel[status.lastErrorDetail]}`
+                : ""}
             </StateMessage>
           )}
           {nearLimit ? (

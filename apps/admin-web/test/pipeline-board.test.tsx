@@ -1,11 +1,22 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  configure,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { formatMoney } from "@travelos/design-system";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PipelineBoardView } from "../src/pipeline/board-view.js";
 import { StageSettingsView } from "../src/pipeline/stage-settings-view.js";
+
+// Waits are for the state to appear, not for a fixed time: a busy machine (the whole suite runs in parallel) must not fail them.
+configure({ asyncUtilTimeout: 5_000 });
 
 const id = (n: number): string => `019b0401-0000-7000-8000-${String(n).padStart(12, "0")}`;
 const STAGE_NEW = id(1);
@@ -361,6 +372,16 @@ describe("Stage settings", () => {
     }
     if (call.method === "PUT" && call.path === "/api/admin/pipeline/stages")
       return json({ id: STAGE_NEW });
+    if (call.method === "GET" && call.path === "/api/admin/pipeline/lost-reasons") {
+      return json({
+        reasons: [
+          { id: REASON, label: "Preço", position: 1, archived: false, lockVersion: "1" },
+          { id: id(31), label: "Sem resposta", position: 2, archived: true, lockVersion: "2" },
+        ],
+      });
+    }
+    if (call.method === "PUT" && call.path === "/api/admin/pipeline/lost-reasons")
+      return json({ id: id(32) });
     return json({ ok: true });
   };
 
@@ -453,6 +474,73 @@ describe("Stage settings", () => {
     await screen.findByRole("button", { name: "Editar Novo pedido" });
     fireEvent.click(screen.getByRole("button", { name: "Subir Em orçamentação" }));
     expect(await screen.findByText("A ordem ficou incompleta. Tente de novo.")).toBeInTheDocument();
+  });
+
+  it("lists, adds, renames and archives lost reasons", async () => {
+    respondWith(handler);
+    render(<StageSettingsView onAuthenticationRequired={vi.fn()} />);
+    expect(await screen.findByText("Preço")).toBeInTheDocument();
+    expect(screen.getByText(/Arquivados: Sem resposta/u)).toBeInTheDocument();
+
+    expect(screen.getByRole("button", { name: "Adicionar motivo" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Novo motivo de perda"), {
+      target: { value: "  Escolheu outra agência " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Adicionar motivo" }));
+    await waitFor(() =>
+      expect(callsTo("PUT", "/api/admin/pipeline/lost-reasons")[0]?.body).toEqual({
+        reasonId: null,
+        expectedLockVersion: null,
+        label: "Escolheu outra agência",
+        position: 3,
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Renomear Preço" }));
+    const dialog = await screen.findByRole("dialog", { name: "Renomear motivo" });
+    fireEvent.change(within(dialog).getByLabelText("Nome do motivo"), {
+      target: { value: "Preço alto" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    await waitFor(() =>
+      expect(callsTo("PUT", "/api/admin/pipeline/lost-reasons").at(-1)?.body).toEqual({
+        reasonId: REASON,
+        expectedLockVersion: "1",
+        label: "Preço alto",
+        position: 1,
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Arquivar motivo Preço" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Arquivar motivo" }));
+    await waitFor(() =>
+      expect(callsTo("POST", `/api/admin/pipeline/lost-reasons/${REASON}/archive`)).toHaveLength(1),
+    );
+  });
+
+  it("says so when a lost reason was changed by someone else, and refuses an empty rename", async () => {
+    respondWith((call) =>
+      call.method === "PUT" && call.path === "/api/admin/pipeline/lost-reasons"
+        ? json({ error: "STALE" }, 409)
+        : handler(call),
+    );
+    render(<StageSettingsView onAuthenticationRequired={vi.fn()} />);
+    await screen.findByText("Preço");
+    fireEvent.click(screen.getByRole("button", { name: "Renomear Preço" }));
+    const dialog = await screen.findByRole("dialog", { name: "Renomear motivo" });
+    fireEvent.change(within(dialog).getByLabelText("Nome do motivo"), { target: { value: " " } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    expect(within(dialog).getByText("Indique o nome do motivo.")).toBeInTheDocument();
+    expect(callsTo("PUT", "/api/admin/pipeline/lost-reasons")).toHaveLength(0);
+    fireEvent.change(within(dialog).getByLabelText("Nome do motivo"), {
+      target: { value: "Novo" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Guardar" }));
+    expect(
+      await within(dialog).findByText(
+        "Este motivo foi alterado por outra pessoa. A lista foi atualizada.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("shows the automation table and changes a target", async () => {

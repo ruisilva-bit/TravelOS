@@ -255,6 +255,10 @@
   border-bottom: 1px solid var(--border-rule);
 }
 
+.ps-row--reason {
+  grid-template-columns: 1fr auto;
+}
+
 .ps-row__swatch {
   width: 0.875rem;
   height: 0.875rem;

@@ -40,22 +40,24 @@ export function FieldList({
   const [removing, setRemoving] = useState<FormFieldV1 | null>(null);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState("");
-  const focusKey = useRef<string | null>(null);
+  // The row to give the focus back to after a move. State, not a ref: only the render that also holds the new
+  // order acts on it. A ref would be used up by an effect left over from the render before the move, which
+  // focuses the row just before the browser moves it in the DOM and so loses the focus.
+  const [focusKey, setFocusKey] = useState<string | null>(null);
   const list = useRef<HTMLOListElement | null>(null);
 
   // A moved row is a new place in the DOM; give the focus back to the same row's button.
   useEffect(() => {
-    if (focusKey.current === null) return;
-    const key = focusKey.current;
-    focusKey.current = null;
-    list.current?.querySelector<HTMLElement>(`[data-field-select="${key}"]`)?.focus();
-  }, [draft]);
+    if (focusKey === null) return;
+    list.current?.querySelector<HTMLElement>(`[data-field-select="${focusKey}"]`)?.focus();
+    setFocusKey(null);
+  }, [draft, focusKey]);
 
   const move = (index: number, to: number): void => {
     const field = draft.fields[index];
     const next = moveField(draft, index, to);
     if (field === undefined || next === draft) return;
-    focusKey.current = field.key;
+    setFocusKey(field.key);
     setAnnouncement(
       `«${field.label}» passou para a posição ${String(to + 1)} de ${String(draft.fields.length)}.`,
     );

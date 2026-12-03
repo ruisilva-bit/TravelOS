@@ -236,6 +236,36 @@ describe("Próximos passos", () => {
     expect(screen.getByText("bilhete.pdf")).toBeInTheDocument();
   });
 
+  it("warns when the customer sent data that could not be accepted", async () => {
+    serve((call) => {
+      const won = wonLead(call.path);
+      if (won) return won;
+      if (call.path.endsWith("/travellers")) {
+        return json({ ...travellers([]), rejectedSubmissions: 1 });
+      }
+      return undefined;
+    });
+    render(nextSteps());
+    expect(
+      await screen.findByText("O cliente enviou dados que não foi possível aceitar."),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no data warning when nothing was refused", async () => {
+    serve((call) => {
+      const won = wonLead(call.path);
+      if (won) return won;
+      if (call.path.endsWith("/travellers"))
+        return json({ ...travellers([]), rejectedSubmissions: 0 });
+      return undefined;
+    });
+    render(nextSteps());
+    await screen.findByText("Marta Quintela");
+    expect(
+      screen.queryByText("O cliente enviou dados que não foi possível aceitar."),
+    ).not.toBeInTheDocument();
+  });
+
   it("explains missing permission to see documents", async () => {
     serve((call) => {
       const won = wonLead(call.path);
@@ -627,6 +657,20 @@ describe("Definições da agência", () => {
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Tentar de novo" })).not.toBeInTheDocument(),
     );
+  });
+
+  it("adds the short class of an unreachable site, to help with the first setup", async () => {
+    serve((call) => {
+      if (call.path === "/api/admin/agency/profile") return json(profile());
+      if (call.path === "/api/admin/gateway/status") {
+        return json(statusBody({ lastError: "REMOTE_UNAVAILABLE", lastErrorDetail: "TLS_ERROR" }));
+      }
+      return undefined;
+    });
+    render(<AgencySettingsView onAuthenticationRequired={noAuth} />);
+    expect(
+      await screen.findByText(/O site não respondeu\. Problema com o certificado/u),
+    ).toBeInTheDocument();
   });
 
   it("says when the sync is off", async () => {

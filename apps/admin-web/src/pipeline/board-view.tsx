@@ -53,17 +53,19 @@ function Board({ onAuthenticationRequired }: { readonly onAuthenticationRequired
   const filters = useRef({ query, tag });
   filters.current = { query, tag };
   const latestLoad = useRef(0);
-  const pendingFocus = useRef<string | null>(null);
+  // The card to give keyboard focus back to after a keyboard move. It is state, not a ref, so that only the
+  // render that also holds the moved card acts on it: an effect left over from the render before the move
+  // sees the old value and does nothing (a ref would be used up by that stale effect, and the focus lost when
+  // the card remounts in its new column).
+  const [focusLeadId, setFocusLeadId] = useState<string | null>(null);
 
   // A moved card remounts in its new column; give keyboard users their focus back.
   useEffect(() => {
-    const leadId = pendingFocus.current;
-    if (leadId === null) return;
-    const element = document.querySelector<HTMLElement>(`[data-lead-id="${leadId}"]`);
-    if (element === null) return;
-    element.focus();
-    pendingFocus.current = null;
-  }, [state]);
+    if (focusLeadId === null) return;
+    const element = document.querySelector<HTMLElement>(`[data-lead-id="${focusLeadId}"]`);
+    if (element !== null) element.focus();
+    setFocusLeadId(null);
+  }, [state, focusLeadId]);
 
   useEffect(() => {
     const timer = setTimeout(() => setQuery(search.trim()), SEARCH_DELAY_MS);
@@ -123,7 +125,7 @@ function Board({ onAuthenticationRequired }: { readonly onAuthenticationRequired
         return;
       }
       const before = state.stages;
-      if (refocus) pendingFocus.current = leadId;
+      if (refocus) setFocusLeadId(leadId);
       setState({ kind: "ready", stages: withCardIn(before, leadId, toStageId) });
       try {
         await moveAdminLead(leadId, { toStageId, expectedLockVersion: card.lockVersion });

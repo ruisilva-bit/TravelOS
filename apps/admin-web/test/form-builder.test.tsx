@@ -1,11 +1,22 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  configure,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { defaultRequestFormDraft } from "@travelos/contracts/admin";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FormsView } from "../src/forms/forms-view.js";
 import { PermissionsProvider } from "../src/permissions.js";
+
+// Waits are for the state to appear, not for a fixed time: a busy machine (the whole suite runs in parallel) must not fail them.
+configure({ asyncUtilTimeout: 5_000 });
 
 const FORM = "019b0601-0000-7000-8000-000000000001";
 const json = (body: unknown, status = 200): Response =>
@@ -103,6 +114,8 @@ const openBuilder = async (permissions?: readonly string[]) => {
     </PermissionsProvider>,
   );
   await screen.findByText("Campos");
+  // The field list is ready when its rows are: the tests below read them right away.
+  await screen.findByRole("button", { name: /^Destino\./u });
 };
 const fieldButton = (label: string): HTMLElement =>
   screen.getByRole("button", { name: new RegExp(`^${label}\\.`, "u") });
@@ -202,10 +215,11 @@ describe("Construtor de formulários", () => {
   it("draws the live preview with the shared renderer and updates it as the draft changes", async () => {
     await openBuilder();
     const preview = document.querySelector(".fb-preview") as HTMLElement;
+    // The shared renderer draws the form after the first paint: wait for it, never assume it is there.
     expect(
-      within(preview).getByText("Pré-visualização — o envio está desativado."),
+      await within(preview).findByText("Pré-visualização — o envio está desativado."),
     ).toBeInTheDocument();
-    expect(within(preview).getByRole("button", { name: "Enviar pedido" })).toBeDisabled();
+    expect(await within(preview).findByRole("button", { name: "Enviar pedido" })).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Título"), { target: { value: "Pedido de verão" } });
     await waitFor(() =>
       expect(within(preview).getByRole("heading", { name: "Pedido de verão" })).toBeInTheDocument(),
@@ -245,11 +259,15 @@ describe("Construtor de formulários", () => {
     await openBuilder();
     fireEvent.click(screen.getByRole("button", { name: "Publicar" }));
     expect(await screen.findByText("Versão 1 publicada")).toBeInTheDocument();
+    // The sync status decides the address shown: wait for it before looking at the snippet.
+    await waitFor(() =>
+      expect(calls.some((call) => call.path === "/api/admin/gateway/status")).toBe(true),
+    );
     const snippet =
       '<div data-travelos-form="pedido-ferias"></div><script src="https://<subdomínio>/widget.js" async></script>';
-    expect(screen.getByText(snippet)).toBeInTheDocument();
+    expect(await screen.findByText(snippet)).toBeInTheDocument();
     expect(
-      screen.getByText("O endereço fica disponível quando a ligação ao site estiver ativa."),
+      await screen.findByText("O endereço fica disponível quando a ligação ao site estiver ativa."),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Copiar" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(snippet));

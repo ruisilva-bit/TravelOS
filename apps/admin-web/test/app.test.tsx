@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceFrame } from "@travelos/design-system";
 
@@ -37,6 +37,9 @@ vi.mock("better-auth/react", () => ({ createAuthClient: mocks.createAuthClient }
 vi.mock("better-auth/client/plugins", () => ({ twoFactorClient: mocks.twoFactorClient }));
 
 import { AdminRoot } from "../src/app.js";
+
+// Waits are for the state to appear, not for a fixed time: a busy machine (the whole suite runs in parallel) must not fail them.
+configure({ asyncUtilTimeout: 5_000 });
 
 const tripId = "019a0101-0000-7000-8000-000000000001";
 const agencyId = "019a0101-0000-7000-8000-000000000002";

@@ -21,6 +21,7 @@ import {
   saveAdminPipelineStage,
 } from "../api.js";
 import { AutomationTable } from "./automation-table.js";
+import { LostReasonsCard } from "./lost-reasons-card.js";
 import { StageEditDialog } from "./stage-edit-dialog.js";
 import { STAGE_IN_USE_MESSAGE, STAGE_TYPE_LABELS, STAGE_TYPES } from "./pipeline-labels.js";
 
@@ -303,6 +304,7 @@ function Settings({ onAuthenticationRequired }: { readonly onAuthenticationRequi
           />
         </div>
       </Card>
+      <LostReasonsCard onAuthenticationRequired={onAuthenticationRequired} />
       {editing === null ? null : (
         <StageEditDialog
           key={editing.id}
