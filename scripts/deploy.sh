@@ -23,7 +23,9 @@ export PATH="${NODE_BIN}:${PATH}"
 
 echo "==> Installing dependencies and building"
 bash tooling/ci/install.sh
-pnpm build
+# apps/public-site is built and hosted on Cloudflare Pages, not on this server.
+node tooling/ci/clean-build-output.mjs
+pnpm -r --if-present --filter "!@travelos/public-site" build
 
 echo "==> Applying database migrations"
 set -a
