@@ -731,6 +731,27 @@
       "rationale": "Test fixture/assertion uses placeholder or generated identity/credential; source context shows no production secret or real-person data."
     },
     {
+      "path": "packages/database/test/gateway/remote-connection.test.ts",
+      "rule": "credential-url-userinfo",
+      "lineSha256": "7725db812b1d5cc129a4bca3fc385d48a966db35c58c31e1438db5f3f88ca402",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture: synthetic placeholder connection URL (fake user/password, no real credential)."
+    },
+    {
+      "path": "packages/database/test/gateway/remote-connection.test.ts",
+      "rule": "credential-url-userinfo",
+      "lineSha256": "ed12e5243ac51e3400ca42a5223c8aa47065467161e501ec1ea7e5149faf1b64",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture: synthetic placeholder connection URL (fake user/password, no real credential)."
+    },
+    {
+      "path": "packages/database/test/gateway/remote-connection.test.ts",
+      "rule": "email-address",
+      "lineSha256": "7725db812b1d5cc129a4bca3fc385d48a966db35c58c31e1438db5f3f88ca402",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture: synthetic placeholder connection URL (fake user/password, no real credential)."
+    },
+    {
       "path": "packages/form-widget/test/render-form.test.ts",
       "rule": "email-address",
       "lineSha256": "24129bae6dbf06bc0ced4cf0386381d0703ae4e039e44ef15035ad9df8b7b14f",
