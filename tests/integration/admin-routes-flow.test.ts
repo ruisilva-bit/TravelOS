@@ -267,7 +267,7 @@ describe.sequential("admin routes over PostgreSQL never answer 500", () => {
     const bare = (await ok("POST /api/admin/quotes", { body: { leadId } })) as { id: string };
     const quoteId = bare.id;
     const params = { quoteId };
-    let detail = (await ok("GET /api/admin/quotes/:quoteId", { params })) as {
+    const detail = (await ok("GET /api/admin/quotes/:quoteId", { params })) as {
       quote: { lockVersion: string };
     };
     await ok("GET /api/admin/quotes", {});
@@ -276,7 +276,7 @@ describe.sequential("admin routes over PostgreSQL never answer 500", () => {
     const emptyPreview = await call("GET /api/admin/quotes/:quoteId/preview", { params });
     expect(emptyPreview.error, "empty preview").toBeUndefined();
 
-    const header = (await ok("PATCH /api/admin/quotes/:quoteId", {
+    await ok("PATCH /api/admin/quotes/:quoteId", {
       params,
       body: {
         expectedLockVersion: detail.quote.lockVersion,
@@ -297,8 +297,7 @@ describe.sequential("admin routes over PostgreSQL never answer 500", () => {
         internalNotes: null,
         excludedItems: [],
       },
-    })) as { quote: { lockVersion: string } };
-    detail = header;
+    });
 
     const withFlight = (await ok("POST /api/admin/quotes/:quoteId/lines", {
       params,

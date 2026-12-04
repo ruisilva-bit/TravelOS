@@ -789,6 +789,13 @@
     {
       "path": "packages/observability/test/telemetry.test.ts",
       "rule": "email-address",
+      "lineSha256": "b3120e25e82913ff7c39a1350721ea836dc39a08154dbdfa93fb8da5bd2d79a9",
+      "category": "SYNTHETIC_TEST_FIXTURE",
+      "rationale": "Test fixture uses a reserved example address; no real-person data."
+    },
+    {
+      "path": "packages/observability/test/telemetry.test.ts",
+      "rule": "email-address",
       "lineSha256": "f4f99c0230856fc1f2788c3472d1ef846ae6e792604bb891088280966335a7e1",
       "category": "SYNTHETIC_TEST_FIXTURE",
       "rationale": "Test fixture/assertion uses placeholder or generated identity/credential; source context shows no production secret or real-person data."

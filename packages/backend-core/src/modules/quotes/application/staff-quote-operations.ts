@@ -310,7 +310,7 @@ export interface QuoteView {
   readonly totals: QuoteTotals;
   readonly warnings: readonly QuoteWarning[];
   readonly included: ReturnType<typeof includedItems>;
-  readonly leadBudget: QuoteLeadBudget | null;
+  readonly leadBudget?: QuoteLeadBudget | null;
   readonly excluded: readonly string[];
   readonly versions: readonly QuoteVersionRecord[];
   readonly today: string;
