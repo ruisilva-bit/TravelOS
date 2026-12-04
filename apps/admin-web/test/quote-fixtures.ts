@@ -168,6 +168,7 @@ export class MockQuoteApi {
   readonly calls: { method: string; path: string; body: unknown }[] = [];
   quote: Json;
   lines: Line[];
+  leadBudget: { minorUnits: string; currencyCode: string } | null = null;
   versions: Json[] = [];
   dayOverrides = new Map<number, { title: string; description: string | null }>();
   private next = 50;
@@ -179,8 +180,10 @@ export class MockQuoteApi {
       lines?: Line[];
       versions?: Json[];
       pvpOverrideMinor?: string | null;
+      leadBudget?: { minorUnits: string; currencyCode: string } | null;
     } = {},
   ) {
+    this.leadBudget = options.leadBudget ?? null;
     this.lines = options.lines ?? sampleLines();
     this.versions = options.versions ?? [];
     this.quote = {
@@ -270,6 +273,7 @@ export class MockQuoteApi {
         ? this.quote["excludedItems"]
         : ["Refeições não mencionadas", "Despesas pessoais", "Gorjetas"],
       versions: this.versions,
+      leadBudget: this.leadBudget,
       today: "2026-11-28",
     };
   }

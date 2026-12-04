@@ -193,6 +193,18 @@ describe("quote editor summary and states", () => {
     expect(writes()[0]?.body).toEqual({ lineIds: null, rounding: "EURO" });
   });
 
+  it("shows the budget the customer indicated as a note, and nothing when there is none", async () => {
+    await open(new MockQuoteApi({ leadBudget: { minorUnits: "300000", currencyCode: "EUR" } }));
+    expect(screen.getByText(/Orçamento indicado pelo cliente:/u)).toHaveTextContent(
+      /3\s?000,00\s?€/u,
+    );
+  });
+
+  it("does not show a budget note when the lead gave none", async () => {
+    await open();
+    expect(screen.queryByText(/Orçamento indicado pelo cliente/u)).not.toBeInTheDocument();
+  });
+
   it("pins the PVP manually as minor units", async () => {
     await open();
     fireEvent.click(screen.getByLabelText("Fixar manualmente"));

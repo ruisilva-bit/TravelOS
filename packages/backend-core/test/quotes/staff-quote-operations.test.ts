@@ -297,6 +297,75 @@ describe("createQuote", () => {
     );
   });
 
+  const withIntake = (intake: NonNullable<QuoteLeadContext["intake"]>) =>
+    vi.fn(async (): Promise<QuoteLeadContext | null> => ({
+      leadId,
+      state: "QUALIFIED",
+      customerId,
+      customer: {
+        customerId,
+        displayName: "Marta Quintela",
+        email: null,
+        phone: null,
+        primaryGivenName: "Marta",
+      },
+      intake,
+    }));
+
+  it("starts from the lead's request data: destination, dates, travellers and the 'Destino · Cliente' title", async () => {
+    const { operations, repository } = makeOperations({
+      readLeadContext: withIntake({
+        destination: "Funchal",
+        travelStartDate: "2027-03-10",
+        travelEndDate: "2027-03-17",
+        adultCount: 3,
+        childCount: 1,
+      }),
+    });
+    await operations.createQuote(cookie, leadId, {});
+    expect(repository.insertQuote).toHaveBeenCalledWith(
+      agencyId,
+      expect.objectContaining({
+        title: "Funchal · Marta Quintela",
+        destination: "Funchal",
+        startDate: "2027-03-10",
+        endDate: "2027-03-17",
+        adults: 3,
+        children: 1,
+      }),
+      expect.anything(),
+    );
+  });
+
+  it("lets what the caller gives win over the request data and falls back to 2 adults when the lead has none", async () => {
+    const { operations, repository } = makeOperations({
+      readLeadContext: withIntake({
+        destination: "Funchal",
+        travelStartDate: "2027-03-10",
+        travelEndDate: "2027-03-17",
+        adultCount: 0,
+        childCount: null,
+      }),
+    });
+    await operations.createQuote(cookie, leadId, { destination: "Porto", adults: 4 });
+    expect(repository.insertQuote).toHaveBeenCalledWith(
+      agencyId,
+      expect.objectContaining({
+        destination: "Porto",
+        title: "Porto · Marta Quintela",
+        adults: 4,
+        children: 0,
+      }),
+      expect.anything(),
+    );
+    await operations.createQuote(cookie, leadId, {});
+    expect(repository.insertQuote).toHaveBeenLastCalledWith(
+      agencyId,
+      expect.objectContaining({ adults: 2, children: 0 }),
+      expect.anything(),
+    );
+  });
+
   it("uses the generic title when no destination is given", async () => {
     const { operations, repository } = makeOperations();
     await operations.createQuote(cookie, leadId, {});

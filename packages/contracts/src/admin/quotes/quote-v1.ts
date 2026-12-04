@@ -306,6 +306,7 @@ export const AdminQuoteDetailV1ResponseSchema = z.object({
       lineIds: z.array(z.string()),
     }),
   ),
+  leadBudget: z.object({ minorUnits: money, currencyCode: z.string() }).nullable().optional(),
   excluded: z.array(z.string()),
   versions: z.array(AdminQuoteVersionV1ResponseSchema),
   today: ISO_DATE,

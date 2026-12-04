@@ -93,7 +93,7 @@ export function QuoteCreateDialog({
     <Dialog
       open
       title="Novo orçamento"
-      description="O orçamento fica ligado a uma lead e ao respetivo cliente. Título, datas e viajantes são herdados quando existem."
+      description="O orçamento fica ligado a esta lead e ao respetivo cliente. Destino, datas e número de viajantes vêm do pedido, quando existem; o título fica «Destino · Cliente»."
       confirmLabel="Criar orçamento"
       busy={busy}
       onClose={onClose}

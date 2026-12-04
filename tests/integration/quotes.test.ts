@@ -812,6 +812,35 @@ describe.sequential("quote application flow over PostgreSQL", () => {
     expect(shown.accepted).toBeNull();
   });
 
+  it("starts a quote from the lead's request data and exposes the indicative budget as a note", async () => {
+    const leadId = await seedLead(flowCustomer);
+    await queryAsOwner(
+      `UPDATE "sales"."lead"
+          SET "destination" = 'Madeira', "travelStartDate" = '2027-09-01', "travelEndDate" = '2027-09-08',
+              "adultCount" = 3, "childCount" = 2,
+              "indicativeBudgetMinor" = 300000, "indicativeBudgetCurrency" = 'EUR', "lockVersion" = "lockVersion" + 1
+        WHERE id = '${leadId}'::uuid`,
+    );
+    const quote = await operations.createQuote(editorCookie, asOpaqueId(leadId), {});
+    expect(quote).toMatchObject({
+      title: "Madeira · Marta Quintela",
+      destination: "Madeira",
+      startDate: "2027-09-01",
+      endDate: "2027-09-08",
+      adults: 3,
+      children: 2,
+    });
+    const view = await operations.getQuote(editorCookie, quoteIdOf(quote));
+    expect(view.leadBudget).toEqual({ minorUnits: 300000n, currencyCode: "EUR" });
+
+    // A lead with no request data still gets the plain defaults and no budget note.
+    const bareLead = await seedLead(flowCustomer);
+    const bare = await operations.createQuote(editorCookie, asOpaqueId(bareLead), {});
+    expect(bare).toMatchObject({ destination: null, startDate: null, adults: 2, children: 0 });
+    expect(bare.title).toBe("Orçamento Marta Quintela");
+    expect((await operations.getQuote(editorCookie, quoteIdOf(bare))).leadBudget).toBeNull();
+  });
+
   it("accepts once, then converts the accepted quote into an idempotent trip", async () => {
     const quote = await operations.createQuote(editorCookie, asOpaqueId(flowLead), {
       destination: "Porto",

@@ -91,6 +91,15 @@ export function QuoteSummary({
           <span className="q-summary__per">
             {money(totals.perPersonMinor)} por pessoa ({quote.adults + quote.children})
           </span>
+          {detail.leadBudget == null ? null : (
+            <span className="q-summary__budget">
+              Orçamento indicado pelo cliente:{" "}
+              {formatMoney(
+                minorToDecimal(detail.leadBudget.minorUnits, detail.leadBudget.currencyCode),
+                detail.leadBudget.currencyCode,
+              )}
+            </span>
+          )}
           <CheckboxField
             label="Fixar manualmente"
             hint={

@@ -142,6 +142,13 @@
   text-align: right;
 }
 
+.q-summary__budget {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+
 .q-sum__extra {
   display: block;
   color: var(--text-muted);

@@ -54,6 +54,7 @@ import {
   validateQuoteHeaderPatch,
   validateQuoteLineDraft,
   type QuoteAggregate,
+  type QuoteLeadBudget,
   type QuoteHeaderPatch,
   type QuoteLineDraft,
   type QuoteLineRecord,
@@ -100,7 +101,18 @@ export interface QuoteCustomerContext {
   readonly primaryGivenName: string | null;
 }
 
+/** Request data the lead already carries; a new quote starts from it. */
+export interface QuoteLeadIntake {
+  readonly destination: string | null;
+  readonly travelStartDate: string | null;
+  readonly travelEndDate: string | null;
+  readonly adultCount: number | null;
+  readonly childCount: number | null;
+}
+
 export interface QuoteLeadContext {
+  /** Absent in older callers; treated as "no request data". */
+  readonly intake?: QuoteLeadIntake | null;
   readonly leadId: OpaqueId;
   readonly state: LeadState;
   /** COALESCE(lead.customerId, lead.qualifiedCustomerId): the Customer a quote for this lead uses. */
@@ -298,6 +310,7 @@ export interface QuoteView {
   readonly totals: QuoteTotals;
   readonly warnings: readonly QuoteWarning[];
   readonly included: ReturnType<typeof includedItems>;
+  readonly leadBudget: QuoteLeadBudget | null;
   readonly excluded: readonly string[];
   readonly versions: readonly QuoteVersionRecord[];
   readonly today: string;
@@ -525,6 +538,7 @@ const viewOf = (aggregate: QuoteAggregate, today: string): QuoteView => {
     totals,
     warnings: quoteWarnings(header, lines, totals, today),
     included: includedItems(lines),
+    leadBudget: aggregate.leadBudget ?? null,
     excluded: aggregate.quote.excludedItems,
     versions: aggregate.versions,
     today,
@@ -634,6 +648,21 @@ export const createStaffQuoteOperations = (
       }
       const customerName = context.customer.displayName;
       const today = isoDay(nowMs(dependencies));
+      // The request's own data fills whatever the caller did not give; 2 adults only when nothing is known.
+      const intake = context.intake ?? null;
+      const destination = draft.destination ?? intake?.destination ?? null;
+      const intakeDates =
+        draft.startDate === null && draft.endDate === null && intake !== null
+          ? { start: intake.travelStartDate, end: intake.travelEndDate }
+          : { start: draft.startDate, end: draft.endDate };
+      const intakeAdults =
+        intake?.adultCount != null && intake.adultCount >= 1
+          ? Math.min(intake.adultCount, 50)
+          : null;
+      const intakeChildren =
+        intake?.childCount != null && intake.childCount >= 0
+          ? Math.min(intake.childCount, 50)
+          : null;
       const aggregate = await repository.insertQuote(
         agencyId,
         {
@@ -641,14 +670,14 @@ export const createStaffQuoteOperations = (
           leadId: leadKey,
           title:
             draft.title ??
-            (draft.destination !== null
-              ? `${draft.destination} · ${customerName}`
+            (destination !== null
+              ? `${destination} · ${customerName}`
               : `Orçamento ${customerName}`),
-          destination: draft.destination,
-          startDate: draft.startDate,
-          endDate: draft.endDate,
-          adults: draft.adults ?? 2,
-          children: draft.children ?? 0,
+          destination,
+          startDate: intakeDates.start,
+          endDate: intakeDates.end,
+          adults: draft.adults ?? intakeAdults ?? 2,
+          children: draft.children ?? intakeChildren ?? 0,
           validUntil: addDays(today, QUOTE_VALIDITY_DAYS),
           year: Number(today.slice(0, 4)),
         },

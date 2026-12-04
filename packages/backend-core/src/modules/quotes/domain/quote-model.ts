@@ -168,8 +168,16 @@ export interface QuoteVersionRecord {
   readonly shareLinks: readonly QuoteShareLinkRecord[];
 }
 
+/** The indicative budget the customer gave in the request (website role BUDGET); a note, never a price. */
+export interface QuoteLeadBudget {
+  readonly minorUnits: bigint;
+  readonly currencyCode: string;
+}
+
 export interface QuoteAggregate {
   readonly quote: QuoteRecord;
+  /** Read with the aggregate; absent when the lead gave no budget. */
+  readonly leadBudget?: QuoteLeadBudget | null;
   readonly lines: readonly QuoteLineRecord[];
   readonly days: readonly QuoteDayRecord[];
   readonly versions: readonly QuoteVersionRecord[];

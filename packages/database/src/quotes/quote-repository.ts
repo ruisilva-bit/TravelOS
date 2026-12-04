@@ -430,8 +430,22 @@ const readAggregateRows = async (
       shareLinks,
     };
   });
+  const budgetRow = first(
+    (
+      await sql<{ minorUnits: string | null; currencyCode: string | null }>`
+        SELECT lead."indicativeBudgetMinor"::text AS "minorUnits",
+               lead."indicativeBudgetCurrency" AS "currencyCode"
+          FROM "sales"."lead" AS lead
+         WHERE lead."agencyId" = ${agencyId}::uuid AND lead."id" = ${quoteRow.leadId}::uuid
+      `.execute(database)
+    ).rows,
+  );
   return {
     quote: mapQuote(quoteRow),
+    leadBudget:
+      budgetRow === null || budgetRow.minorUnits === null || budgetRow.currencyCode === null
+        ? null
+        : { minorUnits: BigInt(budgetRow.minorUnits), currencyCode: budgetRow.currencyCode },
     lines,
     days,
     versions,
@@ -728,6 +742,11 @@ export const createPostgresQuoteRepository = (
               email: string | null;
               phone: string | null;
               primaryGivenName: string | null;
+              destination: string | null;
+              travelStartDate: string | null;
+              travelEndDate: string | null;
+              adultCount: number | null;
+              childCount: number | null;
             }>`
               SELECT lead."id"::text AS "leadId",
                      lead."state",
@@ -735,7 +754,12 @@ export const createPostgresQuoteRepository = (
                      customer."displayName",
                      customer."email",
                      customer."phone",
-                     primary_person."givenName" AS "primaryGivenName"
+                     primary_person."givenName" AS "primaryGivenName",
+                     lead."destination",
+                     to_char(lead."travelStartDate", 'YYYY-MM-DD') AS "travelStartDate",
+                     to_char(lead."travelEndDate", 'YYYY-MM-DD') AS "travelEndDate",
+                     lead."adultCount",
+                     lead."childCount"
                 FROM "sales"."lead" AS lead
                 LEFT JOIN "crm"."customer" AS customer
                   ON customer."id" = COALESCE(lead."customerId", lead."qualifiedCustomerId")
@@ -753,6 +777,13 @@ export const createPostgresQuoteRepository = (
         return {
           leadId: asOpaqueId(row.leadId),
           state: row.state,
+          intake: {
+            destination: row.destination,
+            travelStartDate: row.travelStartDate,
+            travelEndDate: row.travelEndDate,
+            adultCount: row.adultCount,
+            childCount: row.childCount,
+          },
           customerId,
           customer:
             customerId === null || row.displayName === null

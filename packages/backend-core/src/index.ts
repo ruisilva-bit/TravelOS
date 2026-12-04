@@ -427,6 +427,7 @@ export {
   type PreparedQuoteVersion,
   type QuoteCustomerContext,
   type QuoteLeadContext,
+  type QuoteLeadIntake,
   type QuoteLineInsertResult,
   type QuoteLineLockUpdate,
   type QuoteListQuery,
