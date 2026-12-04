@@ -45,6 +45,7 @@ export function CatalogServiceCell({
       suggest={{
         items: options,
         onInput: search.onInput,
+        onClose: search.clear,
         onPick: (id) => {
           const item = search.items.find((entry) => entry.id === id);
           search.clear();
@@ -71,6 +72,7 @@ export function SupplierCell({
       suggest={{
         items: options,
         onInput: search.onInput,
+        onClose: search.clear,
         onPick: (id) => {
           search.clear();
           onPick(id);

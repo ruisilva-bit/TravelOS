@@ -222,7 +222,7 @@ export function CustomersList({
               ) : (
                 <EmptyState
                   title="Ainda não existem clientes"
-                  description="Crie o primeiro cliente para começar a registar pessoas, leads e viagens."
+                  description="Crie o primeiro cliente para começar a registar pessoas, pedidos e viagens."
                   action={newCustomerButton}
                 />
               )

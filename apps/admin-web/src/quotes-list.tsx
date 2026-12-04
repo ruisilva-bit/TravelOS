@@ -149,7 +149,7 @@ export function QuotesList({
     <>
       <PageHeader
         title="Orçamentos"
-        description="Propostas em preparação e enviadas. Cada orçamento pertence a uma lead e ao respetivo cliente."
+        description="Propostas em preparação e enviadas. Cada orçamento pertence a um pedido e ao respetivo cliente."
         actions={
           <Button variant="primary" onClick={() => setCreating(true)}>
             Novo orçamento
@@ -201,7 +201,7 @@ export function QuotesList({
           empty={
             <EmptyState
               title="Ainda não existem orçamentos"
-              description="Crie o primeiro a partir de uma lead qualificada."
+              description="Crie o primeiro a partir de um pedido qualificado."
               action={<Button onClick={() => setCreating(true)}>Novo orçamento</Button>}
             />
           }

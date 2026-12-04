@@ -68,7 +68,7 @@ describe("global search", () => {
     const listbox = screen.getByRole("listbox", { name: "Resultados da pesquisa" });
     expect(api.searchAdmin).toHaveBeenCalledWith("ma");
     expect(screen.getByRole("group", { name: "Clientes" })).toBeInTheDocument();
-    expect(screen.getByRole("group", { name: "Leads" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Pedidos" })).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Viagens" })).toBeInTheDocument();
     expect(listbox).toBeVisible();
     expect(box).toHaveAttribute("aria-expanded", "true");

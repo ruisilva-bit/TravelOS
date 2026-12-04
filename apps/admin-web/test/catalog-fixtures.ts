@@ -1,6 +1,5 @@
 import type { MockQuoteApi } from "./quote-fixtures.js";
 
-/** Synthetic catalog, templates and reuse endpoints, layered on the quote mock. No real data. */
 export const LEAD_A = "019b0301-0000-7000-8000-000000000003";
 export const LEAD_B = "019b0301-0000-7000-8000-000000000044";
 export const COPY_ID = "019b0301-0000-7000-8000-000000000099";
@@ -29,6 +28,7 @@ export const catalogItem = (n: number, over: Json = {}): Json => ({
   ...over,
 });
 
+/** Synthetic catalog, templates and reuse endpoints, layered on the quote mock. No real data. */
 export class MockCatalogApi {
   items: Json[] = [
     catalogItem(1),
@@ -91,7 +91,8 @@ export class MockCatalogApi {
     }
     if (method === "POST" && path === "/api/admin/catalog") {
       const item = catalogItem(this.items.length + 1, { ...b, id: undefined, lockVersion: "0" });
-      item["id"] = `019b0301-0000-7000-8000-0000000007${this.items.length + 1}`;
+      item["id"] =
+        `019b0301-0000-7000-8000-0000000007${String(this.items.length + 1).padStart(2, "0")}`;
       this.items.push(item);
       return [201, item];
     }

@@ -342,6 +342,39 @@ test.describe("Catalog (1440)", () => {
   });
 });
 
+for (const viewport of sheetViewports) {
+  test.describe(`Catalog list at the bottom ${viewport.name}`, () => {
+    test.use({
+      viewport: { width: viewport.width, height: viewport.height },
+      deviceScaleFactor: 1,
+    });
+
+    test("the suggestion list stays inside the screen near the bottom of the page", async ({
+      page,
+    }) => {
+      const quotes = new MockQuoteApi();
+      const catalog = new MockCatalogApi(quotes);
+      await install(page, {
+        handle: (method, path, body) =>
+          catalog.handle(method, path, body) ?? quotes.handle(method, path, body),
+      });
+      await page.goto(`${origin}/#/orcamentos/${QUOTE_ID}`);
+      await page.getByRole("gridcell", { name: "Serviço da nova linha" }).click();
+      const input = page.getByRole("combobox", { name: "Serviço da nova linha" });
+      await input.fill("hotel");
+      const list = page.getByRole("listbox");
+      await expect(list).toBeVisible();
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      const box = await list.boundingBox();
+      expect(box).not.toBeNull();
+      expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(viewport.height);
+      expect(box?.y ?? -1).toBeGreaterThanOrEqual(0);
+      expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(viewport.width);
+      await shot(page, `qc-${viewport.name}-bottom`, false);
+    });
+  });
+}
+
 async function freePort(): Promise<number> {
   return new Promise((done, fail) => {
     const probe = createServer();

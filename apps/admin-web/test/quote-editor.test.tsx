@@ -674,9 +674,9 @@ describe("new quote dialog", () => {
     override = (_method, url) =>
       url.startsWith("/api/admin/leads") ? [200, { items: [], nextCursor: null }] : null;
     render(<QuoteCreateDialog onClose={vi.fn()} onAuthenticationRequired={vi.fn()} />);
-    expect(await screen.findByText(/Não há leads qualificadas/u)).toBeInTheDocument();
+    expect(await screen.findByText(/Não há pedidos qualificados/u)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Criar orçamento" }));
-    expect(await screen.findByText("Escolha uma lead para continuar.")).toBeInTheDocument();
+    expect(await screen.findByText("Escolha um pedido para continuar.")).toBeInTheDocument();
     expect(writes()).toHaveLength(0);
   });
 });
@@ -689,12 +689,12 @@ describe("quotes of a lead", () => {
       <EntityQuotes
         leadId="019b0301-0000-7000-8000-000000000003"
         canCreate={false}
-        blockedReason="Qualifique a lead para criar orçamentos."
+        blockedReason="Qualifique o pedido para criar orçamentos."
         onAuthenticationRequired={vi.fn()}
       />,
     );
     expect(await screen.findByRole("link", { name: "ORC-2027-0007" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Novo orçamento" })).toBeDisabled();
-    expect(screen.getByText("Qualifique a lead para criar orçamentos.")).toBeInTheDocument();
+    expect(screen.getByText("Qualifique o pedido para criar orçamentos.")).toBeInTheDocument();
   });
 });

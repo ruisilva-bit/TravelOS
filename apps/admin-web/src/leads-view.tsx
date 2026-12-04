@@ -81,7 +81,7 @@ const reasonLabel: Record<DisqualificationReason, string> = {
 const reasonOptions = Object.keys(reasonLabel) as DisqualificationReason[];
 
 export const LEAD_CONFLICT_MESSAGE =
-  "Este lead foi alterado por outra pessoa — recarregue. As suas alterações não foram guardadas.";
+  "Este pedido foi alterado por outra pessoa — recarregue. As suas alterações não foram guardadas.";
 
 const formatInstant = (instant: string): string => formatDateTimeMedium(instant);
 
@@ -113,9 +113,9 @@ const leadErrorMessage = (error: unknown): string => {
     case "AUTHENTICATION_REQUIRED":
       return error.message;
     case "ACCESS_DENIED":
-      return "Não tem permissão para esta operação sobre leads.";
+      return "Não tem permissão para esta operação sobre pedidos.";
     case "NOT_FOUND":
-      return "O lead ou o cliente indicado não está disponível nesta agência.";
+      return "O pedido ou o cliente indicado não está disponível nesta agência.";
     case "CONFLICT":
       return LEAD_CONFLICT_MESSAGE;
     case "INVALID_REQUEST":
@@ -258,7 +258,7 @@ function LeadCreateForm({
             setErrorMessage(null);
           }}
         >
-          {open ? "Cancelar" : "Novo lead"}
+          {open ? "Cancelar" : "Novo pedido"}
         </Button>
       </div>
       {open ? (
@@ -270,7 +270,7 @@ function LeadCreateForm({
           onSubmit={(event) => void submit(event)}
         >
           <div>
-            <h2 id="lead-create-heading">Novo lead</h2>
+            <h2 id="lead-create-heading">Novo pedido</h2>
             <p className="admin-form__hint">
               Regista um interesse comercial ainda não qualificado. Não cria cliente nem viagem.
             </p>
@@ -283,7 +283,7 @@ function LeadCreateForm({
           ) : null}
           <div className="admin-form__actions">
             <Button variant="primary" type="submit" disabled={busy}>
-              {busy ? "A guardar…" : "Guardar lead"}
+              {busy ? "A guardar…" : "Guardar pedido"}
             </Button>
           </div>
         </form>
@@ -369,12 +369,12 @@ function LeadList({ onAuthenticationRequired }: { readonly onAuthenticationRequi
   const columns: readonly TableColumn<AdminLead>[] = [
     {
       key: "name",
-      header: "Lead",
+      header: "Pedido",
       cell: (lead) => (
         <a
           className="ds-table__link"
           href={`#/leads/${encodeURIComponent(lead.id)}`}
-          aria-label={`Abrir lead: ${leadName(lead)}`}
+          aria-label={`Abrir pedido: ${leadName(lead)}`}
         >
           {leadName(lead)}
         </a>
@@ -392,7 +392,7 @@ function LeadList({ onAuthenticationRequired }: { readonly onAuthenticationRequi
   return (
     <>
       <PageHeader
-        title="Leads"
+        title="Pedidos"
         description="Interesses comerciais por qualificar, qualificados em clientes ou desqualificados."
       />
       <LeadCreateForm
@@ -401,7 +401,7 @@ function LeadList({ onAuthenticationRequired }: { readonly onAuthenticationRequi
         }}
         onAuthenticationRequired={onAuthenticationRequired}
       />
-      <div className="lead-filter" role="group" aria-label="Filtrar leads por estado">
+      <div className="lead-filter" role="group" aria-label="Filtrar pedidos por estado">
         {filterOptions.map((option) => (
           <Button
             key={option}
@@ -424,13 +424,13 @@ function LeadList({ onAuthenticationRequired }: { readonly onAuthenticationRequi
             tone="error"
             role="alert"
             title="Acesso não autorizado"
-            description="Não tem permissão para consultar os leads desta agência."
+            description="Não tem permissão para consultar os pedidos desta agência."
           />
         ) : list.kind === "error" ? (
           <EmptyState
             tone="error"
             role="alert"
-            title="Não foi possível carregar os leads"
+            title="Não foi possível carregar os pedidos"
             description={list.message}
             action={
               <Button onClick={() => setReloadKey((key) => key + 1)}>Tentar novamente</Button>
@@ -439,13 +439,13 @@ function LeadList({ onAuthenticationRequired }: { readonly onAuthenticationRequi
         ) : (
           <>
             <Table
-              caption={`Leads: ${filterLabel[filter]}`}
+              caption={`Pedidos: ${filterLabel[filter]}`}
               columns={columns}
               rows={list.kind === "ready" ? list.items : []}
               getRowKey={(lead) => lead.id}
               loading={list.kind === "loading"}
-              loadingLabel="A carregar leads…"
-              empty={<EmptyState title="Não existem leads neste estado." />}
+              loadingLabel="A carregar pedidos…"
+              empty={<EmptyState title="Não existem pedidos neste estado." />}
               pagination={
                 list.kind === "ready"
                   ? {
@@ -669,8 +669,8 @@ function LeadDetail({
     await runCommand(
       () => qualifyAdminLead(lead.id, body, qualifyKey.current ?? createIdempotencyKey()),
       qualifyMode === "CREATE_CUSTOMER"
-        ? "Lead qualificado: foi criado um novo cliente."
-        : "Lead qualificado e associado ao cliente existente.",
+        ? "Pedido qualificado: foi criado um novo cliente."
+        : "Pedido qualificado e associado ao cliente existente.",
       qualifyKey,
     );
   };
@@ -687,7 +687,7 @@ function LeadDetail({
           { expectedLockVersion: lead.lockVersion, reason },
           disqualifyKey.current ?? createIdempotencyKey(),
         ),
-      "Lead desqualificado.",
+      "Pedido desqualificado.",
       disqualifyKey,
     );
   };
@@ -737,7 +737,7 @@ function LeadDetail({
         <EntityQuotes
           leadId={lead.id}
           canCreate={lead.state === "QUALIFIED"}
-          blockedReason="Qualifique a lead para criar orçamentos."
+          blockedReason="Qualifique o pedido para criar orçamentos."
           onAuthenticationRequired={onAuthenticationRequired}
         />
       </section>
@@ -781,7 +781,7 @@ function LeadDetail({
               onSubmit={(event) => void confirmQualification(event)}
             >
               <div>
-                <h2 id="lead-qualify-heading">Qualificar lead</h2>
+                <h2 id="lead-qualify-heading">Qualificar pedido</h2>
                 <p className="admin-form__hint">
                   A qualificação é definitiva. O email nunca associa automaticamente um cliente
                   existente.
@@ -848,7 +848,7 @@ function LeadDetail({
               onSubmit={(event) => void confirmDisqualification(event)}
             >
               <div>
-                <h2 id="lead-disqualify-heading">Desqualificar lead</h2>
+                <h2 id="lead-disqualify-heading">Desqualificar pedido</h2>
                 <p className="admin-form__hint">
                   O lead é mantido com o motivo indicado e deixa de poder ser alterado.
                 </p>
@@ -884,7 +884,7 @@ function LeadDetail({
             onSubmit={(event) => void saveChanges(event)}
           >
             <div>
-              <h2 id="lead-edit-heading">Editar lead</h2>
+              <h2 id="lead-edit-heading">Editar pedido</h2>
               <p className="admin-form__hint">
                 Só é possível editar leads abertos. Se outra pessoa os alterar entretanto, não há
                 sobreposição silenciosa.

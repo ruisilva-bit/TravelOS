@@ -525,7 +525,7 @@ export function AdminWorkspaceView({
             <PageHeader title={headerContext} />
             <EmptyState
               title="Em breve"
-              description="Esta secção ainda está em preparação. Por agora, trabalhe a partir de Leads e Viagens."
+              description="Esta secção ainda está em preparação. Por agora, trabalhe a partir de Pedidos e Viagens."
               action={
                 <ButtonLink variant="secondary" href="#/viagens">
                   Ver viagens

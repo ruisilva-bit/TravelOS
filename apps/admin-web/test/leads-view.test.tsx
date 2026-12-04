@@ -114,17 +114,18 @@ describe("Admin Lead list", () => {
     });
     renderList();
 
-    expect(await screen.findByRole("link", { name: "Abrir lead: Marta Quintela" })).toHaveAttribute(
-      "href",
-      `#/leads/${leadId}`,
-    );
+    expect(
+      await screen.findByRole("link", { name: "Abrir pedido: Marta Quintela" }),
+    ).toHaveAttribute("href", `#/leads/${leadId}`);
     expect(screen.getByRole("button", { name: "Abertas" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("Aberta")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Qualificadas" }));
-    expect(await screen.findByRole("link", { name: "Abrir lead: Rui Pires" })).toBeInTheDocument();
     expect(
-      screen.queryByRole("link", { name: "Abrir lead: Marta Quintela" }),
+      await screen.findByRole("link", { name: "Abrir pedido: Rui Pires" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Abrir pedido: Marta Quintela" }),
     ).not.toBeInTheDocument();
     expect(screen.getByText("Qualificada")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Desqualificadas" })).toHaveAttribute(
@@ -151,22 +152,24 @@ describe("Admin Lead list", () => {
     });
     renderList();
     fireEvent.click(await screen.findByRole("button", { name: "Carregar mais" }));
-    expect(await screen.findByRole("link", { name: "Abrir lead: Rui Pires" })).toBeInTheDocument();
-    expect(screen.getAllByRole("link", { name: "Abrir lead: Marta Quintela" })).toHaveLength(1);
+    expect(
+      await screen.findByRole("link", { name: "Abrir pedido: Rui Pires" }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Abrir pedido: Marta Quintela" })).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Carregar mais" })).not.toBeInTheDocument();
   });
 
   it("shows an empty state and an authorization state instead of diagnostics", async () => {
     respondWith(() => jsonResponse({ items: [], nextCursor: null }));
     renderList();
-    expect(await screen.findByText("Não existem leads neste estado.")).toBeInTheDocument();
+    expect(await screen.findByText("Não existem pedidos neste estado.")).toBeInTheDocument();
     cleanup();
     respondWith(
       () => new Response(JSON.stringify({ internal: "private-detail" }), { status: 403 }),
     );
     renderList();
     expect(
-      await screen.findByText("Não tem permissão para consultar os leads desta agência."),
+      await screen.findByText("Não tem permissão para consultar os pedidos desta agência."),
     ).toBeInTheDocument();
     expect(screen.queryByText("private-detail")).not.toBeInTheDocument();
   });
@@ -186,8 +189,8 @@ describe("Admin Lead list", () => {
       throw new Error(`Unexpected request ${call.method} ${call.path}`);
     });
     renderList();
-    await screen.findByText("Não existem leads neste estado.");
-    fireEvent.click(screen.getByRole("button", { name: "Novo lead" }));
+    await screen.findByText("Não existem pedidos neste estado.");
+    fireEvent.click(screen.getByRole("button", { name: "Novo pedido" }));
     fireEvent.change(screen.getByLabelText("Origem"), { target: { value: "PHONE" } });
     fireEvent.change(screen.getByLabelText("Nome próprio do contacto"), {
       target: { value: "Marta" },
@@ -198,7 +201,7 @@ describe("Admin Lead list", () => {
     fireEvent.change(screen.getByLabelText("Telefone do contacto"), {
       target: { value: "+351 910 000 000" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Guardar lead" }));
+    fireEvent.click(screen.getByRole("button", { name: "Guardar pedido" }));
 
     await waitFor(() => expect(window.location.hash).toBe(`#/leads/${secondLeadId}`));
     const [post] = callsTo("POST", "/api/admin/leads");
@@ -223,17 +226,17 @@ describe("Admin Lead list", () => {
       return jsonResponse(lead({ id: secondLeadId }), 201);
     });
     renderList();
-    await screen.findByText("Não existem leads neste estado.");
-    fireEvent.click(screen.getByRole("button", { name: "Novo lead" }));
+    await screen.findByText("Não existem pedidos neste estado.");
+    fireEvent.click(screen.getByRole("button", { name: "Novo pedido" }));
     fireEvent.change(screen.getByLabelText("Nome próprio do contacto"), { target: { value: "A" } });
     fireEvent.change(screen.getByLabelText("Apelido do contacto"), { target: { value: "B" } });
-    fireEvent.click(screen.getByRole("button", { name: "Guardar lead" }));
+    fireEvent.click(screen.getByRole("button", { name: "Guardar pedido" }));
     expect(await screen.findByText("Não foi possível contactar o serviço.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Guardar lead" }));
+    fireEvent.click(screen.getByRole("button", { name: "Guardar pedido" }));
     expect(
-      await screen.findByText("Não tem permissão para esta operação sobre leads."),
+      await screen.findByText("Não tem permissão para esta operação sobre pedidos."),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Guardar lead" }));
+    fireEvent.click(screen.getByRole("button", { name: "Guardar pedido" }));
     await waitFor(() => expect(window.location.hash).toBe(`#/leads/${secondLeadId}`));
     const keys = callsTo("POST", "/api/admin/leads").map((call) => call.headers["idempotency-key"]);
     expect(keys).toHaveLength(3);
@@ -306,7 +309,7 @@ describe("Admin Lead detail", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirmar qualificação" }));
 
     expect(
-      await screen.findByText("Lead qualificado: foi criado um novo cliente."),
+      await screen.findByText("Pedido qualificado: foi criado um novo cliente."),
     ).toBeInTheDocument();
     const [post] = callsTo("POST", `${detailPath}/qualification`);
     expect(post?.body).toEqual({
@@ -344,7 +347,7 @@ describe("Admin Lead detail", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Confirmar qualificação" }));
     expect(
-      await screen.findByText("Lead qualificado e associado ao cliente existente."),
+      await screen.findByText("Pedido qualificado e associado ao cliente existente."),
     ).toBeInTheDocument();
     expect(callsTo("POST", `${detailPath}/qualification`)[0]?.body).toEqual({
       expectedLockVersion: "1",
@@ -365,7 +368,7 @@ describe("Admin Lead detail", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Confirmar qualificação" }));
     expect(
-      await screen.findByText("O lead ou o cliente indicado não está disponível nesta agência."),
+      await screen.findByText("O pedido ou o cliente indicado não está disponível nesta agência."),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Qualificar" })).toBeInTheDocument();
     expect(screen.getByText("Aberta")).toBeInTheDocument();
@@ -403,7 +406,7 @@ describe("Admin Lead detail", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Desqualificar" }));
     fireEvent.change(screen.getByLabelText("Motivo"), { target: { value: "NO_RESPONSE" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirmar desqualificação" }));
-    expect(await screen.findByText("Lead desqualificado.")).toBeInTheDocument();
+    expect(await screen.findByText("Pedido desqualificado.")).toBeInTheDocument();
     expect(callsTo("POST", `${detailPath}/disqualification`)[0]?.body).toEqual({
       expectedLockVersion: "1",
       reason: "NO_RESPONSE",
@@ -431,7 +434,9 @@ describe("Admin Lead detail", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(LEAD_CONFLICT_MESSAGE);
-    expect(LEAD_CONFLICT_MESSAGE).toContain("Este lead foi alterado por outra pessoa — recarregue");
+    expect(LEAD_CONFLICT_MESSAGE).toContain(
+      "Este pedido foi alterado por outra pessoa — recarregue",
+    );
     // The user's input is preserved and nothing was overwritten silently.
     expect(screen.getByLabelText("Nome próprio do contacto")).toHaveValue("Marta Editada");
     expect(callsTo("PATCH", detailPath)).toHaveLength(1);

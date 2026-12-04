@@ -3,11 +3,7 @@ import type { CatalogItem } from "./catalog-cells.js";
 
 type MoneyField = "netSupplierMinor" | "recommendedMinor" | "pvpMinor";
 
-const PRICES: readonly [MoneyField, "netSupplierMinor" | "recommendedMinor" | "pvpMinor"][] = [
-  ["netSupplierMinor", "netSupplierMinor"],
-  ["recommendedMinor", "recommendedMinor"],
-  ["pvpMinor", "pvpMinor"],
-];
+const PRICES: readonly MoneyField[] = ["netSupplierMinor", "recommendedMinor", "pvpMinor"];
 
 const sameCurrency = (item: CatalogItem, currency: string): boolean => item.currency === currency;
 
@@ -15,9 +11,9 @@ const sameCurrency = (item: CatalogItem, currency: string): boolean => item.curr
 export const catalogPrices = (item: CatalogItem, currency: string): Partial<QuoteLine> => {
   if (!sameCurrency(item, currency)) return {};
   const patch: Partial<QuoteLine> = {};
-  for (const [line, catalog] of PRICES) {
-    const value = item[catalog];
-    if (value !== null) patch[line] = value;
+  for (const field of PRICES) {
+    const value = item[field];
+    if (value !== null) patch[field] = value;
   }
   return patch;
 };
@@ -30,8 +26,7 @@ export const wouldOverwritePrices = (
 ): boolean => {
   const prices = catalogPrices(item, currency);
   return PRICES.some(
-    ([field]) =>
-      line[field] !== "0" && prices[field] !== undefined && prices[field] !== line[field],
+    (field) => line[field] !== "0" && prices[field] !== undefined && prices[field] !== line[field],
   );
 };
 
@@ -41,10 +36,12 @@ export const catalogFields = (item: CatalogItem): Partial<QuoteLine> => {
   return {
     service: item.service,
     category: item.category,
-    supplier: item.supplierName,
+    // A typed supplier is never wiped by an item that has none.
+    ...(item.supplierName === null ? {} : { supplier: item.supplierName }),
     ...(item.description === null ? {} : { description: item.description }),
     ...(item.imageUrl === null ? {} : { imageUrl: item.imageUrl }),
-    ...(item.category === "FLIGHT"
+    // Flight and hotel details are replaced only when the item has some.
+    ...(item.category === "FLIGHT" && item.details !== null
       ? {
           fromIata: details.fromIata ?? null,
           toIata: details.toIata ?? null,
@@ -55,7 +52,7 @@ export const catalogFields = (item: CatalogItem): Partial<QuoteLine> => {
           baggage: details.baggage ?? null,
         }
       : {}),
-    ...(item.category === "ACCOMMODATION"
+    ...(item.category === "ACCOMMODATION" && item.details !== null
       ? {
           roomType: details.roomType ?? null,
           boardBasis: details.boardBasis ?? null,

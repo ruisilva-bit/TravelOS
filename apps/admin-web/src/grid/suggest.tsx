@@ -19,6 +19,8 @@ export interface GridSuggest {
   readonly onInput: (text: string) => void;
   /** Called when an entry is picked (Enter on the highlighted entry, or a click). */
   readonly onPick: (id: string) => void;
+  /** Called when the edit ends (the parent drops its suggestions). */
+  readonly onClose?: () => void;
 }
 
 /** ARIA combobox behaviour: Up/Down highlight, Enter picks, Esc closes the list (not the edit). */
@@ -41,6 +43,7 @@ export function useSuggest(
     if (!editing) {
       setIndex(-1);
       setDismissed(false);
+      suggest?.onClose?.();
     }
   }, [editing]);
 
@@ -113,13 +116,34 @@ export function SuggestList({
   readonly anchor: RefObject<HTMLElement | null>;
   readonly label: string;
 }) {
-  const [box, setBox] = useState<{ left: number; top: number; width: number } | null>(null);
+  const [box, setBox] = useState<{
+    left: number;
+    width: number;
+    top?: number;
+    bottom?: number;
+    maxHeight: number;
+  } | null>(null);
   useLayoutEffect(() => {
     if (!state.open) return;
     const place = (): void => {
       const rect = anchor.current?.getBoundingClientRect();
-      if (rect !== undefined)
-        setBox({ left: rect.left, top: rect.bottom + 2, width: Math.max(rect.width, 340) });
+      if (rect === undefined) return;
+      // Below the input when there is room; otherwise above it, never taller than the space left.
+      const below = window.innerHeight - rect.bottom - 12;
+      const above = rect.top - 12;
+      const flip = below < 160 && above > below;
+      const width = Math.min(Math.max(rect.width, 340), window.innerWidth - 16);
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+      setBox(
+        flip
+          ? {
+              left,
+              width,
+              bottom: window.innerHeight - rect.top + 2,
+              maxHeight: Math.min(288, above),
+            }
+          : { left, width, top: rect.bottom + 2, maxHeight: Math.min(288, below) },
+      );
     };
     place();
     window.addEventListener("resize", place);
@@ -136,7 +160,13 @@ export function SuggestList({
       role="listbox"
       aria-label={label}
       className="g-suggest"
-      style={{ left: box.left, top: box.top, minWidth: box.width }}
+      style={{
+        left: box.left,
+        top: box.top,
+        bottom: box.bottom,
+        minWidth: box.width,
+        maxHeight: box.maxHeight,
+      }}
       // Keeping the focus in the input: a click must not blur (and so commit) the text first.
       onMouseDown={(event) => event.preventDefault()}
     >

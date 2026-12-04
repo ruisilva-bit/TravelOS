@@ -24,6 +24,8 @@ export function useSuggestSearch<T>(fetcher: (text: string) => Promise<readonly 
   const onInput = useCallback(
     (text: string): void => {
       const query = text.trim();
+      // The old list is for the old text: drop it now, the new one arrives after the pause.
+      setItems([]);
       if (query.length < SUGGEST_MIN_CHARS) {
         clear();
         return;

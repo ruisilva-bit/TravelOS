@@ -790,9 +790,9 @@ describe("Admin Web", () => {
 
     render(<AdminRoot />);
 
-    expect(await screen.findByRole("heading", { name: "Leads", level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Pedidos", level: 1 })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Pedidos" })).toHaveAttribute("aria-current", "page");
-    expect(await screen.findByText("Não existem leads neste estado.")).toBeInTheDocument();
+    expect(await screen.findByText("Não existem pedidos neste estado.")).toBeInTheDocument();
     expect(mocks.fetch).not.toHaveBeenCalledWith("/api/admin/trips?limit=25", expect.anything());
   });
 

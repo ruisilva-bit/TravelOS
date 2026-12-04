@@ -6,7 +6,7 @@ import { isAuthenticationRequired } from "./crm-shared.js";
 
 interface SearchOption {
   readonly key: string;
-  readonly group: "Clientes" | "Leads" | "Viagens";
+  readonly group: "Clientes" | "Pedidos" | "Viagens";
   readonly label: string;
   readonly detail: string | null;
   readonly href: string;
@@ -20,7 +20,7 @@ type SearchState =
 
 const DEBOUNCE_MS = 250;
 const MIN_LENGTH = 2;
-const GROUPS: readonly SearchOption["group"][] = ["Clientes", "Leads", "Viagens"];
+const GROUPS: readonly SearchOption["group"][] = ["Clientes", "Pedidos", "Viagens"];
 
 const toOptions = (result: Awaited<ReturnType<typeof searchAdmin>>): readonly SearchOption[] => [
   ...result.customers.map((customer) => ({
@@ -32,7 +32,7 @@ const toOptions = (result: Awaited<ReturnType<typeof searchAdmin>>): readonly Se
   })),
   ...result.leads.map((lead) => ({
     key: `l-${lead.id}`,
-    group: "Leads" as const,
+    group: "Pedidos" as const,
     label: lead.name,
     detail: null,
     href: `#/leads/${encodeURIComponent(lead.id)}`,
@@ -162,7 +162,7 @@ export function GlobalSearch({
         className="ds-control global-search__input"
         type="search"
         role="combobox"
-        aria-label="Pesquisar clientes, leads e viagens"
+        aria-label="Pesquisar clientes, pedidos e viagens"
         aria-autocomplete="list"
         aria-expanded={expanded}
         aria-controls={listboxId}

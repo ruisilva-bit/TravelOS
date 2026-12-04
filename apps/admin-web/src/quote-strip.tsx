@@ -157,7 +157,7 @@ export function QuoteStrip({
         <a href={`#/clientes/${encodeURIComponent(quote.customerId)}`}>
           {quote.customerDisplayName}
         </a>
-        <a href={`#/leads/${encodeURIComponent(quote.leadId)}`}>Ver lead</a>
+        <a href={`#/leads/${encodeURIComponent(quote.leadId)}`}>Ver pedido</a>
         <span className="q-strip__status" role="status" aria-live="polite">
           {saveStatus}
         </span>

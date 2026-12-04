@@ -14,7 +14,7 @@ import type { LeadChoice } from "./quote-lead-picker.js";
 export type { LeadChoice } from "./quote-lead-picker.js";
 
 export const QUOTE_LEAD_NOT_QUALIFIED_MESSAGE =
-  "Não foi possível criar o orçamento. Confirme que a lead está qualificada e ligada a um cliente.";
+  "Não foi possível criar o orçamento. Confirme que o pedido está qualificado e ligada a um cliente.";
 
 type Template = Awaited<ReturnType<typeof listAdminQuoteTemplates>>["items"][number];
 
@@ -29,7 +29,7 @@ export interface QuoteCreateDialogProps {
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
-/** "Novo orçamento": pick the lead (and optionally a template) and open the editor. */
+/** "Novo orçamento": pick the pedido (and optionally a template) and open the editor. */
 export function QuoteCreateDialog({
   leads,
   presetLeadId,
@@ -64,7 +64,7 @@ export function QuoteCreateDialog({
 
   const create = async (): Promise<void> => {
     if (selected === null) {
-      setError("Escolha uma lead para continuar.");
+      setError("Escolha um pedido para continuar.");
       return;
     }
     setBusy(true);
@@ -93,7 +93,7 @@ export function QuoteCreateDialog({
     <Dialog
       open
       title="Novo orçamento"
-      description="O orçamento fica ligado a esta lead e ao respetivo cliente. Destino, datas e número de viajantes vêm do pedido, quando existem; o título fica «Destino · Cliente»."
+      description="O orçamento fica ligado a este pedido e ao respetivo cliente. Destino, datas e número de viajantes vêm do pedido, quando existem; o título fica «Destino · Cliente»."
       confirmLabel="Criar orçamento"
       busy={busy}
       onClose={onClose}
@@ -105,9 +105,9 @@ export function QuoteCreateDialog({
         </StateMessage>
       )}
       {presetLeadId !== undefined && leads === undefined ? (
-        <p>Será criado um orçamento para esta lead.</p>
+        <p>Será criado um orçamento para este pedido.</p>
       ) : choices === null ? (
-        <StateMessage role="status">A carregar leads…</StateMessage>
+        <StateMessage role="status">A carregar pedidos…</StateMessage>
       ) : (
         <LeadPicker choices={choices} selected={selected} onSelect={setSelected} />
       )}

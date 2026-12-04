@@ -65,7 +65,7 @@ export function LeadPicker({
     <div className="q-leadpicker">
       {choices.length > 6 ? (
         <TextField
-          label="Procurar lead"
+          label="Procurar pedido"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
@@ -73,11 +73,11 @@ export function LeadPicker({
       {visible.length === 0 ? (
         <p className="q-leadpicker__empty">
           {choices.length === 0
-            ? "Não há leads qualificadas. Qualifique uma lead para criar um orçamento."
-            : "Nenhuma lead corresponde à pesquisa."}
+            ? "Não há pedidos qualificados. Qualifique um pedido para criar um orçamento."
+            : "Nenhum pedido corresponde à pesquisa."}
         </p>
       ) : (
-        <ul aria-label="Leads">
+        <ul aria-label="Pedidos">
           {visible.map((lead) => (
             <li key={lead.id}>
               <button

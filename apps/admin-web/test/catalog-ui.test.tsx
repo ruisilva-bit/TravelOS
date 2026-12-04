@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CatalogSettingsView } from "../src/catalog/catalog-settings-view.js";
 import { PermissionsProvider } from "../src/permissions.js";
 import { QuoteCreateDialog } from "../src/quote-create-dialog.js";
 import { QuoteEditor } from "../src/quote-editor.js";
-import { COPY_ID, LEAD_B, MockCatalogApi, TEMPLATE_ID } from "./catalog-fixtures.js";
+import { COPY_ID, LEAD_B, MockCatalogApi, TEMPLATE_ID, catalogItem } from "./catalog-fixtures.js";
 import { MockQuoteApi, QUOTE_ID } from "./quote-fixtures.js";
 
 let quotes: MockQuoteApi;
@@ -84,9 +84,11 @@ const menu = async (name: string, item: string): Promise<void> => {
 describe("catalog autocomplete in the grid", () => {
   it("opens a listbox after 2 characters (debounced), moves with the arrows and picks with Enter", async () => {
     await open();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const input = typeInto("Serviço da nova linha", "h");
-    await new Promise((resolve) => setTimeout(resolve, 350));
+    act(() => vi.advanceTimersByTime(350));
     expect(searches()).toBe(0);
+    vi.useRealTimers();
     expect(screen.queryByRole("listbox")).toBeNull();
 
     fireEvent.change(input, { target: { value: "ho" } });
@@ -192,6 +194,75 @@ describe("catalog autocomplete in the grid", () => {
       service: "Hotel transfer privado",
       pvpMinor: "6500",
     });
+  });
+
+  it("a double click on a pick creates one line only", async () => {
+    await open();
+    typeInto("Serviço da nova linha", "hotel");
+    const option = await screen.findByRole("option", { name: /Hotel Miramar/u });
+    fireEvent.click(option);
+    fireEvent.click(option);
+    await waitFor(() => expect(catalog.writes()).toHaveLength(1));
+    await screen.findByRole("gridcell", { name: "Serviço: Hotel Miramar" });
+    expect(catalog.writes().filter((w) => w.path.endsWith("/from-catalog"))).toHaveLength(1);
+  });
+
+  it("does not ask when the item's prices equal the line's, and keeps a typed supplier", async () => {
+    await open();
+    catalog.items.push(
+      catalogItem(5, {
+        category: "ACTIVITY",
+        service: "Levada do Caldeirão Verde",
+        supplierName: null,
+        details: null,
+        netSupplierMinor: "3500",
+        recommendedMinor: "4500",
+        pvpMinor: "5500",
+      }),
+    );
+    typeInto("Serviço: Transfer aeroporto – hotel", "levada");
+    fireEvent.click(await screen.findByRole("option", { name: /Levada do Caldeirão/u }));
+    await waitFor(() => expect(quotes.writes()).toHaveLength(1));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const body = quotes.writes()[0]?.body as Record<string, unknown>;
+    expect(body["service"]).toBe("Levada do Caldeirão Verde");
+    expect(body["supplier"]).toBe("Madeira Transfers"); // not wiped by the item's missing supplier
+    expect(body["fromIata"]).toBeNull(); // category changed away from a flight
+  });
+
+  it("keeps flight details when the item has none", async () => {
+    await open();
+    catalog.items.push(
+      catalogItem(6, {
+        category: "FLIGHT",
+        service: "Voo genérico",
+        supplierName: null,
+        details: null,
+        netSupplierMinor: null,
+        recommendedMinor: null,
+        pvpMinor: null,
+      }),
+    );
+    typeInto("Serviço: Voo Lisboa – Funchal", "voo gen");
+    fireEvent.click(await screen.findByRole("option", { name: /Voo genérico/u }));
+    await waitFor(() => expect(quotes.writes()).toHaveLength(1));
+    const body = quotes.writes()[0]?.body as Record<string, unknown>;
+    expect(body["fromIata"]).toBe("LIS");
+    expect(body["supplier"]).toBe("TAP");
+  });
+
+  it("drops the old suggestions as soon as the text changes and when the edit ends", async () => {
+    await open();
+    const input = typeInto("Serviço da nova linha", "hotel");
+    await screen.findByRole("listbox");
+    fireEvent.change(input, { target: { value: "hotel " } });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    await screen.findByRole("listbox");
+    fireEvent.keyDown(input, { key: "Escape" });
+    fireEvent.keyDown(input, { key: "Escape" }); // second Esc cancels the edit
+    expect(screen.queryByRole("listbox")).toBeNull();
+    fireEvent.click(screen.getByRole("gridcell", { name: "Serviço da nova linha" }));
+    expect(screen.queryByRole("listbox")).toBeNull();
   });
 
   it("suggests suppliers in the Fornecedor cell", async () => {
@@ -323,9 +394,17 @@ describe("catalog settings screen", () => {
       body: { service: "Jantar fado", category: "OTHER" },
     });
 
-    fireEvent.click(await screen.findByRole("button", { name: "Arquivar Hotel Miramar" }));
+    await screen.findByText("Jantar fado"); // the list was reloaded
+    // Retried: a reload of the list may replace the row right under the click.
+    await waitFor(
+      () => {
+        fireEvent.click(screen.getByRole("button", { name: "Arquivar Hotel Miramar" }));
+        expect(screen.getByRole("dialog", { name: "Arquivar item?" })).toBeInTheDocument();
+      },
+      { timeout: 4000 },
+    );
     fireEvent.click(
-      within(await screen.findByRole("dialog", { name: "Arquivar item?" })).getByRole("button", {
+      within(screen.getByRole("dialog", { name: "Arquivar item?" })).getByRole("button", {
         name: "Arquivar",
       }),
     );
