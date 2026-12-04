@@ -382,6 +382,8 @@ export interface QuoteCopyHeader extends NewQuoteRecord {
   readonly intro: string | null;
   readonly internalNotes: string | null;
   readonly excludedItems: readonly string[];
+  /** The customer-facing title; copied by duplicate and by templates. */
+  readonly proposalTitle: string | null;
 }
 
 export interface QuoteCopy {
@@ -432,6 +434,16 @@ export interface StaffQuoteOperationsDependencies extends StaffAuthorizationDepe
    * the link sent to the customer is `<origin>/p/#<token>`; the LAN `/v/<token>` page keeps working.
    */
   readonly gatewayPublicBaseUrl?: string;
+  /**
+   * Copies the PROPOSAL pictures of a duplicated quote (files and rows, lines remapped) and returns the new
+   * quote's aggregate with its pictures. Absent: pictures are not copied.
+   */
+  readonly copyProposalImages?: (
+    agencyId: OpaqueId,
+    source: QuoteAggregate,
+    created: QuoteAggregate,
+    authorization: StaffAuthorizationOperationProof,
+  ) => Promise<QuoteAggregate>;
 }
 
 export interface StaffQuoteOperations {
@@ -923,6 +935,7 @@ export const createStaffQuoteOperations = (
           intro: source.quote.intro,
           internalNotes: source.quote.internalNotes,
           excludedItems: [...source.quote.excludedItems],
+          proposalTitle: source.quote.proposalTitle,
         },
         lines: source.lines.map((line) => ({
           section: line.section,
@@ -935,7 +948,13 @@ export const createStaffQuoteOperations = (
           description: day.description,
         })),
       };
-      const aggregate = await repository.insertQuoteCopy(agencyId, copy, authorization);
+      const created = await repository.insertQuoteCopy(agencyId, copy, authorization);
+      // PROPOSAL pictures follow the copy (REFERENCE ones are internal prints of the source and stay there).
+      // A picture that cannot be copied is skipped: the duplicate itself has already been made.
+      const aggregate =
+        dependencies.copyProposalImages === undefined
+          ? created
+          : await dependencies.copyProposalImages(agencyId, source, created, authorization);
       return viewOf(aggregate, today);
     },
 
@@ -1003,6 +1022,7 @@ export const createStaffQuoteOperations = (
             intro: payload.header.intro,
             internalNotes: null,
             excludedItems: [...payload.header.excludedItems],
+            proposalTitle: payload.header.proposalTitle ?? null,
           },
           lines,
           days: payload.days.map((day) => ({
@@ -1131,6 +1151,7 @@ export const createStaffQuoteOperations = (
           quote: aggregate.quote,
           lines: aggregate.lines,
           days: effectiveDays(aggregate.quote, aggregate.lines, aggregate.days),
+          images: aggregate.images ?? [],
         }),
         today: isoDay(nowMs(dependencies)),
       };
@@ -1139,13 +1160,21 @@ export const createStaffQuoteOperations = (
     async updateQuote(cookieHeader, quoteId, input) {
       const key = requireId(quoteId, "Quote");
       const expected = requireLockVersion(input.expectedLockVersion);
-      const patch = validateQuoteHeaderPatch(input.patch);
       const { agencyId, authorization, aggregate } = await loadAggregate(
         dependencies,
         cookieHeader,
         key,
         QUOTE_PERMISSION_REQUIREMENTS.EDIT,
       );
+      // An absent proposalTitle keeps the stored one (clients that edit only the internal fields).
+      const submitted = (input.patch ?? {}) as Record<string, unknown>;
+      const patch = validateQuoteHeaderPatch({
+        ...submitted,
+        proposalTitle:
+          submitted["proposalTitle"] === undefined
+            ? aggregate.quote.proposalTitle
+            : submitted["proposalTitle"],
+      });
       assertQuoteWriteOutcome(
         await repository.updateHeader(agencyId, key, expected, patch, authorization),
       );
@@ -1459,6 +1488,7 @@ export const createStaffQuoteOperations = (
             quote: aggregate.quote,
             lines: aggregate.lines,
             days,
+            images: aggregate.images ?? [],
           });
           return {
             payload,

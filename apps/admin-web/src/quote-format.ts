@@ -257,6 +257,7 @@ export const headerToRequest = (detail: QuoteDetail, patch: Partial<AdminQuoteV1
   return {
     expectedLockVersion: detail.quote.lockVersion,
     title: quote.title,
+    proposalTitle: quote.proposalTitle,
     destination: quote.destination,
     startDate: quote.startDate,
     endDate: quote.endDate,

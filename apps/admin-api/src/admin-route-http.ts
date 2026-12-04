@@ -29,6 +29,7 @@ import {
   type StaffTripPreviewOperations,
   type StaffShareLinkOperations,
   type StaffQuoteOperations,
+  type StaffQuoteImageOperations,
   type StaffPipelineOperations,
   type StaffAgencyProfileOperations,
   type StaffGatewayStatusOperations,
@@ -95,6 +96,7 @@ export interface AdminRouteOptions {
   readonly leadOperations?: StaffLeadOperations;
   readonly crmOperations?: StaffCrmOperations;
   readonly quoteOperations?: StaffQuoteOperations;
+  readonly quoteImageOperations?: StaffQuoteImageOperations;
   readonly catalogOperations?: StaffCatalogOperations;
   readonly pipelineOperations?: StaffPipelineOperations;
   readonly agencyProfileOperations?: StaffAgencyProfileOperations;

@@ -3,6 +3,7 @@
 import { createLocalDate } from "../../../shared-kernel/time.js";
 import type { OpaqueId } from "../../../shared-kernel/opaque-id.js";
 import { InputValidationError } from "../../trip-operations/application/trip-slice.js";
+import type { QuoteImageRecord } from "./quote-image-record.js";
 import {
   QUOTE_CATEGORIES,
   type QuoteLineCategory,
@@ -62,6 +63,8 @@ export interface QuoteRecord {
   readonly leadId: OpaqueId;
   readonly number: string;
   readonly title: string;
+  /** The title the customer sees on the proposal; null means the internal title is used. */
+  readonly proposalTitle: string | null;
   readonly destination: string | null;
   readonly startDate: string | null;
   readonly endDate: string | null;
@@ -192,10 +195,13 @@ export interface QuoteAggregate {
   readonly lines: readonly QuoteLineRecord[];
   readonly days: readonly QuoteDayRecord[];
   readonly versions: readonly QuoteVersionRecord[];
+  /** Pictures of the quote (REFERENCE and PROPOSAL); absent is read as none. */
+  readonly images?: readonly QuoteImageRecord[];
 }
 
 export interface QuoteHeaderPatch {
   readonly title: string;
+  readonly proposalTitle: string | null;
   readonly destination: string | null;
   readonly startDate: string | null;
   readonly endDate: string | null;
@@ -372,6 +378,7 @@ export const validateQuoteHeaderPatch = (input: unknown): QuoteHeaderPatch => {
     fail("excludedItems must be a list of at most 50 entries");
   return {
     title: asText(record["title"], "title", QUOTE_TITLE_MAX_LENGTH, 1),
+    proposalTitle: asOptionalText(record["proposalTitle"], "proposalTitle", QUOTE_TITLE_MAX_LENGTH),
     destination: asOptionalText(record["destination"], "destination", QUOTE_DESTINATION_MAX_LENGTH),
     startDate,
     endDate,

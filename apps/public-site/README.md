@@ -10,6 +10,15 @@ Sem login. Tudo o que é público passa pelas Edge Functions do Supabase (`supab
   O token vem do fragmento (`#`), que o navegador nunca envia a ninguém. `Referrer-Policy: no-referrer`.
   Único script de terceiros: Cloudflare Turnstile.
 
+## Imagens da proposta
+
+As imagens marcadas "para a proposta" seguem com o snapshot como ficheiros publicados (`published_files` +
+`public_document_files`, o mesmo mecanismo dos documentos da viagem). A página desenha cada imagem com o URL
+`<VITE_FUNCTIONS_ORIGIN>/download?token=<token>&file=<imageId>&inline=1`: o `inline=1` faz a função servir a imagem
+(PNG, JPEG ou WEBP) no próprio navegador, com o tipo certo e `nosniff`; sem ele, ou para qualquer outro ficheiro,
+continua a ser um anexo. O `img-src https:` do `_headers` já cobre este endereço. URLs https de imagens continuam a
+funcionar. As imagens de referência (prints internos) nunca saem do CT200.
+
 ## Site da agência que mostra o formulário (CSP)
 
 O `widget.js` corre no site da agência. Se esse site tiver Content-Security-Policy, tem de permitir:

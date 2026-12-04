@@ -251,6 +251,11 @@ export interface QuotePushRow {
   readonly revokedAt: string | null;
   readonly isLatest: boolean;
   readonly acceptedAt: string | null;
+  /**
+   * The PROPOSAL pictures this link's snapshot names, decrypted (never REFERENCE ones). Published with the
+   * page as files; the snapshot only holds their ids.
+   */
+  readonly images?: readonly RemoteFile[];
   /** The agency's payment details, read only for an accepted quote. Null/absent: no IBAN to show. */
   readonly payment?: {
     readonly iban: string | null;
@@ -407,7 +412,15 @@ export type GatewayPushAction =
  * A key that is not listed anywhere is refused, not trimmed. apps/admin-api/test checks this against the
  * strict schema, so the two cannot drift apart unnoticed.
  */
-type ProposalShape = true | readonly [ProposalShape] | { readonly [key: string]: ProposalShape };
+const NULLABLE = Symbol("nullable");
+type ProposalShape =
+  | true
+  | readonly [ProposalShape]
+  | { readonly [NULLABLE]: ProposalShape }
+  | { readonly [key: string]: ProposalShape };
+/** An object that may also be null (the cover picture of a quote without one). */
+const nullable = (shape: ProposalShape): ProposalShape => ({ [NULLABLE]: shape });
+const IMAGE_REF_SHAPE: ProposalShape = { imageId: true, caption: true };
 const MONEY_SHAPE: ProposalShape = { minorUnits: true, currency: true, scale: true };
 export const QUOTE_PROPOSAL_SHAPE: ProposalShape = {
   schemaVersion: true,
@@ -418,6 +431,7 @@ export const QUOTE_PROPOSAL_SHAPE: ProposalShape = {
     destination: true,
     intro: true,
     heroImageUrl: true,
+    coverImage: nullable(IMAGE_REF_SHAPE),
     startDate: true,
     endDate: true,
     nights: true,
@@ -457,10 +471,18 @@ export const QUOTE_PROPOSAL_SHAPE: ProposalShape = {
       nights: true,
       imageUrl: true,
       description: true,
+      images: [IMAGE_REF_SHAPE],
     },
   ],
   otherServices: [
-    { category: true, service: true, description: true, startDate: true, imageUrl: true },
+    {
+      category: true,
+      service: true,
+      description: true,
+      startDate: true,
+      imageUrl: true,
+      images: [IMAGE_REF_SHAPE],
+    },
   ],
   days: [{ dayIndex: true, date: true, title: true, description: true }],
   options: [{ service: true, description: true, pvp: MONEY_SHAPE }],
@@ -475,6 +497,7 @@ const matchesShape = (value: unknown, shape: ProposalShape): boolean => {
       Array.isArray(value) && value.every((item) => matchesShape(item, shape[0] as ProposalShape))
     );
   }
+  if (NULLABLE in shape) return value === null || matchesShape(value, shape[NULLABLE]);
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const allowed = shape as { readonly [key: string]: ProposalShape };
   return Object.entries(value).every(
@@ -591,6 +614,7 @@ export const planQuotePush = (rows: readonly QuotePushRow[], now: number): Gatew
         latest: row.isLatest && (row.quoteState === "SENT" || row.quoteState === "ACCEPTED"),
         expiresAt: row.linkExpiresAt,
         acceptedAt: row.acceptedAt,
+        files: row.images ?? [],
       },
     };
   });

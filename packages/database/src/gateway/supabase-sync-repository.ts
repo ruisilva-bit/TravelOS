@@ -271,11 +271,11 @@ export const createSupabaseSyncRepository = (connectionString: string): Supabase
           ],
         );
       };
-      if (kind === "QUOTE") {
+      if (kind === "QUOTE" && document.files === undefined) {
         await write((text, values) => query(text, values));
         return;
       }
-      // A trip-documents page and its files change together. Each file is stored once: a link only adds a row
+      // A trip-documents page (or a proposal with pictures) and its files change together. Each file is stored once: a link only adds a row
       // in public_document_files, and a file no link shows any more is removed.
       await transaction(async (client) => {
         await write((text, values) => client.query(text, values));

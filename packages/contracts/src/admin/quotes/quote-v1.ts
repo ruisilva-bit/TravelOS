@@ -64,6 +64,8 @@ const nullableText = (maximum: number) => z.string().trim().max(maximum).nullabl
 /** Quote header fields a staff member edits. Every field is sent on PATCH (full header replace). */
 const quoteHeaderShape = {
   title: text(200),
+  /** The customer-facing title; null or absent means the internal title is shown. */
+  proposalTitle: nullableText(200).optional(),
   destination: nullableText(200),
   startDate: ISO_DATE.nullable(),
   endDate: ISO_DATE.nullable(),
@@ -249,6 +251,7 @@ export const AdminQuoteV1ResponseSchema = z.object({
   customerDisplayName: z.string(),
   leadId: AdminOpaqueIdSchema,
   title: z.string(),
+  proposalTitle: z.string().nullable(),
   destination: z.string().nullable(),
   startDate: ISO_DATE.nullable(),
   endDate: ISO_DATE.nullable(),

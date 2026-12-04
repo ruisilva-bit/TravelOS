@@ -203,6 +203,8 @@ export const renderQuote = async (
     today,
     mode: "public",
     payment: payment ?? null,
+    // Snapshot pictures are published files of this link: the download function serves them inline.
+    imageUrl: (imageId) => `${deps.api.downloadUrl(token, imageId)}&inline=1`,
   };
   root.innerHTML = renderProposalBody(view);
   document.title = `${payload.quote.title} · ${payload.agency.displayName}`;

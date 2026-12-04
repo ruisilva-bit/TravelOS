@@ -55,6 +55,8 @@ export interface QuoteTemplatePayloadV1 {
     readonly intro: string | null;
     readonly excludedItems: readonly string[];
     readonly heroImageUrl: string | null;
+    /** Absent in templates saved before the proposal title existed. Pictures are never part of a template. */
+    readonly proposalTitle?: string | null;
     readonly targetMarginBp: number;
     readonly agencyNetShareBp: number;
     readonly depositBp: number;
@@ -98,6 +100,7 @@ export const buildQuoteTemplatePayload = (aggregate: QuoteAggregate): QuoteTempl
       intro: aggregate.quote.intro,
       excludedItems: [...aggregate.quote.excludedItems],
       heroImageUrl: aggregate.quote.heroImageUrl,
+      proposalTitle: aggregate.quote.proposalTitle,
       targetMarginBp: aggregate.quote.targetMarginBp,
       agencyNetShareBp: aggregate.quote.agencyNetShareBp,
       depositBp: aggregate.quote.depositBp,

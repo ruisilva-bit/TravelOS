@@ -23,6 +23,7 @@ import {
   type GatewayStateRow,
   type FormPushRow,
   type QuotePushRow,
+  type RemoteFile,
 } from "@travelos/backend-core";
 import { sql, type Kysely } from "kysely";
 
@@ -43,6 +44,11 @@ export interface GatewayLocalOptions {
    * Null: the document key is missing, so uploads pause with a status error and no file is read or written.
    */
   readonly documentStore?: DocumentFileStore | null;
+  /**
+   * The encrypted store of the quote pictures (their own sub-folder). Omitted or null: a quote that needs
+   * pictures is not pushed until the key is there (the status says DOCUMENT_KEY_MISSING).
+   */
+  readonly quoteImageStore?: DocumentFileStore | null;
 }
 
 const hex = (value: Buffer | Uint8Array): string => Buffer.from(value).toString("hex");
@@ -60,6 +66,7 @@ export const createPostgresGatewayLocal = (
     );
 
   const store = options.documentStore ?? null;
+  const quoteImageStore = options.quoteImageStore ?? null;
 
   const documentPort: GatewayDocumentPort | null =
     store === null
@@ -330,8 +337,8 @@ export const createPostgresGatewayLocal = (
         })),
       ),
 
-    readQuotePushRows: (quoteId) =>
-      inTransaction(async (database) => {
+    readQuotePushRows: async (quoteId) => {
+      const { rows, images, payment } = await inTransaction(async (database) => {
         const rows = (
           await sql<{
             tokenHash: Buffer;
@@ -355,17 +362,59 @@ export const createPostgresGatewayLocal = (
               `.execute(database)
             ).rows[0] ?? null)
           : null;
-        return rows.map((row): QuotePushRow => ({
-          tokenHash: Buffer.from(row.tokenHash).toString("hex"),
+        // Only the pictures each link's own snapshot names (PROPOSAL only; REFERENCE ones are never returned).
+        const images = (
+          await sql<{
+            tokenHash: Buffer;
+            imageId: string;
+            mime: string;
+            sizeBytes: number;
+            storagePath: string;
+            encryptionIv: Buffer;
+            authTag: Buffer;
+            sha256: string;
+          }>`
+            SELECT "tokenHash", "imageId"::text AS "imageId", mime, "sizeBytes", "storagePath", "encryptionIv",
+                   "authTag", sha256
+              FROM job_runtime.read_gateway_quote_push_images(${quoteId}::uuid)
+          `.execute(database)
+        ).rows;
+        return { rows, images, payment };
+      });
+      if (images.length > 0 && quoteImageStore === null) throw new GatewayDocumentKeyError();
+      const files = new Map<string, RemoteFile[]>();
+      for (const image of images) {
+        // An integrity failure is a local failure: the push is retried, never sent with damaged bytes.
+        const bytes = await (quoteImageStore as DocumentFileStore).read({
+          storagePath: image.storagePath,
+          encryptionIv: image.encryptionIv,
+          authTag: image.authTag,
+          sha256: image.sha256,
+          sizeBytes: Number(image.sizeBytes),
+        });
+        const key = hex(image.tokenHash);
+        const extension =
+          image.mime === "image/png" ? "png" : image.mime === "image/webp" ? "webp" : "jpg";
+        files.set(key, [
+          ...(files.get(key) ?? []),
+          { id: image.imageId, filename: `${image.imageId}.${extension}`, mime: image.mime, bytes },
+        ]);
+      }
+      return rows.map((row): QuotePushRow => {
+        const tokenHash = Buffer.from(row.tokenHash).toString("hex");
+        return {
+          tokenHash,
           payload: row.payload,
           quoteState: row.quoteState,
           linkExpiresAt: new Date(row.linkExpiresAt).toISOString(),
           revokedAt: iso(row.revokedAt),
           isLatest: row.isLatest,
           acceptedAt: iso(row.acceptedAt),
+          images: files.get(tokenHash) ?? [],
           payment: row.acceptedAt === null ? null : payment,
-        }));
-      }),
+        };
+      });
+    },
 
     readFormPushRow: (formId) =>
       inTransaction(async (database) => {

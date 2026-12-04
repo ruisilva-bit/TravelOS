@@ -150,6 +150,22 @@ const insertFile = async (
   return fileId;
 };
 
+const insertImageFile = async (
+  tokenHash: Buffer,
+  mime: string,
+  fileId: string,
+  bytes: Uint8Array,
+): Promise<void> => {
+  await admin.query(
+    `INSERT INTO published_files (id, filename, mime, bytes) VALUES ($1::uuid, $2::text, $3::text, $4::bytea)`,
+    [fileId, `${fileId}.img`, mime, Buffer.from(bytes)],
+  );
+  await admin.query(
+    `INSERT INTO public_document_files (token_hash, file_id) VALUES ($1::bytea, $2::uuid)`,
+    [tokenHash, fileId],
+  );
+};
+
 const insertDocument = async (token: string, options: DocumentOptions = {}): Promise<Buffer> => {
   const hash = Buffer.from(await hashToken(webCrypto, token));
   const expires = options.expiresAt ?? new Date(Date.now() + 30 * 24 * 3600 * 1000);
@@ -753,6 +769,35 @@ describe("Supabase exchange schema", () => {
     expect(disposition.startsWith("attachment;")).toBe(true);
     expect(disposition).toContain("%28Jo%C3%A3o%29%27%2A.pdf");
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(PDF_BYTES);
+  });
+
+  it("download shows a proposal picture inline with its own type and nosniff, only when asked with inline=1", async () => {
+    const token = newToken();
+    const hash = await insertDocument(token, { kind: "QUOTE" });
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+    const webp = "0195a6a0-0000-7000-8000-0000000000a1";
+    const png1 = "0195a6a0-0000-7000-8000-0000000000a2";
+    await insertImageFile(hash, "image/webp", webp, png);
+    await insertImageFile(hash, "image/png", png1, png);
+    const get = (file: string, query = "") =>
+      handleDownload(
+        new Request(`${EXCHANGE}/download?token=${token}&file=${file}${query}`),
+        serviceDeps,
+      );
+    const inline = await get(webp, "&inline=1");
+    expect(inline.status).toBe(200);
+    expect(inline.headers.get("content-type")).toBe("image/webp");
+    expect(inline.headers.get("content-disposition")).toBe("inline");
+    expect(inline.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(new Uint8Array(await inline.arrayBuffer())).toEqual(png);
+    // Without inline=1 an image stays an attachment, like every other published file.
+    expect((await get(png1)).headers.get("content-disposition")?.startsWith("attachment;")).toBe(
+      true,
+    );
+    // inline=1 never turns a PDF into an inline page.
+    const pdfId = await insertFile(hash, "voucher.pdf");
+    const pdf = await get(pdfId, "&inline=1");
+    expect(pdf.headers.get("content-disposition")?.startsWith("attachment;")).toBe(true);
   });
 
   it("form-definition returns the published form publicly cacheable, unknown slug → constant 404", async () => {

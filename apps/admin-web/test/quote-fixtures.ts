@@ -193,6 +193,7 @@ export class MockQuoteApi {
       customerDisplayName: "Marta Quintela",
       leadId: LEAD_ID,
       title: "Madeira à vossa maneira",
+      proposalTitle: null,
       destination: "Funchal, Madeira",
       startDate: "2027-05-01",
       endDate: "2027-05-08",

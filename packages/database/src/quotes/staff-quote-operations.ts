@@ -14,7 +14,7 @@ export type PostgresStaffQuoteDependencies = Pick<
   StaffQuoteOperationsDependencies,
   "sessionResolver" | "shareTokens" | "publicBaseUrl" | "nowEpochMs"
 > &
-  Partial<Pick<StaffQuoteOperationsDependencies, "gatewayPublicBaseUrl">>;
+  Partial<Pick<StaffQuoteOperationsDependencies, "gatewayPublicBaseUrl" | "copyProposalImages">>;
 
 /** Authorized quote use cases over the PostgreSQL adapter. */
 export const createPostgresStaffQuoteOperations = (

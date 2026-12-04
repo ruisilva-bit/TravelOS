@@ -52,6 +52,7 @@ import { createStructuredLogger } from "@travelos/observability";
 import { createTransactionalPipelinePort } from "../pipeline/pipeline-store.js";
 import { CATALOG_COLUMNS, mapCatalogRow, type CatalogRow } from "../catalog/catalog-repository.js";
 import { createUuidV7 } from "../uuidv7.js";
+import { QUOTE_IMAGE_SELECT, mapQuoteImage, type QuoteImageRow } from "./quote-image-repository.js";
 
 type DatabaseShape = Record<string, never>;
 
@@ -86,6 +87,7 @@ const QUOTE_COLUMNS = sql`
   quote."leadId"::text AS "leadId",
   quote."number",
   quote."title",
+  quote."proposalTitle",
   quote."destination",
   quote."startDate"::text AS "startDate",
   quote."endDate"::text AS "endDate",
@@ -118,6 +120,7 @@ type QuoteRow = {
   readonly leadId: string;
   readonly number: string;
   readonly title: string;
+  readonly proposalTitle: string | null;
   readonly destination: string | null;
   readonly startDate: string | null;
   readonly endDate: string | null;
@@ -150,6 +153,7 @@ const mapQuote = (row: QuoteRow): QuoteRecord => ({
   leadId: asOpaqueId(row.leadId),
   number: row.number,
   title: row.title,
+  proposalTitle: row.proposalTitle,
   destination: row.destination,
   startDate: row.startDate,
   endDate: row.endDate,
@@ -447,8 +451,17 @@ const readAggregateRows = async (
       `.execute(database)
     ).rows,
   );
+  const images = (
+    await sql<QuoteImageRow>`
+      SELECT ${sql.raw(QUOTE_IMAGE_SELECT)}
+        FROM "sales"."quote_image" AS image
+       WHERE image."agencyId" = ${agencyId}::uuid AND image."quoteId" = ${quoteId}::uuid
+       ORDER BY image."position", image."id"
+    `.execute(database)
+  ).rows.map(mapQuoteImage);
   return {
     quote: mapQuote(quoteRow),
+    images,
     leadBudget:
       budgetRow === null || budgetRow.minorUnits === null || budgetRow.currencyCode === null
         ? null
@@ -896,7 +909,8 @@ export const createPostgresQuoteRepository = (
                 ${patch.adults}, ${patch.children}, ${patch.validUntil}::date,
                 ${patch.pvpOverrideMinor === null ? null : patch.pvpOverrideMinor.toString()}::bigint,
                 ${patch.targetMarginBp}, ${patch.agencyNetShareBp}, ${patch.depositBp}, ${patch.balanceDueDays},
-                ${patch.heroImageUrl}, ${patch.intro}, ${patch.internalNotes}, ${[...patch.excludedItems]}::text[]
+                ${patch.heroImageUrl}, ${patch.intro}, ${patch.internalNotes}, ${[...patch.excludedItems]}::text[],
+                ${patch.proposalTitle}
               ) AS "result"
             `.execute(database)
           ).rows,
@@ -1345,14 +1359,15 @@ export const createPostgresQuoteRepository = (
                                        "startDate", "endDate", "adults", "children", "validUntil", "currencyCode",
                                        "pvpOverrideMinor", "targetMarginBp", "agencyNetShareBp", "depositBp",
                                        "balanceDueDays", "roundingUnit", "heroImageUrl", intro, "internalNotes",
-                                       "excludedItems", "createdByStaffPrincipalId")
+                                       "excludedItems", "createdByStaffPrincipalId", "proposalTitle")
           VALUES (${quoteId}::uuid, ${agencyId}::uuid, ${header.customerId}::uuid, ${header.leadId}::uuid,
                   ${number}, ${header.title}, ${header.destination}, ${header.startDate}::date, ${header.endDate}::date,
                   ${header.adults}, ${header.children}, ${header.validUntil}::date, ${header.currencyCode},
                   ${header.pvpOverrideMinor === null ? null : header.pvpOverrideMinor.toString()}::bigint,
                   ${header.targetMarginBp}, ${header.agencyNetShareBp}, ${header.depositBp}, ${header.balanceDueDays},
                   ${header.roundingUnit}, ${header.heroImageUrl}, ${header.intro}, ${header.internalNotes},
-                  ${[...header.excludedItems]}::text[], ${authorization.session.staffPrincipalId})
+                  ${[...header.excludedItems]}::text[], ${authorization.session.staffPrincipalId},
+                  ${header.proposalTitle})
         `.execute(database);
         for (const line of copy.lines) {
           await insertLineRow(database, agencyId, quoteId, line.section, line.position, line.draft);

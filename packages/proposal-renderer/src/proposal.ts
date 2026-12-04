@@ -27,7 +27,43 @@ export interface ProposalPageView {
   mode?: "lan" | "public";
   /** Public mode, after acceptance: where to pay. Absent or without an IBAN, the customer is told to ask the agency. */
   payment?: QuotePaymentV1 | null;
+  /**
+   * Where the bytes of a snapshot picture (named by id) come from. Returns null to leave the picture out.
+   * Absent: the LAN route `/v/<token>/images/<id>` when the page has a token, otherwise no pictures.
+   * The public site injects the website download URL.
+   */
+  imageUrl?: (imageId: string) => string | null;
 }
+
+/** The URL of a snapshot picture. Only a well-formed id is ever put into a URL. */
+const IMAGE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const pictureUrl = (view: ProposalPageView, imageId: string): string | null => {
+  if (!IMAGE_ID.test(imageId)) return null;
+  if (view.imageUrl !== undefined) return view.imageUrl(imageId);
+  return view.token === "" ? null : `/v/${encodeURIComponent(view.token)}/images/${imageId}`;
+};
+
+type PictureRef = { readonly imageId: string; readonly caption: string | null };
+
+/** The pictures a line carries, as a small gallery; empty text when there are none to show. */
+const renderGallery = (
+  view: ProposalPageView,
+  refs: readonly PictureRef[] | undefined,
+  alt: string,
+): string => {
+  const items = (refs ?? []).flatMap((ref) => {
+    const url = pictureUrl(view, ref.imageId);
+    if (url === null) return [];
+    return [
+      `<figure><img src="${e(url)}" alt="${e(ref.caption ?? alt)}" loading="lazy" referrerpolicy="no-referrer">${
+        ref.caption === null || ref.caption === ""
+          ? ""
+          : `<figcaption>${e(ref.caption)}</figcaption>`
+      }</figure>`,
+    ];
+  });
+  return items.length === 0 ? "" : `<div class="gal">${items.join("")}</div>`;
+};
 
 /** Customer-facing sentences shared by the LAN page and the public page, so both say exactly the same. */
 export const PROPOSAL_TEXT = {
@@ -155,7 +191,10 @@ const renderFlight = (f: Flight): string => {
   }</article>`;
 };
 
-const renderAccommodation = (a: QuoteProposalV1["accommodations"][number]): string => {
+const renderAccommodation = (
+  view: ProposalPageView,
+  a: QuoteProposalV1["accommodations"][number],
+): string => {
   const img = safeImage(a.imageUrl);
   const dt = (label: string, value: string | null): string =>
     value === null || value === "" ? "" : `<div><dt>${label}</dt><dd>${e(value)}</dd></div>`;
@@ -163,7 +202,7 @@ const renderAccommodation = (a: QuoteProposalV1["accommodations"][number]): stri
     img === null
       ? ""
       : `<div class="ph"><img src="${e(img)}" alt="${e(a.service)}" loading="lazy" referrerpolicy="no-referrer"></div>`
-  }<div class="body"><p class="eyebrow">Alojamento</p><h3>${e(a.service)}</h3>${p(a.description)}<dl class="grid">${[
+  }<div class="body"><p class="eyebrow">Alojamento</p><h3>${e(a.service)}</h3>${p(a.description)}${renderGallery(view, a.images, a.service)}<dl class="grid">${[
     dt("Localização", a.location),
     dt("Quarto", a.roomType),
     dt("Regime", a.boardBasis),
@@ -302,7 +341,8 @@ const resolveStatus = (
 export const renderProposalBody = (view: ProposalPageView): string => {
   const { payload } = view;
   const { quote, totals, agency } = payload;
-  const heroImg = safeImage(quote.heroImageUrl);
+  const coverUrl = quote.coverImage == null ? null : pictureUrl(view, quote.coverImage.imageId);
+  const heroImg = coverUrl ?? safeImage(quote.heroImageUrl);
   const status = resolveStatus(view);
   const travellers = [
     plural(quote.adults, "adulto", "adultos"),
@@ -342,7 +382,7 @@ export const renderProposalBody = (view: ProposalPageView): string => {
   const stays =
     payload.accommodations.length === 0
       ? ""
-      : `<section class="sec" id="alojamento">${sectionHead("Estadia", "Um lugar para chamar de casa")}<div class="stays">${payload.accommodations.map(renderAccommodation).join("")}</div></section>`;
+      : `<section class="sec" id="alojamento">${sectionHead("Estadia", "Um lugar para chamar de casa")}<div class="stays">${payload.accommodations.map((a) => renderAccommodation(view, a)).join("")}</div></section>`;
   const days =
     payload.days.length === 0
       ? ""
@@ -362,7 +402,7 @@ export const renderProposalBody = (view: ProposalPageView): string => {
               img === null
                 ? ""
                 : `<img src="${e(img)}" alt="${e(s.service)}" loading="lazy" referrerpolicy="no-referrer">`
-            }<div class="b"><p class="eyebrow">${e(s.category)}${s.startDate === null ? "" : ` · ${e(shortDate(s.startDate))}`}</p><h3>${e(s.service)}</h3>${p(s.description)}</div></article>`;
+            }<div class="b"><p class="eyebrow">${e(s.category)}${s.startDate === null ? "" : ` · ${e(shortDate(s.startDate))}`}</p><h3>${e(s.service)}</h3>${p(s.description)}${renderGallery(view, s.images, s.service)}</div></article>`;
           })
           .join("")}</div></section>`;
   const options =

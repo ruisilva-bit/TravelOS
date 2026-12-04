@@ -31,6 +31,14 @@ const FlightV1Schema = z
   })
   .strict();
 
+/** A picture the customer may see, named by id: the bytes are served by the token route or the website. */
+const ProposalImageRefV1Schema = z
+  .object({
+    imageId: z.uuid(),
+    caption: z.string().max(200).nullable(),
+  })
+  .strict();
+
 const AccommodationV1Schema = z
   .object({
     service: z.string().min(1).max(200),
@@ -42,6 +50,8 @@ const AccommodationV1Schema = z
     nights: z.number().int().min(0).nullable(),
     imageUrl: HTTPS_URL.nullable(),
     description: z.string().max(2000).nullable(),
+    // Optional so that snapshots frozen before pictures existed still pass the contract.
+    images: z.array(ProposalImageRefV1Schema).max(60).optional(),
   })
   .strict();
 
@@ -52,6 +62,7 @@ const OtherServiceV1Schema = z
     description: z.string().max(2000).nullable(),
     startDate: ISO_DATE.nullable(),
     imageUrl: HTTPS_URL.nullable(),
+    images: z.array(ProposalImageRefV1Schema).max(60).optional(),
   })
   .strict();
 
@@ -101,6 +112,8 @@ const proposalFields = {
       destination: z.string().max(200).nullable(),
       intro: z.string().max(2000).nullable(),
       heroImageUrl: HTTPS_URL.nullable(),
+      // Optional so that snapshots frozen before pictures existed still pass the contract.
+      coverImage: ProposalImageRefV1Schema.nullable().optional(),
       startDate: ISO_DATE.nullable(),
       endDate: ISO_DATE.nullable(),
       nights: z.number().int().min(0).nullable(),

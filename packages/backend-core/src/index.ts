@@ -419,6 +419,8 @@ export * from "./modules/pipeline/application/staff-pipeline-operations.js";
 export * from "./modules/quotes/domain/quote-model.js";
 export * from "./modules/quotes/domain/quote-proposal.js";
 export * from "./modules/quotes/domain/quote-template.js";
+export * from "./modules/quotes/domain/quote-image.js";
+export * from "./modules/quotes/application/staff-quote-images.js";
 export * from "./modules/catalog/domain/catalog-item.js";
 export {
   CATALOG_PERMISSION_REQUIREMENTS,

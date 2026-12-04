@@ -90,12 +90,12 @@ CREATE TABLE upload_blobs (
 );
 CREATE INDEX upload_blobs_token_hash ON upload_blobs (token_hash);
 
--- Files the agency publishes (trip documents). Each file is stored once, whatever number of links show it;
+-- Files the agency publishes (trip documents and the PROPOSAL pictures of a quote snapshot, image/webp included). Each file is stored once, whatever number of links show it;
 -- public_document_files says which links may download which file. A file nobody links to is removed.
 CREATE TABLE published_files (
   id uuid PRIMARY KEY,
   filename text NOT NULL CHECK (char_length(filename) BETWEEN 1 AND 255),
-  mime text NOT NULL CHECK (mime IN ('application/pdf', 'image/jpeg', 'image/png', 'image/heic')),
+  mime text NOT NULL CHECK (mime IN ('application/pdf', 'image/jpeg', 'image/png', 'image/heic', 'image/webp')),
   bytes bytea NOT NULL CHECK (octet_length(bytes) BETWEEN 1 AND 10485760)
 );
 

@@ -24,7 +24,10 @@ import {
 } from "@travelos/config";
 import {
   createGatewayConversionSweep,
+  createPostgresPublicQuoteImageOperations,
   createPostgresPublicQuoteOperations,
+  createPostgresStaffQuoteImageOperations,
+  createQuoteImageCopier,
   createPostgresStaffQuoteOperations,
   createPostgresStaffCatalogOperations,
   createPostgresAgencyProfileRepository,
@@ -187,8 +190,15 @@ const createAdminAuthOptions = async (
     // The website link goes to customers only when the gateway is enabled AND its sync credential can be
     // read at startup; otherwise the page would not exist yet, so the LAN link stays.
     const gatewayLinksAvailable = await gatewayCredentialLoads(manifest);
+    // Quote pictures use the same key in their own folder (quote-images), never in the web root.
+    const quoteImageStore = await openEncryptedFileStore({
+      readKey: () => readDocumentKeyFile(),
+      directory: process.env["TRAVELOS_DOCUMENTS_DIR"],
+      subdirectory: "quote-images",
+    });
     const quoteOperations = createPostgresStaffQuoteOperations(persistence, {
       sessionResolver,
+      copyProposalImages: createQuoteImageCopier(persistence, quoteImageStore),
       shareTokens: shareTokenCrypto,
       publicBaseUrl: `http://${manifest.hosts.admin}`,
       // Customers get the website link when the gateway is on; staff keep the LAN page.
@@ -230,6 +240,14 @@ const createAdminAuthOptions = async (
         JSON.stringify({ event: "documents_disabled", reason: "DOCUMENT_KEY_MISSING" }),
       );
     }
+    const quoteImageOperations = createPostgresStaffQuoteImageOperations(persistence, {
+      sessionResolver,
+      nowEpochMs: Date.now,
+      fileStore: quoteImageStore,
+    });
+    const publicQuoteImageOperations = createPostgresPublicQuoteImageOperations(persistence, {
+      fileStore: quoteImageStore,
+    });
     const documentOperations = createPostgresStaffDocumentOperations(persistence, {
       sessionResolver,
       fileStore: documentStore,
@@ -296,6 +314,7 @@ const createAdminAuthOptions = async (
           gatewayStatusOperations,
           formOperations,
           quoteOperations,
+          quoteImageOperations,
           catalogOperations,
           pipelineOperations,
           staffInvitationOperations,
@@ -305,6 +324,7 @@ const createAdminAuthOptions = async (
           operations: publicShareOperations,
           rateLimiter: publicShareRateLimiter,
           quoteOperations: publicQuoteOperations,
+          quoteImageOperations: publicQuoteImageOperations,
           canonicalOrigin: policy.canonicalOrigin,
         },
       },

@@ -136,12 +136,24 @@ const main = async (): Promise<void> => {
   if (supabaseSync !== null && documentStore === null) {
     log({ action: "gateway_sync", outcome: "DOCUMENTS_PAUSED", errorCode: "DOCUMENT_KEY_MISSING" });
   }
+  // The quote pictures live in their own sub-folder of the same directory, under the same key.
+  const quoteImageStore =
+    supabaseSync === null
+      ? null
+      : await openEncryptedFileStore({
+          readKey: () => readDocumentKeyFile(),
+          directory: process.env["TRAVELOS_DOCUMENTS_DIR"],
+          subdirectory: "quote-images",
+        });
   const gatewaySync = createGatewaySyncTask({
     enabled: supabaseSync !== null,
     run: (now, runOptions) => {
       if (supabaseSync === null) throw new Error("Gateway sync is not configured");
       return runGatewaySync(
-        { remote: supabaseSync, local: createPostgresGatewayLocal(persistence, { documentStore }) },
+        {
+          remote: supabaseSync,
+          local: createPostgresGatewayLocal(persistence, { documentStore, quoteImageStore }),
+        },
         now,
         runOptions,
       );

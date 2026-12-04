@@ -1,4 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -14,8 +15,10 @@ import {
   type StaffRequestFormOperations,
 } from "../../packages/backend-core/src/index.js";
 import {
+  createEncryptedFileStore,
   createGatewayConversionSweep,
   createPostgresGatewayLocal,
+  createPostgresStaffQuoteImageOperations,
   createPostgresPersistence,
   createPostgresRequestFormRepository,
   createPostgresStaffQuoteOperations,
@@ -963,6 +966,121 @@ describe.sequential("gateway events, push queue and status (0011)", () => {
       }
     } finally {
       await worker.end();
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Quote pictures (0019): PROPOSAL pictures travel with the snapshot, REFERENCE ones never do
+// ---------------------------------------------------------------------------------------------------
+
+const PNG_PICTURE = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+const remoteFileIds = async (token: string): Promise<string[]> =>
+  (
+    await supabase.query<{ id: string }>(
+      `SELECT file.id::text AS id
+         FROM published_files AS file
+         JOIN public_document_files AS link ON link.file_id = file.id
+        WHERE link.token_hash = decode($1, 'hex')
+        ORDER BY file.id`,
+      [hashHex(token)],
+    )
+  ).rows.map((row) => row.id);
+
+describe.sequential("quote pictures on the website (0019)", () => {
+  it("pushes the PROPOSAL pictures of the snapshot, never a REFERENCE print, and follows changes and removal", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "travelos-gateway-images-"));
+    try {
+      const fileStore = createEncryptedFileStore({ directory, key: Buffer.alloc(32, 9) });
+      const images = createPostgresStaffQuoteImageOperations(adminPersistence, {
+        sessionResolver,
+        fileStore,
+      });
+      const leadId = await seedLead("Cliente Imagens");
+      const quote = await quotes.createQuote(editorCookie, asOpaqueId(leadId), {
+        destination: "Porto",
+        startDate: "2027-05-01",
+        endDate: "2027-05-03",
+      });
+      const quoteId = quote.id as OpaqueId;
+      const withLine = await quotes.addLine(editorCookie, quoteId, {
+        section: "BASE",
+        line: { category: "ACCOMMODATION", service: "Hotel Porto", pvpMinor: 90000n },
+      });
+      const upload = async (purpose: "REFERENCE" | "PROPOSAL", extra: Record<string, unknown>) => {
+        const created = await images.uploadImage(editorCookie, quoteId, {
+          mime: "image/png",
+          bytes: PNG_PICTURE,
+        });
+        if (created === null) throw new Error("quote disappeared");
+        if (purpose === "REFERENCE") return created;
+        return images.updateImage(editorCookie, quoteId, asOpaqueId(created.id), {
+          expectedLockVersion: created.lockVersion,
+          patch: { purpose, ...extra },
+        });
+      };
+      const cover = await upload("PROPOSAL", { isCover: true, caption: "Capa" });
+      const internal = await upload("REFERENCE", {});
+      const internalPatch = await images.updateImage(
+        editorCookie,
+        quoteId,
+        asOpaqueId(internal.id),
+        {
+          expectedLockVersion: internal.lockVersion,
+          patch: { caption: "SEGREDO print interno" },
+        },
+      );
+      const sent = await quotes.sendQuote(editorCookie, quoteId, {
+        expectedLockVersion: withLine.quote.lockVersion,
+        expiresAt: null,
+      });
+      const local = createPostgresGatewayLocal(localPersistence, { quoteImageStore: fileStore });
+
+      await runGatewaySync({ remote, local }, nextNow());
+      expect(await remoteFileIds(sent.token)).toEqual([cover.id]);
+      const stored = await supabase.query<{ mime: string; bytes: Buffer }>(
+        `SELECT mime, bytes FROM published_files WHERE id = $1::uuid`,
+        [cover.id],
+      );
+      expect(stored.rows[0]?.mime).toBe("image/png");
+      expect(Buffer.from(stored.rows[0]?.bytes ?? []).equals(PNG_PICTURE)).toBe(true);
+      const published = await supabase.query<{ payload: unknown }>(
+        `SELECT payload FROM public_documents WHERE token_hash = decode($1, 'hex')`,
+        [hashHex(sent.token)],
+      );
+      expect(JSON.stringify(published.rows[0]?.payload)).not.toContain("SEGREDO");
+      expect(JSON.stringify(published.rows[0]?.payload)).not.toContain(internal.id);
+      // Nothing of the internal print reached the website, under any table.
+      expect(
+        (await supabase.query(`SELECT 1 FROM published_files WHERE id = $1::uuid`, [internal.id]))
+          .rowCount,
+      ).toBe(0);
+
+      // A picture marked for the proposal after the send is not in the frozen snapshot: it is not pushed.
+      await images.updateImage(editorCookie, quoteId, asOpaqueId(internal.id), {
+        expectedLockVersion: internalPatch.lockVersion,
+        patch: { purpose: "PROPOSAL" },
+      });
+      await runGatewaySync({ remote, local }, nextNow());
+      expect(await remoteFileIds(sent.token)).toEqual([cover.id]);
+
+      // Taking the cover out of the proposal re-pushes: the website copy goes.
+      await images.updateImage(editorCookie, quoteId, asOpaqueId(cover.id), {
+        expectedLockVersion: cover.lockVersion,
+        patch: { purpose: "REFERENCE", isCover: false },
+      });
+      await runGatewaySync({ remote, local }, nextNow());
+      expect(await remoteFileIds(sent.token)).toEqual([]);
+      expect(
+        (await supabase.query(`SELECT 1 FROM published_files WHERE id = $1::uuid`, [cover.id]))
+          .rowCount,
+      ).toBe(0);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
     }
   });
 });

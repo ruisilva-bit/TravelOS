@@ -73,6 +73,10 @@
     {
       "file": "0018_quote_catalog_templates.cjs",
       "sha256": "fca7c8c6c7aae0cf563ded1b9ac676cdc50cd4e88c17556d88e2bc0b7468ce19"
+    },
+    {
+      "file": "0019_quote_images.cjs",
+      "sha256": "d885f135249298222ed9b7d6328c2fe276a0df63a023bd7d071360b57012cb02"
     }
   ]
 }

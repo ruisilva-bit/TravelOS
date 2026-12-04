@@ -45,6 +45,7 @@ const quoteRecord = (overrides: Partial<QuoteRecord> = {}): QuoteRecord => ({
   leadId,
   number: "ORC-2026-0001",
   title: "Lisboa · Marta Quintela",
+  proposalTitle: null,
   destination: "Lisboa",
   startDate: "2027-03-10",
   endDate: "2027-03-17",

@@ -88,3 +88,10 @@ export {
   createPostgresStaffQuoteOperations,
   type PostgresStaffQuoteDependencies,
 } from "./quotes/staff-quote-operations.js";
+export {
+  createPostgresPublicQuoteImageOperations,
+  createPostgresStaffQuoteImageOperations,
+  createQuoteImageCopier,
+  type PostgresStaffQuoteImageOptions,
+} from "./quotes/staff-quote-image-operations.js";
+export { createPostgresQuoteImageRepository } from "./quotes/quote-image-repository.js";

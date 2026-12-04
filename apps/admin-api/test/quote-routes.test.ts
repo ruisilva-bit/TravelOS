@@ -32,6 +32,7 @@ const quoteRecord = () => ({
   leadId: asOpaqueId(leadId),
   number: "ORC-2026-0001",
   title: "Açores",
+  proposalTitle: null,
   destination: "Açores",
   startDate: "2027-05-01",
   endDate: "2027-05-08",

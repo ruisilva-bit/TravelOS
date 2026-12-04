@@ -147,3 +147,54 @@ describe("payment block", () => {
     );
   });
 });
+
+describe("quote pictures", () => {
+  const COVER = "0198c9a0-0000-7000-8000-000000000001";
+  const ROOM = "0198c9a0-0000-7000-8000-000000000002";
+  const withPictures = () => {
+    const payload = sampleProposal();
+    return {
+      ...payload,
+      quote: { ...payload.quote, coverImage: { imageId: COVER, caption: "Capa" } },
+      accommodations: payload.accommodations.map((stay, index) =>
+        index === 0
+          ? { ...stay, images: [{ imageId: ROOM, caption: "Quarto <b>duplo</b>" }] }
+          : stay,
+      ),
+    };
+  };
+
+  it("the public page draws them through the injected URL builder, escaped", () => {
+    const html = renderProposalBody(
+      view({
+        payload: withPictures(),
+        imageUrl: (id) => `https://fn.test/download?file=${id}&inline=1`,
+      }),
+    );
+    expect(html).toContain(`<img src="https://fn.test/download?file=${COVER}&amp;inline=1"`);
+    expect(html).toContain(`file=${ROOM}&amp;inline=1`);
+    expect(html).toContain("Quarto &lt;b&gt;duplo&lt;/b&gt;");
+    expect(html).not.toContain("<b>duplo</b>");
+  });
+
+  it("the LAN page uses /v/<token>/images/<id> by default, and leaves them out without a token", () => {
+    const token = "a".repeat(43);
+    const lan = renderProposalBody(view({ payload: withPictures(), mode: "lan", token }));
+    expect(lan).toContain(`src="/v/${token}/images/${COVER}"`);
+    expect(lan).toContain(`/v/${token}/images/${ROOM}`);
+    const none = renderProposalBody(view({ payload: withPictures(), mode: "lan", token: "" }));
+    expect(none).not.toContain("/images/");
+  });
+
+  it("never puts a malformed id into a URL", () => {
+    const payload = withPictures();
+    const bad = {
+      ...payload,
+      quote: { ...payload.quote, coverImage: { imageId: '"><x', caption: null } },
+    };
+    const html = renderProposalBody(view({ payload: bad, imageUrl: (id) => `/x/${id}` }));
+    expect(html).not.toContain('/x/"');
+    expect(html).not.toContain("><x");
+    expect(html).toContain(`/x/${ROOM}`);
+  });
+});

@@ -16,6 +16,9 @@ export const attachmentDisposition = (filename: string): string => {
   return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
 };
 
+/** Picture types of the proposal snapshot: the only files that may be shown inline (never PDFs or others). */
+const INLINE_IMAGE_MIMES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/webp"]);
+
 export const handleDownload = async (req: Request, deps: ExchangeDeps): Promise<Response> => {
   const ctx = corsContext(req, deps, "public");
   if (req.method !== "GET") return jsonResponse(ctx, 405, { error: "method_not_allowed" });
@@ -32,12 +35,15 @@ export const handleDownload = async (req: Request, deps: ExchangeDeps): Promise<
   const file = await deps.db.getPublishedFile(tokenHash, fileId);
   if (file === null) return notFoundResponse(ctx);
 
+  // A proposal picture is asked with inline=1 (an <img> on the proposal page) and is shown, with its own type and
+  // nosniff (baseHeaders). Anything else, or an image asked without inline=1, stays an attachment.
+  const inline = url.searchParams.get("inline") === "1" && INLINE_IMAGE_MIMES.has(file.mime);
   return new Response(file.bytes as Uint8Array<ArrayBuffer>, {
     status: 200,
     headers: {
       ...baseHeaders(ctx),
       "content-type": file.mime,
-      "content-disposition": attachmentDisposition(file.filename),
+      "content-disposition": inline ? "inline" : attachmentDisposition(file.filename),
     },
   });
 };

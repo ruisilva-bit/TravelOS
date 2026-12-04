@@ -375,6 +375,47 @@ describe("gateway sync push", () => {
     expect(documents.has(HASH)).toBe(false);
   });
 
+  it("plans the pictures of the snapshot as files, and accepts the picture references in the payload", () => {
+    const imageId = "0198c9a0-0000-7000-8000-000000000001";
+    const file = {
+      id: imageId,
+      filename: `${imageId}.png`,
+      mime: "image/png",
+      bytes: new Uint8Array([1]),
+    };
+    const payload = {
+      schemaVersion: 1,
+      quote: { number: "ORC-1", coverImage: { imageId, caption: null } },
+      accommodations: [{ service: "Hotel", images: [{ imageId, caption: "Quarto" }] }],
+    };
+    const [action] = planQuotePush(
+      [quoteRow({ payload, images: [file] })],
+      Date.parse("2026-12-01T00:00:00.000Z"),
+    );
+    expect(action).toMatchObject({ type: "PUT_DOCUMENT", document: { files: [file] } });
+    // A null cover is a normal snapshot.
+    expect(() =>
+      planQuotePush(
+        [quoteRow({ payload: { schemaVersion: 1, quote: { coverImage: null } } })],
+        Date.parse("2026-12-01T00:00:00.000Z"),
+      ),
+    ).not.toThrow();
+    // Any other key next to a picture reference is refused, not trimmed.
+    expect(() =>
+      planQuotePush(
+        [
+          quoteRow({
+            payload: {
+              schemaVersion: 1,
+              quote: { coverImage: { imageId, caption: null, path: "/x" } },
+            },
+          }),
+        ],
+        Date.parse("2026-12-01T00:00:00.000Z"),
+      ),
+    ).toThrow();
+  });
+
   it("plans: expired link, closed quote and superseded version", () => {
     const now = Date.parse("2026-12-31T00:00:00.000Z");
     // An expired link keeps a stub with its own expiry, so the customer is told when it expired.

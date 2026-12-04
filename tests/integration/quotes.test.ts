@@ -231,7 +231,7 @@ describe.sequential("quotes schema, functions and privileges (0004)", () => {
       await queryErrorCode(() =>
         queryAs(
           ADMIN,
-          `SELECT sales.update_quote(${agency}::uuid, NULL, 0, 'x', NULL, NULL, NULL, 1, 0, ${today}, NULL, 1500, 2000, 3000, 45, NULL, NULL, NULL, ARRAY[]::text[])`,
+          `SELECT sales.update_quote(${agency}::uuid, NULL, 0, 'x', NULL, NULL, NULL, 1, 0, ${today}, NULL, 1500, 2000, 3000, 45, NULL, NULL, NULL, ARRAY[]::text[], NULL)`,
         ),
       ),
     ).toBe("22023");
@@ -255,7 +255,7 @@ describe.sequential("quotes schema, functions and privileges (0004)", () => {
     const quoteId = await seedQuote({ customerId: customerA, leadId: leadA });
     const update = (version: number, title = "Lisboa para Funchal 2") =>
       callText(
-        `sales.update_quote(${agency}::uuid, '${quoteId}'::uuid, ${version}, ${sqlLiteral(title)}, 'Funchal', '2027-03-10', '2027-03-17', 2, 0, ${today} + 30, 248000, 1500, 2000, 3000, 45, NULL, NULL, NULL, ARRAY['Gorjetas']::text[])`,
+        `sales.update_quote(${agency}::uuid, '${quoteId}'::uuid, ${version}, ${sqlLiteral(title)}, 'Funchal', '2027-03-10', '2027-03-17', 2, 0, ${today} + 30, 248000, 1500, 2000, 3000, 45, NULL, NULL, NULL, ARRAY['Gorjetas']::text[], NULL)`,
       );
     expect(await update(7)).toBe("STALE");
     expect(await update(0)).toBe("UPDATED");

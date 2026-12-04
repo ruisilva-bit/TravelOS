@@ -139,12 +139,16 @@ export const createEncryptedFileStore = (options: EncryptedFileStoreOptions): Do
 export const openEncryptedFileStore = async (options: {
   readonly readKey: () => Promise<Uint8Array>;
   readonly directory?: string | undefined;
+  /** A fixed sub-folder of the directory (for example `quote-images`); a separate store, same key. */
+  readonly subdirectory?: string | undefined;
 }): Promise<DocumentFileStore | null> => {
   try {
     const key = parseDocumentKey(await options.readKey());
     const configured = options.directory;
-    const directory =
+    const base =
       configured !== undefined && configured.length > 0 ? configured : DEFAULT_DOCUMENTS_DIRECTORY;
+    const directory =
+      options.subdirectory === undefined ? base : path.join(base, options.subdirectory);
     return createEncryptedFileStore({ directory, key });
   } catch {
     return null;

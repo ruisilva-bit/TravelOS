@@ -72,6 +72,10 @@ section.sec{padding:3.2rem 0 0}
 .grid dd{margin:.1rem 0 0;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
 .desc{color:var(--mute);overflow-wrap:anywhere;white-space:pre-line}
 .stays{display:grid;gap:1rem}
+.gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(9rem,1fr));gap:.5rem;margin:.8rem 0}
+.gal figure{margin:0}
+.gal img{width:100%;height:7rem;object-fit:cover;border-radius:10px;display:block}
+.gal figcaption{font-size:.8rem;color:var(--ink3);margin-top:.2rem}
 .timeline{list-style:none;margin:0;padding:0 0 0 0;position:relative}
 .timeline::before{content:"";position:absolute;left:1.35rem;top:1rem;bottom:1rem;width:2px;background:var(--sand2)}
 .timeline li{position:relative;display:grid;grid-template-columns:2.8rem 1fr;gap:1rem;margin-bottom:.9rem}

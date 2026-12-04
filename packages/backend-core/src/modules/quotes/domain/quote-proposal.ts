@@ -13,6 +13,7 @@ import {
 } from "./quote-calculations.js";
 import type { QuoteLineRecord, QuoteRecord } from "./quote-model.js";
 import type { AgencyContactProfile } from "../../agency-profile/domain/agency-profile.js";
+import { proposalImageRef, type ProposalImageRef, type QuoteImageRecord } from "./quote-image.js";
 
 export interface CustomerMoneyV1 {
   readonly minorUnits: string;
@@ -34,6 +35,8 @@ export interface QuoteProposalV1 {
     readonly destination: string | null;
     readonly intro: string | null;
     readonly heroImageUrl: string | null;
+    /** The cover picture (a PROPOSAL picture marked as cover), or null. */
+    readonly coverImage: ProposalImageRef | null;
     readonly startDate: string | null;
     readonly endDate: string | null;
     readonly nights: number | null;
@@ -70,6 +73,7 @@ export interface QuoteProposalV1 {
     readonly nights: number | null;
     readonly imageUrl: string | null;
     readonly description: string | null;
+    readonly images: readonly ProposalImageRef[];
   }[];
   readonly otherServices: readonly {
     readonly category: string;
@@ -77,6 +81,7 @@ export interface QuoteProposalV1 {
     readonly description: string | null;
     readonly startDate: string | null;
     readonly imageUrl: string | null;
+    readonly images: readonly ProposalImageRef[];
   }[];
   readonly days: readonly {
     readonly dayIndex: number;
@@ -191,12 +196,23 @@ export const buildQuoteProposalV1 = (input: {
   readonly lines: readonly QuoteLineRecord[];
   readonly days: readonly EffectiveQuoteDay[];
   readonly totals?: QuoteTotals;
+  /** Pictures of the quote. Only PROPOSAL pictures are ever copied; REFERENCE ones stay internal. */
+  readonly images?: readonly QuoteImageRecord[];
 }): QuoteProposalV1 => {
   const { quote, lines } = input;
   const totals =
     input.totals ?? quoteTotals(toCalcHeader(quote), lines.map(toCalcLine), quote.validUntil);
   const currency = quote.currencyCode;
   const visible = visibleBase(lines);
+  const visibleIds = new Set<string>(visible.map((line) => line.id));
+  const proposalImages = (input.images ?? [])
+    .filter((image) => image.purpose === "PROPOSAL")
+    .sort((left, right) => left.position - right.position);
+  const coverImage = proposalImages.find((image) => image.isCover) ?? null;
+  const imagesOfLine = (lineId: string): ProposalImageRef[] =>
+    proposalImages
+      .filter((image) => image.lineId === lineId && visibleIds.has(lineId) && !image.isCover)
+      .map(proposalImageRef);
   const flights = visible.filter((line) => line.category === "FLIGHT");
   const directions = flightDirections(flights);
   const included = includedItems(lines.map(toCalcLine));
@@ -207,10 +223,11 @@ export const buildQuoteProposalV1 = (input: {
     agency: { ...input.agency },
     quote: {
       number: quote.number,
-      title: quote.title,
+      title: quote.proposalTitle ?? quote.title,
       destination: quote.destination,
       intro: quote.intro,
       heroImageUrl: quote.heroImageUrl,
+      coverImage: coverImage === null ? null : proposalImageRef(coverImage),
       startDate: quote.startDate,
       endDate: quote.endDate,
       nights: nightsBetween(quote.startDate, quote.endDate),
@@ -249,6 +266,7 @@ export const buildQuoteProposalV1 = (input: {
         nights: nightsBetween(line.startDate, line.endDate),
         imageUrl: line.imageUrl,
         description: line.description,
+        images: imagesOfLine(line.id),
       })),
     otherServices: visible
       .filter((line) => line.category !== "FLIGHT" && line.category !== "ACCOMMODATION")
@@ -258,6 +276,7 @@ export const buildQuoteProposalV1 = (input: {
         description: line.description,
         startDate: line.startDate,
         imageUrl: line.imageUrl,
+        images: imagesOfLine(line.id),
       })),
     days: input.days.map((day) => ({
       dayIndex: day.dayIndex,

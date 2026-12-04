@@ -169,6 +169,11 @@ import {
   AdminQuoteSaveTemplateV1RequestSchema,
   AdminQuoteTemplateArchivedV1ResponseSchema,
   AdminQuoteTemplateListV1ResponseSchema,
+  AdminQuoteImageListV1ResponseSchema,
+  AdminQuoteImagePatchV1RequestSchema,
+  AdminQuoteImageV1Schema,
+  type AdminQuoteImagePatchV1Request,
+  type AdminQuoteImageV1,
   AdminQuoteTemplateV1ResponseSchema,
   type AdminQuoteTemplateListV1Response,
   type AdminQuoteTemplateV1Response,
@@ -1160,6 +1165,74 @@ export const revokeAdminQuoteShareLink = async (shareLinkId: string): Promise<vo
     noBody,
     AdminQuoteRevokedV1ResponseSchema,
   );
+};
+
+/** Pictures of a quote (prints and proposal photos). PNG, JPEG or WEBP, at most 10 MB, at most 60 per quote. */
+export const listAdminQuoteImages = async (
+  quoteId: string,
+): Promise<readonly AdminQuoteImageV1[]> =>
+  (await getJson(quoteIdPath(quoteId, "/images"), AdminQuoteImageListV1ResponseSchema)).images;
+
+/** The URL of the picture bytes (same origin, staff cookie), for an <img> or a large view. */
+export const adminQuoteImageContentUrl = (quoteId: string, imageId: string): string => {
+  const parsed = AdminOpaqueIdSchema.safeParse(imageId);
+  if (!parsed.success) throw new AdminApiError("INVALID_REQUEST");
+  return quoteIdPath(quoteId, `/images/${encodeURIComponent(parsed.data)}/content`);
+};
+
+/** Uploads one picture as the raw request body (a pasted print is a File too). New pictures are REFERENCE. */
+export const uploadAdminQuoteImage = async (
+  quoteId: string,
+  file: Blob,
+): Promise<AdminQuoteImageV1> => {
+  let response: Response;
+  try {
+    response = await fetch(quoteIdPath(quoteId, "/images"), {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { accept: "application/json", "content-type": file.type },
+      body: file,
+    });
+  } catch {
+    throw new AdminApiError("NETWORK_FAILURE");
+  }
+  if (!response.ok) throw await errorForResponse(response);
+  const parsed = AdminQuoteImageV1Schema.safeParse(await response.json().catch(() => null));
+  if (!parsed.success) throw new AdminApiError("INVALID_RESPONSE", response.status);
+  return parsed.data;
+};
+
+/** Changes purpose, line, cover, caption or position. Absent fields keep their value; the lock version guards it. */
+export const updateAdminQuoteImage = (
+  quoteId: string,
+  imageId: string,
+  input: AdminQuoteImagePatchV1Request,
+): Promise<AdminQuoteImageV1> =>
+  sendJson(
+    quoteIdPath(quoteId, `/images/${encodeURIComponent(AdminOpaqueIdSchema.parse(imageId))}`),
+    "PATCH",
+    input,
+    AdminQuoteImagePatchV1RequestSchema,
+    AdminQuoteImageV1Schema,
+  );
+
+export const deleteAdminQuoteImage = async (quoteId: string, imageId: string): Promise<void> => {
+  let response: Response;
+  try {
+    response = await fetch(
+      quoteIdPath(quoteId, `/images/${encodeURIComponent(AdminOpaqueIdSchema.parse(imageId))}`),
+      {
+        method: "DELETE",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { accept: "application/json" },
+      },
+    );
+  } catch {
+    throw new AdminApiError("NETWORK_FAILURE");
+  }
+  if (!response.ok) throw await errorForResponse(response);
 };
 
 export const convertAdminQuoteToTrip = (quoteId: string): Promise<{ readonly tripId: string }> =>

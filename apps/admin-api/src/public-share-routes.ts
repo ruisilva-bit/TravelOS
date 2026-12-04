@@ -1,4 +1,8 @@
-import type { PublicQuoteOperations, PublicShareOperations } from "@travelos/backend-core";
+import type {
+  PublicQuoteImageOperations,
+  PublicQuoteOperations,
+  PublicShareOperations,
+} from "@travelos/backend-core";
 import { QuoteProposalV1Schema } from "@travelos/contracts/admin";
 
 import { renderProposalPage } from "./proposal-page-renderer.js";
@@ -22,7 +26,7 @@ interface IncomingHttpRequest {
 interface OutgoingHttpResponse {
   status(statusCode: number): OutgoingHttpResponse;
   setHeader(name: string, value: string | readonly string[]): void;
-  end(body?: string): void;
+  end(body?: string | Uint8Array): void;
 }
 
 type Next = (error?: unknown) => void;
@@ -41,6 +45,8 @@ export interface PublicShareRouteOptions {
   readonly rateLimiter: StaffInvitationRateLimiter;
   /** Token-only quote reads and acceptance; a `/v/:token` that is not a trip falls through to this. */
   readonly quoteOperations?: PublicQuoteOperations;
+  /** Token-only reads of PROPOSAL pictures named by the link's snapshot, `/v/:token/images/:imageId`. */
+  readonly quoteImageOperations?: PublicQuoteImageOperations;
   /** Canonical admin origin; the public accept form must come from here. Absent means no accept. */
   readonly canonicalOrigin?: string;
 }
@@ -58,9 +64,9 @@ export const PUBLIC_SHARE_HEADERS: Readonly<Record<string, string>> = Object.fre
     "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 });
 
-/** Proposal pages: the form posts back to the same origin, and images may come from any https host. */
+/** Proposal pages: the form posts back to the same origin, and images may come from any https host or this origin. */
 export const PROPOSAL_CONTENT_SECURITY_POLICY =
-  "default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+  "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' https: data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 const ACCEPT_BODY_LIMIT_BYTES = 2_048;
 
@@ -76,6 +82,8 @@ export const isPublicShareAcceptPath = (url: string | undefined): boolean =>
 
 const SHARE_PATH = /^\/v\/([A-Za-z0-9_-]{43})$/u;
 const ACCEPT_PATH = /^\/v\/([A-Za-z0-9_-]{43})\/accept$/u;
+const IMAGE_PATH =
+  /^\/v\/([A-Za-z0-9_-]{43})\/images\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/u;
 
 const respond = (
   response: OutgoingHttpResponse,
@@ -177,6 +185,11 @@ export const registerPublicShareRoutes = (
       return;
     }
 
+    const imageMatch = request.method === "GET" ? IMAGE_PATH.exec(rawPath) : null;
+    if (imageMatch !== null && imageMatch[1] !== undefined && imageMatch[2] !== undefined) {
+      readImage(response, imageMatch[1], imageMatch[2], options);
+      return;
+    }
     const match = request.method === "GET" ? SHARE_PATH.exec(rawPath) : null;
     if (match === null || match[1] === undefined) {
       respond(response, 404, SHARE_NOT_FOUND_HTML);
@@ -189,6 +202,33 @@ export const registerPublicShareRoutes = (
       .then((snapshot) => respond(response, 200, renderSharePage(snapshot)))
       .catch(() => readProposal(response, token, flash, options));
   });
+};
+
+/** A PROPOSAL picture of the link's snapshot; anything else is the same 404 as an unknown link. */
+const readImage = (
+  response: OutgoingHttpResponse,
+  token: string,
+  imageId: string,
+  options: PublicShareRouteOptions,
+): void => {
+  if (options.quoteImageOperations === undefined) {
+    respond(response, 404, SHARE_NOT_FOUND_HTML);
+    return;
+  }
+  options.quoteImageOperations
+    .readPublicImage(token, imageId)
+    .then((image) => {
+      for (const [name, value] of Object.entries({
+        ...PUBLIC_SHARE_HEADERS,
+        "Content-Type": image.mime,
+        "Content-Length": String(image.bytes.length),
+        "Cache-Control": "private, no-cache",
+      })) {
+        response.setHeader(name, value);
+      }
+      response.status(200).end(image.bytes);
+    })
+    .catch(() => respond(response, 404, SHARE_NOT_FOUND_HTML));
 };
 
 const readProposal = (

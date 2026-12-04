@@ -238,6 +238,8 @@ export const registerAdminQuoteRoutes = (
             accepted: null,
             flash: null,
             today: preview.today,
+            // The staff preview reads the pictures through the staff route (same origin, cookie).
+            imageUrl: (imageId) => `/api/admin/quotes/${quoteId}/images/${imageId}/content`,
           }),
         ),
       );
