@@ -316,9 +316,9 @@ button {
 }
 
 .workspace-main {
-  width: min(100%, 1200px);
+  width: min(100%, 1600px);
   margin: 0 auto;
-  padding: var(--space-6) clamp(16px, 3vw, 32px) var(--space-12);
+  padding: var(--space-6) clamp(16px, 3vw, 48px) var(--space-12);
 }
 
 @media (max-width: 768px) {
