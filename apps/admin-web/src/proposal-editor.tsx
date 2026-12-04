@@ -6,7 +6,9 @@ import { ProposalCover } from "./proposal-cover.js";
 import { ProposalDays } from "./proposal-days.js";
 import { ProposalIncluded } from "./proposal-excluded.js";
 import { ProposalConditions, ProposalImages } from "./proposal-images-conditions.js";
-import { ProposalPreview, ProposalPreviewLink } from "./proposal-preview.js";
+import { moveLineToDay } from "./proposal-content.js";
+import { ProposalPdfButton, ProposalPreview, ProposalPreviewLink } from "./proposal-preview.js";
+import type { QuoteImages } from "./quote-gallery.js";
 import type { HeaderPatch, QuoteDetail, QuoteLine } from "./quote-format.js";
 import type { useQuoteEditor } from "./use-quote-editor.js";
 
@@ -25,6 +27,7 @@ export function ProposalEditor({
   detail,
   editable,
   run,
+  gallery,
   onPatchHeader,
   onPatchLine,
   onRevise,
@@ -32,12 +35,32 @@ export function ProposalEditor({
   readonly detail: QuoteDetail;
   readonly editable: boolean;
   readonly run: ReturnType<typeof useQuoteEditor>["run"];
+  readonly gallery: QuoteImages;
   readonly onPatchHeader: (patch: HeaderPatch) => void;
   readonly onPatchLine: (line: QuoteLine, patch: Partial<QuoteLine>) => void;
   readonly onRevise: () => void;
 }) {
   const [section, setSection] = useState<SectionId>("capa");
   const id = detail.quote.id;
+
+  /** Only the server can reset a day, and it resets all: reset, then put back the other edited days. */
+  const resetOneDay = async (dayIndex: number): Promise<void> => {
+    const before = detail.days;
+    const reset = await run((current) => resetAdminQuoteDays(id, current.quote.lockVersion));
+    if (reset === null) return;
+    for (const day of before) {
+      const suggested = reset.days.find((entry) => entry.dayIndex === day.dayIndex);
+      if (day.dayIndex === dayIndex || suggested === undefined) continue;
+      if (suggested.title === day.title && suggested.description === day.description) continue;
+      await run((current) =>
+        upsertAdminQuoteDay(id, day.dayIndex, {
+          expectedLockVersion: current.quote.lockVersion,
+          title: day.title,
+          description: day.description,
+        }),
+      );
+    }
+  };
   return (
     <div className="pe-layout">
       <div className="pe-edit">
@@ -65,7 +88,12 @@ export function ProposalEditor({
           />
           <div className="pe-panel">
             {section === "capa" ? (
-              <ProposalCover detail={detail} editable={editable} onPatchHeader={onPatchHeader} />
+              <ProposalCover
+                detail={detail}
+                editable={editable}
+                gallery={gallery}
+                onPatchHeader={onPatchHeader}
+              />
             ) : null}
             {section === "programa" ? (
               <ProposalDays
@@ -83,6 +111,10 @@ export function ProposalEditor({
                 onReset={() =>
                   void run((current) => resetAdminQuoteDays(id, current.quote.lockVersion))
                 }
+                onResetDay={(day) => void resetOneDay(day.dayIndex)}
+                onMoveLine={(line, from, to) =>
+                  onPatchLine(line, moveLineToDay(line, from.date, to.date))
+                }
               />
             ) : null}
             {section === "incluido" ? (
@@ -93,7 +125,12 @@ export function ProposalEditor({
               />
             ) : null}
             {section === "imagens" ? (
-              <ProposalImages detail={detail} editable={editable} onPatchLine={onPatchLine} />
+              <ProposalImages
+                detail={detail}
+                editable={editable}
+                gallery={gallery}
+                onPatchLine={onPatchLine}
+              />
             ) : null}
             {section === "condicoes" ? (
               <ProposalConditions
@@ -104,9 +141,13 @@ export function ProposalEditor({
             ) : null}
           </div>
         </div>
+        <ProposalPdfButton quoteId={id} />
         <ProposalPreviewLink quoteId={id} />
       </div>
-      <ProposalPreview quoteId={id} version={detail.quote.lockVersion} />
+      <ProposalPreview
+        quoteId={id}
+        version={`${detail.quote.lockVersion}:${gallery.images.map((image) => image.lockVersion).join(",")}`}
+      />
     </div>
   );
 }

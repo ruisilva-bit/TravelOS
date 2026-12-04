@@ -12,15 +12,19 @@ import {
   percentToBp,
 } from "./quote-format.js";
 import type { HeaderPatch, QuoteDetail, QuoteLine } from "./quote-format.js";
+import { ProposalGalleryPicker } from "./proposal-gallery-picker.js";
+import type { QuoteImages } from "./quote-gallery.js";
 
 /** Imagens: one optional photo per visible line, accommodation and activities first. */
 export function ProposalImages({
   detail,
   editable,
+  gallery,
   onPatchLine,
 }: {
   readonly detail: QuoteDetail;
   readonly editable: boolean;
+  readonly gallery: QuoteImages;
   readonly onPatchLine: (line: QuoteLine, patch: Partial<QuoteLine>) => void;
 }) {
   const lines = imageLines(detail.lines);
@@ -35,6 +39,15 @@ export function ProposalImages({
           <CategoryChip tone={categoryTone(line.category)}>
             {CATEGORY_LABELS[line.category]}
           </CategoryChip>
+          <ProposalGalleryPicker
+            quoteId={detail.quote.id}
+            label={`Imagens da galeria: ${line.service}`}
+            gallery={gallery.images}
+            selected={gallery.images.filter((image) => image.lineId === line.id)}
+            disabled={!editable}
+            onPick={(image) => void gallery.patch(image.id, { lineId: line.id })}
+            onRemove={(image) => void gallery.patch(image.id, { lineId: null })}
+          />
           <ImageUrlField
             label={`Imagem: ${line.service}`}
             value={line.imageUrl}

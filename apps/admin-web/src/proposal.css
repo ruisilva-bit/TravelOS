@@ -99,6 +99,7 @@
 }
 
 .pe-day {
+  min-width: 0;
   display: grid;
   gap: var(--space-2);
   padding: var(--space-3) 0;
@@ -107,7 +108,7 @@
 
 .pe-day__head {
   display: grid;
-  grid-template-columns: 6.5rem minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--space-3);
   align-items: start;
 }
@@ -133,8 +134,7 @@
 .pe-day__chips {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1);
-  padding-left: 7.25rem;
+  gap: var(--space-2);
 }
 
 .pe-day__form {
@@ -293,4 +293,66 @@
   .pe-day__chips {
     padding-left: 0;
   }
+}
+
+.pe-pdf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.pe-day--over {
+  outline: 2px dashed var(--action-primary);
+  outline-offset: 2px;
+}
+
+.pe-day__form {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.pe-day__chips li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  cursor: grab;
+}
+
+.pg {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.pg-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pg-thumb {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+}
+
+.pg-thumb img {
+  width: 6rem;
+  height: 4.5rem;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+}
+
+.pe-day__form > *,
+.pe-form,
+.pe-panel {
+  min-width: 0;
+}
+
+.pe-day__chips li > button {
+  white-space: nowrap;
 }

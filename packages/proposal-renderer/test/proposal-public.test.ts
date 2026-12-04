@@ -4,6 +4,7 @@ import {
   groupIban,
   PROPOSAL_TEXT,
   renderProposalBody,
+  renderProposalPage,
   renderProposalNotice,
   type ProposalPageView,
 } from "../src/index.js";
@@ -196,5 +197,33 @@ describe("quote pictures", () => {
     expect(html).not.toContain('/x/"');
     expect(html).not.toContain("><x");
     expect(html).toContain(`/x/${ROOM}`);
+  });
+});
+
+describe("print stylesheet", () => {
+  const printBlock = (html: string): string => {
+    const style = /<style>([\s\S]*?)<\/style>/u.exec(html)?.[1] ?? "";
+    const start = style.indexOf("@page");
+    return start < 0 ? "" : style.slice(start);
+  };
+
+  it("is an A4 document: no chrome, a page break per section, pictures that fit", () => {
+    const html = renderProposalPage(view({ state: "SENT" }));
+    const css = printBlock(html);
+    expect(css).toContain("@page{size:A4;");
+    expect(css).toMatch(/\.top,[^{]*\.accept form[^{]*\{display:none!important\}/u);
+    expect(css).toContain("section.sec{padding-top:1.2rem;break-before:page");
+    expect(css).toContain("max-height:9cm");
+    expect(css).not.toContain("http");
+  });
+
+  it("keeps the same print rules on the staff preview and the public page", () => {
+    expect(printBlock(renderProposalPage(view({ state: "PREVIEW" })))).toBe(
+      printBlock(renderProposalPage(view())),
+    );
+  });
+
+  it("print stylesheet snapshot", () => {
+    expect(printBlock(renderProposalPage(view()))).toMatchSnapshot();
   });
 });

@@ -24,6 +24,12 @@ export function QuoteDuplicateDialog({ quoteId, onClose, onAuthenticationRequire
     useCallback((message: string) => setError(message), []),
   );
 
+  const [copy, setCopy] = useState<{ id: string; skipped: number } | null>(null);
+  const open = (id: string): void => {
+    window.location.hash = `#/orcamentos/${encodeURIComponent(id)}`;
+    onClose();
+  };
+
   const duplicate = async (): Promise<void> => {
     if (other && selected === null) {
       setError("Escolha o pedido para onde copiar o orçamento.");
@@ -33,8 +39,13 @@ export function QuoteDuplicateDialog({ quoteId, onClose, onAuthenticationRequire
     setError(null);
     try {
       const copy = await duplicateAdminQuote(quoteId, other ? { leadId: selected } : {});
-      window.location.hash = `#/orcamentos/${encodeURIComponent(copy.quote.id)}`;
-      onClose();
+      const skipped = copy.imagesSkipped ?? 0;
+      if (skipped > 0) {
+        setCopy({ id: copy.quote.id, skipped });
+        setBusy(false);
+        return;
+      }
+      open(copy.quote.id);
     } catch (failure) {
       if (isAuthenticationRequired(failure)) onAuthenticationRequired();
       setError(crmErrorMessage(failure));
@@ -47,11 +58,18 @@ export function QuoteDuplicateDialog({ quoteId, onClose, onAuthenticationRequire
       open
       title="Duplicar orçamento"
       description="Cria um rascunho novo com as linhas, a proposta e as imagens. O original não muda."
-      confirmLabel="Duplicar"
+      confirmLabel={copy === null ? "Duplicar" : "Abrir a cópia"}
       busy={busy}
-      onClose={onClose}
-      onConfirm={() => void duplicate()}
+      onClose={copy === null ? onClose : () => open(copy.id)}
+      onConfirm={() => (copy === null ? void duplicate() : open(copy.id))}
     >
+      {copy === null ? null : (
+        <StateMessage role="status">
+          {copy.skipped === 1
+            ? "1 imagem não foi copiada."
+            : `${String(copy.skipped)} imagens não foram copiadas.`}
+        </StateMessage>
+      )}
       {error === null ? null : (
         <StateMessage tone="error" role="alert">
           {error}

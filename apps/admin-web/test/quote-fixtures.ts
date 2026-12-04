@@ -411,6 +411,10 @@ export class MockQuoteApi {
       this.dayOverrides.clear();
       return [200, this.bump()];
     }
+    if (method === "POST" && path === `${quotePath}/duplicate`)
+      return [201, { ...this.detail(), imagesSkipped: this.imagesSkipped }];
+    const imageResult = this.handleImages(method, path, quotePath, b);
+    if (imageResult !== null) return imageResult;
     if (method === "GET" && path === `${quotePath}/preview`)
       return [200, { html: "<p>Pré-visualização</p>" }];
     if (method === "POST" && path === `${quotePath}/send`) {
@@ -463,6 +467,62 @@ export class MockQuoteApi {
     if (method === "POST" && path.startsWith("/api/admin/quote-share-links/"))
       return [200, { revoked: true }];
     return [404, {}];
+  }
+
+  /** Pictures of the quote: list, upload (body is a Blob, so it arrives as undefined), patch, delete. */
+  images: Json[] = [];
+  imagesSkipped = 0;
+
+  addImage(over: Json = {}): Json {
+    const n = this.images.length + 1;
+    const image: Json = {
+      id: `019b0302-0000-7000-8000-${String(n).padStart(12, "0")}`,
+      quoteId: QUOTE_ID,
+      mime: "image/png",
+      sizeBytes: 2048,
+      width: 800,
+      height: 600,
+      purpose: "REFERENCE",
+      lineId: null,
+      isCover: false,
+      caption: null,
+      position: n - 1,
+      lockVersion: "1",
+      createdAt: "2026-11-28T09:00:00.000Z",
+      updatedAt: "2026-11-28T09:00:00.000Z",
+      ...over,
+    };
+    this.images.push(image);
+    return image;
+  }
+
+  private handleImages(
+    method: string,
+    path: string,
+    quotePath: string,
+    b: Json,
+  ): [number, unknown] | null {
+    if (path === `${quotePath}/images`) {
+      if (method === "GET") return [200, { images: this.images }];
+      if (method === "POST") return [201, this.addImage()];
+    }
+    const match = new RegExp(`^${quotePath}/images/([^/]+)(/content)?$`, "u").exec(path);
+    if (match === null) return null;
+    const image = this.images.find((entry) => entry["id"] === match[1]);
+    if (image === undefined) return [404, {}];
+    if (method === "GET" && match[2] !== undefined) return [200, {}];
+    if (method === "DELETE") {
+      this.images = this.images.filter((entry) => entry !== image);
+      return [204, null];
+    }
+    if (method === "PATCH") {
+      const { expectedLockVersion: _x, ...rest } = b;
+      if (rest["isCover"] === true) for (const other of this.images) other["isCover"] = false;
+      Object.assign(image, rest, { lockVersion: String(Number(image["lockVersion"]) + 1) });
+      if (image["purpose"] === "REFERENCE") image["isCover"] = false;
+      return [200, image];
+    }
+    return null;
   }
 
   /** A new line added on the server side (catalog tests); returns the new detail. */

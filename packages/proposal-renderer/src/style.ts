@@ -126,13 +126,28 @@ section.sec{padding:3.2rem 0 0}
 .foot strong{color:#f4ecdd;font-family:var(--serif);font-weight:500;font-size:1.05rem}
 .err{font-weight:600}
 .page-pad{padding-bottom:0}
+@page{size:A4;margin:14mm 12mm}
 @media print{
-body{background:#fff;font-size:11pt}.top,.accept form,.accept.act,.banner.bad,.hint,.noprint{display:none!important}
-.hero{min-height:12rem;box-shadow:none;break-inside:avoid;color:#000;background:#fff;border:1px solid #999}
-.hero.img::after,.hero.noimg::before{display:none}.hero h1,.hero p.lead{color:#000}.hero .eyebrow{color:#555}
-.hero img{display:none}.facts{margin:1rem 0 0}.card,.total,.timeline li{break-inside:avoid;box-shadow:none}
-.total{background:#fff;color:#000;border:1px solid #999}.total .big,.total p{color:#000}.total::after{display:none}
-.foot{background:#fff;color:#444;border-top:1px solid #999}.foot strong{color:#000}
-section.sec{padding-top:1.4rem}
+html{scroll-behavior:auto}
+body{background:#fff;font-size:10.5pt;line-height:1.45;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.top,.accept form,.accept.act,.banner.bad,.hint,.noprint,#alteracoes,#aceitar,button{display:none!important}
+.wrap{max-width:none;padding:0}
+.hero{min-height:11rem;margin:0;box-shadow:none;border-radius:12px;break-inside:avoid;color:#000;background:#fff;border:1px solid #999}
+.hero.img{min-height:16rem;color:#fff;background:var(--ink)}.hero.img::after{display:block}
+.hero.noimg::before{display:none}.hero.noimg h1,.hero.noimg p.lead{color:#000}.hero.noimg .eyebrow{color:#555}
+.hero img{display:block;max-width:100%}
+.hero .in{padding:2.4rem 1.2rem 1.6rem}
+.facts{margin:.8rem 0 0;box-shadow:none;break-inside:avoid}
+section.sec{padding-top:1.2rem;break-before:page;break-inside:auto}
+section.sec#resumo{break-before:auto}
+.sec-head{break-after:avoid}
+.card,.total,.timeline li,.flight,.stay,.svc .card,.opt,.inex>div,.cond,.gal figure{break-inside:avoid;box-shadow:none}
+.stay .ph,.svc img,.gal img{max-width:100%;max-height:9cm}
+.gal{grid-template-columns:repeat(3,1fr)}
+img{max-width:100%;height:auto;break-inside:avoid}
+.total{background:#fff;color:#000;border:1px solid #999}.total .big,.total p,.total .eyebrow{color:#000}.total::after{display:none}
+.timeline::before{display:none}.timeline .n{box-shadow:none}
+.foot{margin-top:1.4rem;background:#fff;color:#444;border-top:1px solid #999;break-inside:avoid}.foot strong{color:#000}
+a{text-decoration:none}
 }
 `;

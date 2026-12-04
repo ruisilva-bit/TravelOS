@@ -1217,11 +1217,19 @@ export const updateAdminQuoteImage = (
     AdminQuoteImageV1Schema,
   );
 
-export const deleteAdminQuoteImage = async (quoteId: string, imageId: string): Promise<void> => {
+export const deleteAdminQuoteImage = async (
+  quoteId: string,
+  imageId: string,
+  expectedLockVersion?: string,
+): Promise<void> => {
   let response: Response;
   try {
     response = await fetch(
-      quoteIdPath(quoteId, `/images/${encodeURIComponent(AdminOpaqueIdSchema.parse(imageId))}`),
+      `${quoteIdPath(quoteId, `/images/${encodeURIComponent(AdminOpaqueIdSchema.parse(imageId))}`)}${
+        expectedLockVersion === undefined
+          ? ""
+          : `?${new URLSearchParams({ expectedLockVersion }).toString()}`
+      }`,
       {
         method: "DELETE",
         credentials: "same-origin",

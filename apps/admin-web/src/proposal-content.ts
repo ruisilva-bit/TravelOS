@@ -110,3 +110,21 @@ export const imageLines = (lines: readonly QuoteLine[]): QuoteLine[] => {
 
 export const lineLabel = (line: QuoteLine): string =>
   `${CATEGORY_LABELS[line.category]}: ${line.service}`;
+
+/**
+ * Date changes that move a day-programme service from `from` to `to`. A chip shown only because
+ * the service ends that day moves the end date; every other chip moves the start (a one-day
+ * service moves whole, a longer one keeps its end unless that would come before the start).
+ */
+export const moveLineToDay = (
+  line: QuoteLine,
+  from: string,
+  to: string,
+): Pick<QuoteLine, "startDate" | "endDate"> => {
+  const start = line.startDate ?? from;
+  const end = line.endDate ?? start;
+  if (from === end && from !== start)
+    return { startDate: line.startDate, endDate: to < start ? start : to };
+  if (start === end) return { startDate: to, endDate: to };
+  return { startDate: to, endDate: end < to ? to : end };
+};

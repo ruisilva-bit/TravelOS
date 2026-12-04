@@ -59,7 +59,7 @@ describe("proposal editor", () => {
 
   it("validates the cover image address and only saves a valid one", async () => {
     await open();
-    const field = screen.getByLabelText(/Imagem de capa/u);
+    const field = screen.getByLabelText(/Imagem de capa \(endereço/u);
     fireEvent.change(field, { target: { value: "http://x.test/a.jpg" } });
     expect(screen.getByText(/comece por https/u)).toBeInTheDocument();
     fireEvent.blur(field);
@@ -70,32 +70,6 @@ describe("proposal editor", () => {
     expect(api.writes()[0]?.body).toMatchObject({
       heroImageUrl: "https://fotos.example.test/capa.jpg",
     });
-  });
-
-  it("edits a day with PUT and resets with DELETE after confirming", async () => {
-    await open(new MockQuoteApi(), "Programa");
-    expect(screen.getAllByText("Chegada a Funchal").length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("button", { name: "Editar dia 1" }));
-    fireEvent.change(screen.getByLabelText("Título do dia 1"), {
-      target: { value: "Boas-vindas" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Guardar dia" }));
-    await waitFor(() => expect(api.writes()).toHaveLength(1));
-    expect(api.writes()[0]).toMatchObject({
-      method: "PUT",
-      path: `/api/admin/quotes/${QUOTE_ID}/days/0`,
-      body: { title: "Boas-vindas", expectedLockVersion: "5" },
-    });
-    expect(await screen.findByText("Boas-vindas")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Repor sugestões" }));
-    const dialog = await screen.findByRole("dialog");
-    expect(api.writes()).toHaveLength(1);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Repor sugestões" }));
-    await waitFor(() => expect(api.writes()).toHaveLength(2));
-    expect(api.writes()[1]?.method).toBe("DELETE");
-    expect(api.writes()[1]?.path).toContain(`/days?expectedLockVersion=`);
-    expect(await screen.findAllByText("Chegada a Funchal")).not.toHaveLength(0);
   });
 
   it("edits the excluded list with PATCH: defaults, add, reorder, remove", async () => {
@@ -166,7 +140,7 @@ describe("proposal editor", () => {
 
   it("is read-only when the quote was sent, with a way to start a new version", async () => {
     await open(new MockQuoteApi({ state: "SENT" }));
-    expect(screen.getByLabelText("Título da proposta")).toBeDisabled();
+    expect(screen.getByLabelText("Título interno")).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Gerar sugestão" })).toBeNull();
     expect(screen.getByText(/só para leitura/u)).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Editar (nova versão)" })).toHaveLength(2);

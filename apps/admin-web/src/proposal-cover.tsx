@@ -5,15 +5,19 @@ import { INTRO_MAX_LENGTH, suggestIntro } from "./proposal-content.js";
 import { ImageUrlField } from "./proposal-image-field.js";
 import { DraftField } from "./quote-fields.js";
 import type { HeaderPatch, QuoteDetail } from "./quote-format.js";
+import { ProposalGalleryPicker } from "./proposal-gallery-picker.js";
+import type { QuoteImages } from "./quote-gallery.js";
 
 /** Capa: title, destination, cover sentence (with a suggestion) and cover image. */
 export function ProposalCover({
   detail,
   editable,
+  gallery,
   onPatchHeader,
 }: {
   readonly detail: QuoteDetail;
   readonly editable: boolean;
+  readonly gallery: QuoteImages;
   readonly onPatchHeader: (patch: HeaderPatch) => void;
 }) {
   const { quote } = detail;
@@ -37,12 +41,23 @@ export function ProposalCover({
   return (
     <div className="pe-form">
       <DraftField
-        label="Título da proposta"
-        hint="O mesmo título do orçamento."
+        label="Título interno"
+        hint="Só a agência vê este título."
         disabled={!editable}
         value={quote.title}
         maxLength={200}
         onCommit={(value) => value.trim() !== "" && onPatchHeader({ title: value.trim() })}
+      />
+      <DraftField
+        label="Título na proposta"
+        hint="Opcional. Vazio: a proposta usa o título interno."
+        placeholder={quote.title}
+        disabled={!editable}
+        value={quote.proposalTitle ?? ""}
+        maxLength={200}
+        onCommit={(value) =>
+          onPatchHeader({ proposalTitle: value.trim() === "" ? null : value.trim() })
+        }
       />
       <DraftField
         label="Destino"
@@ -72,6 +87,15 @@ export function ProposalCover({
           </Button>
         ) : null}
       </div>
+      <ProposalGalleryPicker
+        quoteId={quote.id}
+        label="Imagem de capa"
+        gallery={gallery.images}
+        selected={gallery.images.filter((image) => image.isCover)}
+        disabled={!editable}
+        onPick={(image) => void gallery.patch(image.id, { isCover: true })}
+        onRemove={(image) => void gallery.patch(image.id, { isCover: false })}
+      />
       <ImageUrlField
         label="Imagem de capa (endereço https)"
         value={quote.heroImageUrl}

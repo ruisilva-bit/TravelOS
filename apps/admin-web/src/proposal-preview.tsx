@@ -1,6 +1,9 @@
 import { Button, ButtonLink } from "@travelos/design-system";
 import { useEffect, useRef, useState } from "react";
 
+const previewUrl = (quoteId: string): string =>
+  `/api/admin/quotes/${encodeURIComponent(quoteId)}/preview`;
+
 export const PREVIEW_DEBOUNCE_MS = 600;
 
 /**
@@ -14,7 +17,7 @@ export function ProposalPreview({
   readonly quoteId: string;
   readonly version: string;
 }) {
-  const src = `/api/admin/quotes/${encodeURIComponent(quoteId)}/preview`;
+  const src = previewUrl(quoteId);
   const [phone, setPhone] = useState(false);
   const [reload, setReload] = useState(0);
   const first = useRef(true);
@@ -63,5 +66,32 @@ export function ProposalPreviewLink({ quoteId }: { readonly quoteId: string }) {
     >
       Ver pré-visualização
     </ButtonLink>
+  );
+}
+
+/** Opens the preview in a window and prints it: its print stylesheet makes it an A4 document. */
+export function ProposalPdfButton({ quoteId }: { readonly quoteId: string }) {
+  const [blocked, setBlocked] = useState(false);
+  const open = (): void => {
+    const win = window.open(previewUrl(quoteId), "_blank");
+    setBlocked(win === null);
+    if (win === null) return;
+    win.addEventListener("load", () => {
+      win.focus();
+      win.print();
+    });
+  };
+  return (
+    <div className="pe-pdf">
+      <Button onClick={open}>Guardar PDF</Button>
+      <span className="pe-hint">
+        Abre a proposta para imprimir; na janela de impressão escolha «Guardar como PDF».
+      </span>
+      {blocked ? (
+        <span className="pe-hint" role="alert">
+          O navegador bloqueou a janela. Permita janelas para este endereço e tente de novo.
+        </span>
+      ) : null}
+    </div>
   );
 }

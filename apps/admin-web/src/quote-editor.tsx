@@ -24,12 +24,13 @@ import {
   saveAdminQuoteLineToCatalog,
 } from "./api.js";
 import { crmErrorMessage, isAuthenticationRequired } from "./crm-shared.js";
-import { formatDate } from "./format.js";
 import { DraftTextArea } from "./quote-fields.js";
 import { STATE_LABELS, daysBetween } from "./quote-format.js";
 import { ProposalEditor } from "./proposal-editor.js";
 import { QuoteStateBanner } from "./quote-banners.js";
 import { QuoteDuplicateDialog, QuoteTemplateDialog } from "./quote-reuse-dialogs.js";
+import { QuoteShiftDialog } from "./quote-shift-dialog.js";
+import { QuoteGallery } from "./quote-gallery.js";
 import { QuoteGrid } from "./quote-grid.js";
 import type { FocusRequest } from "./quote-grid.js";
 import { QuoteSendDialog } from "./quote-send-dialog.js";
@@ -37,6 +38,7 @@ import { QuoteStrip } from "./quote-strip.js";
 import { QuoteSummary } from "./quote-summary.js";
 import { QuoteVersions } from "./quote-versions.js";
 import { useQuoteActions } from "./use-quote-actions.js";
+import { useQuoteImages } from "./use-quote-images.js";
 import { QUOTE_CONFLICT_MESSAGE, useQuoteEditor } from "./use-quote-editor.js";
 
 type Confirm = "decline" | "archive" | null;
@@ -53,6 +55,7 @@ function QuoteEditorBody({
   const { detail, run, load, saving } = editor;
   const { notify } = useToast();
   const actions = useQuoteActions(editor, quoteId);
+  const gallery = useQuoteImages(quoteId, onAuthenticationRequired);
   const [sending, setSending] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
   const [reuse, setReuse] = useState<Reuse>(null);
@@ -234,6 +237,7 @@ function QuoteEditorBody({
         onPatchHeader={patchHeader}
         onStartDate={changeStartDate}
       />
+      <QuoteGallery quoteId={id} detail={detail} gallery={gallery} />
       <Tabs
         label="Áreas do orçamento"
         tabs={[
@@ -300,6 +304,7 @@ function QuoteEditorBody({
                 detail={detail}
                 editable={editable}
                 run={run}
+                gallery={gallery}
                 onPatchHeader={patchHeader}
                 onPatchLine={patchLine}
                 onRevise={revise}
@@ -331,33 +336,13 @@ function QuoteEditorBody({
           onAuthenticationRequired={onAuthenticationRequired}
         />
       ) : null}
-      <Dialog
-        open={shiftPrompt !== null}
-        title={`Deslocar também as datas dos serviços (${shiftPrompt === null ? "" : `${shiftPrompt.days > 0 ? "+" : "−"}${Math.abs(shiftPrompt.days)}`} dias)?`}
-        description={
-          shiftPrompt === null
-            ? undefined
-            : `A partida passa de ${formatDate(quote.startDate ?? "")} para ${formatDate(shiftPrompt.next)}. Se deslocar, a data de regresso e as datas de todas as linhas mudam o mesmo número de dias.`
-        }
-        confirmLabel="Deslocar tudo"
-        cancelLabel="Cancelar"
+      <QuoteShiftDialog
+        prompt={shiftPrompt}
+        startDate={quote.startDate}
         onClose={() => setShiftPrompt(null)}
-        onConfirm={() => {
-          const prompt = shiftPrompt;
-          setShiftPrompt(null);
-          if (prompt !== null) actions.shiftDates(prompt.days);
-        }}
-      >
-        <Button
-          onClick={() => {
-            const prompt = shiftPrompt;
-            setShiftPrompt(null);
-            if (prompt !== null) patchHeader({ startDate: prompt.next });
-          }}
-        >
-          Só mudar a partida
-        </Button>
-      </Dialog>
+        onShift={(days) => actions.shiftDates(days)}
+        onOnlyStart={(next) => patchHeader({ startDate: next })}
+      />
       <Dialog
         open={confirm !== null}
         tone="danger"

@@ -1,134 +1,218 @@
-import { Button, CategoryChip, Dialog, TextArea, TextField } from "@travelos/design-system";
-import { useState } from "react";
+import {
+  Button,
+  CategoryChip,
+  Dialog,
+  MenuButton,
+  TextArea,
+  TextField,
+} from "@travelos/design-system";
+import { useEffect, useRef, useState } from "react";
 
 import { formatDate } from "./format.js";
 import { linesOnDay } from "./proposal-content.js";
 import { categoryTone } from "./quote-format.js";
-import type { QuoteDetail } from "./quote-format.js";
+import type { QuoteDetail, QuoteLine } from "./quote-format.js";
 
 type Day = QuoteDetail["days"][number];
+interface Dragged {
+  readonly line: QuoteLine;
+  readonly from: Day;
+}
 
-function DayRow({
-  day,
-  detail,
-  editable,
-  onSave,
-}: {
+export const DAY_AUTOSAVE_MS = 800;
+
+interface DayEditorProps {
   readonly day: Day;
+  readonly days: readonly Day[];
   readonly detail: QuoteDetail;
   readonly editable: boolean;
+  readonly dragged: Dragged | null;
   readonly onSave: (day: Day, title: string, description: string | null) => void;
-}) {
-  const [editing, setEditing] = useState(false);
+  readonly onResetDay: (day: Day) => void;
+  readonly onMoveLine: (line: QuoteLine, from: Day, to: Day) => void;
+  readonly onDragLine: (dragged: Dragged | null) => void;
+}
+
+/** One day, always editable: title and text save by themselves a moment after typing stops. */
+function DayEditor({
+  day,
+  days,
+  detail,
+  editable,
+  dragged,
+  onSave,
+  onResetDay,
+  onMoveLine,
+  onDragLine,
+}: DayEditorProps) {
   const [title, setTitle] = useState(day.title);
   const [description, setDescription] = useState(day.description ?? "");
-  const chips = linesOnDay(detail.lines, day.date);
+  const dirty = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latest = useRef({ title, description, day, onSave });
+  latest.current = { title, description, day, onSave };
+  const [over, setOver] = useState(false);
+  const number = String(day.dayIndex + 1);
   const valid = title.trim() !== "";
+  const chips = linesOnDay(detail.lines, day.date);
+
+  useEffect(() => {
+    if (!dirty.current) {
+      setTitle(day.title);
+      setDescription(day.description ?? "");
+    }
+  }, [day.title, day.description]);
+
+  const flush = (): void => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+    if (!dirty.current) return;
+    const { title: t, description: d, day: current, onSave: save } = latest.current;
+    if (t.trim() === "") return;
+    dirty.current = false;
+    save(current, t.trim(), d.trim() === "" ? null : d.trim());
+  };
+  const edit = (next: () => void): void => {
+    next();
+    dirty.current = true;
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = setTimeout(flush, DAY_AUTOSAVE_MS);
+  };
+  useEffect(
+    () => () => {
+      if (timer.current !== null) clearTimeout(timer.current);
+    },
+    [],
+  );
+
   return (
-    <li className="pe-day">
+    <li
+      className={over ? "pe-day pe-day--over" : "pe-day"}
+      aria-label={`Dia ${number}`}
+      onDragOver={(event) => {
+        if (dragged === null) return;
+        event.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(event) => {
+        setOver(false);
+        if (dragged === null) return;
+        event.preventDefault();
+        if (dragged.from.dayIndex !== day.dayIndex) onMoveLine(dragged.line, dragged.from, day);
+        onDragLine(null);
+      }}
+    >
       <div className="pe-day__head">
         <span className="pe-day__date">
-          <span className="pe-day__index">Dia {day.dayIndex + 1}</span>
+          <span className="pe-day__index">Dia {number}</span>
           <time dateTime={day.date}>{formatDate(day.date)}</time>
         </span>
-        {editing ? null : (
-          <div className="pe-day__body">
-            <strong>{day.title}</strong>
-            {day.description === null || day.description === "" ? null : <p>{day.description}</p>}
-          </div>
-        )}
-        {editable && !editing ? (
+        {editable ? (
           <Button
             variant="ghost"
-            aria-label={`Editar dia ${String(day.dayIndex + 1)}`}
-            onClick={() => setEditing(true)}
+            aria-label={`Repor sugestão do dia ${number}`}
+            onClick={() => onResetDay(day)}
           >
-            Editar
+            Repor sugestão
           </Button>
         ) : null}
       </div>
+      <div className="pe-day__form">
+        <TextField
+          label={`Título do dia ${number}`}
+          value={title}
+          maxLength={120}
+          disabled={!editable}
+          error={valid ? undefined : "Indique um título."}
+          onChange={(event) => edit(() => setTitle(event.target.value))}
+          onBlur={flush}
+        />
+        <TextArea
+          label={`Descrição do dia ${number}`}
+          value={description}
+          maxLength={2000}
+          rows={3}
+          disabled={!editable}
+          onChange={(event) => edit(() => setDescription(event.target.value))}
+          onBlur={flush}
+        />
+      </div>
       {chips.length > 0 ? (
-        <ul className="pe-day__chips" aria-label="Serviços deste dia">
+        <ul className="pe-day__chips" aria-label={`Serviços do dia ${number}`}>
           {chips.map((line) => (
-            <li key={line.id}>
+            <li
+              key={line.id}
+              draggable={editable}
+              onDragStart={(event) => {
+                event.dataTransfer.setData("text/plain", line.id);
+                onDragLine({ line, from: day });
+              }}
+              onDragEnd={() => onDragLine(null)}
+            >
               <CategoryChip tone={categoryTone(line.category)}>{line.service}</CategoryChip>
+              {editable && days.length > 1 ? (
+                <MenuButton
+                  label={`Mover ${line.service} para outro dia`}
+                  items={days
+                    .filter((other) => other.dayIndex !== day.dayIndex)
+                    .map((other) => ({
+                      key: String(other.dayIndex),
+                      label: `Mover para o dia ${String(other.dayIndex + 1)} (${formatDate(other.date)})`,
+                      onSelect: () => onMoveLine(line, day, other),
+                    }))}
+                >
+                  Mover…
+                </MenuButton>
+              ) : null}
             </li>
           ))}
         </ul>
-      ) : null}
-      {editing ? (
-        <form
-          className="pe-day__form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!valid) return;
-            onSave(day, title.trim(), description.trim() === "" ? null : description.trim());
-            setEditing(false);
-          }}
-        >
-          <TextField
-            label={`Título do dia ${String(day.dayIndex + 1)}`}
-            value={title}
-            maxLength={120}
-            error={valid ? undefined : "Indique um título."}
-            onChange={(event) => setTitle(event.target.value)}
-          />
-          <TextArea
-            label={`Descrição do dia ${String(day.dayIndex + 1)}`}
-            value={description}
-            maxLength={2000}
-            rows={3}
-            onChange={(event) => setDescription(event.target.value)}
-          />
-          <div className="pe-actions">
-            <Button type="submit" variant="primary" disabled={!valid}>
-              Guardar dia
-            </Button>
-            <Button
-              onClick={() => {
-                setTitle(day.title);
-                setDescription(day.description ?? "");
-                setEditing(false);
-              }}
-            >
-              Cancelar
-            </Button>
-          </div>
-        </form>
       ) : null}
     </li>
   );
 }
 
-/** Programa dia-a-dia: generated days merged with the person's edits. */
+/** Programa dia-a-dia: every day editable at once; services move between days. */
 export function ProposalDays({
   detail,
   editable,
   onSaveDay,
   onReset,
+  onResetDay,
+  onMoveLine,
 }: {
   readonly detail: QuoteDetail;
   readonly editable: boolean;
   readonly onSaveDay: (day: Day, title: string, description: string | null) => void;
   readonly onReset: () => void;
+  readonly onResetDay: (day: Day) => void;
+  readonly onMoveLine: (line: QuoteLine, from: Day, to: Day) => void;
 }) {
   const [confirming, setConfirming] = useState(false);
+  const [dragged, setDragged] = useState<Dragged | null>(null);
   return (
     <div className="pe-form">
       <p className="pe-hint">
-        O programa é gerado das datas das linhas. Edite o título ou a descrição de qualquer dia.
+        O programa é gerado das datas das linhas. Edite o título e o texto de qualquer dia (grava
+        sozinho) e arraste os serviços para outro dia, ou use «Mover para outro dia».
       </p>
       {detail.days.length === 0 ? (
         <p className="pe-hint">Defina as datas da viagem para gerar o programa.</p>
       ) : (
         <ol className="pe-days">
           {detail.days.map((day) => (
-            <DayRow
-              key={`${String(day.dayIndex)}-${day.title}-${day.description ?? ""}`}
+            <DayEditor
+              key={day.dayIndex}
               day={day}
+              days={detail.days}
               detail={detail}
               editable={editable}
+              dragged={dragged}
               onSave={onSaveDay}
+              onResetDay={onResetDay}
+              onMoveLine={onMoveLine}
+              onDragLine={setDragged}
             />
           ))}
         </ol>
@@ -142,7 +226,7 @@ export function ProposalDays({
         open={confirming}
         tone="danger"
         title="Repor sugestões do programa?"
-        description="Os títulos e descrições que editou voltam às sugestões automáticas."
+        description="Os títulos e descrições que editou voltam às sugestões automáticas, em todos os dias."
         confirmLabel="Repor sugestões"
         onClose={() => setConfirming(false)}
         onConfirm={() => {
