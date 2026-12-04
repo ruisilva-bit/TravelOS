@@ -221,7 +221,7 @@ describe("grid parsing", () => {
     }
   });
 
-  it("saves when focus leaves the cell (blur) and ignores unreadable text on blur", () => {
+  it("saves when focus leaves the cell (blur); unreadable text stays open and marked, never silently reverted", () => {
     render(<Harness />);
     fireEvent.click(cell("Nome 1"));
     fireEvent.change(input("Nome 1"), { target: { value: "Voo TAP" } });
@@ -231,7 +231,51 @@ describe("grid parsing", () => {
     fireEvent.change(input("Preço 2"), { target: { value: "abc" } });
     fireEvent.blur(input("Preço 2"));
     expect(commits).toHaveLength(1);
-    expect(cell("Preço 2")).toHaveTextContent("20.00");
+    expect(input("Preço 2")).toHaveAttribute("aria-invalid", "true");
+    expect(input("Preço 2")).toHaveValue("abc");
+    expect(screen.getByRole("alert")).toHaveTextContent("Valor inválido");
+  });
+
+  it("rejects integers outside min and max with a message", () => {
+    const onCommit = vi.fn();
+    render(
+      <Grid label="q" rowCount={2} colCount={1}>
+        <tbody>
+          <GridRow rowKey="a" rowIndex={2}>
+            <GridCell
+              col="q"
+              colIndex={1}
+              kind="integer"
+              label="Qtd"
+              value="2"
+              min={1}
+              max={1000}
+              invalidMessage="Entre 1 e 1000."
+              onCommit={onCommit}
+            />
+          </GridRow>
+        </tbody>
+      </Grid>,
+    );
+    for (const bad of ["0", "1001", ""]) {
+      fireEvent.click(cell("Qtd"));
+      fireEvent.change(input("Qtd"), { target: { value: bad } });
+      fireEvent.keyDown(input("Qtd"), { key: "Enter" });
+      expect(screen.getByRole("alert")).toHaveTextContent("Entre 1 e 1000.");
+      fireEvent.keyDown(input("Qtd"), { key: "Escape" });
+    }
+    expect(onCommit).not.toHaveBeenCalled();
+    fireEvent.click(cell("Qtd"));
+    fireEvent.change(input("Qtd"), { target: { value: "5" } });
+    fireEvent.keyDown(input("Qtd"), { key: "Enter" });
+    expect(onCommit).toHaveBeenCalledWith("5", "Enter");
+  });
+
+  it("a dead key (accent) on a text cell opens the editor", () => {
+    render(<Harness />);
+    cell("Nome 0").focus();
+    fireEvent.keyDown(cell("Nome 0"), { key: "Dead" });
+    expect(input("Nome 0")).toBeInTheDocument();
   });
 });
 

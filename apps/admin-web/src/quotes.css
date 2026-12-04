@@ -211,7 +211,7 @@
   text-decoration: underline;
 }
 
-/* Drawer, send dialog, lead picker */
+/* Send dialog, lead picker */
 .q-send {
   display: grid;
   gap: var(--space-3);
@@ -283,7 +283,7 @@
 @media (max-width: 1499px) {
   .q-layout {
     grid-template-columns: minmax(0, 1fr);
-    padding-bottom: 4.5rem;
+    padding-bottom: calc(var(--touch-target) + var(--space-8));
   }
 
   .q-summary {

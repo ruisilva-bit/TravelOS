@@ -165,14 +165,20 @@ const ceilDivide = (numerator: bigint, denominator: bigint): bigint => {
   return numerator % denominator === 0n || numerator < 0n ? quotient : quotient + 1n;
 };
 
-const roundingUnitMinor = (rounding: QuoteRoundingUnit): bigint => {
+/** Decimal places of a currency's minor unit (JPY has none; everything else the agency uses has two). */
+export const currencyExponent = (currencyCode: string): number =>
+  currencyCode.toUpperCase() === "JPY" ? 0 : 2;
+
+/** One "unit" of rounding in minor units: a cent, a whole currency unit, or ten whole units. */
+const roundingUnitMinor = (rounding: QuoteRoundingUnit, exponent: number): bigint => {
+  const whole = 10n ** BigInt(exponent);
   switch (rounding) {
     case "CENT":
       return 1n;
     case "EURO":
-      return 100n;
+      return whole;
     case "TEN_EUROS":
-      return 1000n;
+      return whole * 10n;
   }
 };
 
@@ -211,6 +217,7 @@ export const suggestedPvpMinor = (
   agencyNet: bigint,
   targetMarginBp: number,
   rounding: QuoteRoundingUnit,
+  exponent = 2,
 ): bigint => {
   if (!Number.isInteger(targetMarginBp) || targetMarginBp < 0 || targetMarginBp >= 10_000) {
     throw new Error("Target margin must be an integer below 10000 basis points");
@@ -219,7 +226,7 @@ export const suggestedPvpMinor = (
     agencyNet * BASIS_POINTS_DENOMINATOR,
     BASIS_POINTS_DENOMINATOR - BigInt(targetMarginBp),
   );
-  const unit = roundingUnitMinor(rounding);
+  const unit = roundingUnitMinor(rounding, exponent);
   return ceilDivide(raw, unit) * unit;
 };
 

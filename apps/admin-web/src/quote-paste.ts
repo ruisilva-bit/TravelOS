@@ -13,6 +13,12 @@ export const PASTE_COLUMNS = [
   "fim",
 ] as const;
 
+/** A paste creates at most this many lines; the rest is ignored (with a notice). */
+export const MAX_PASTED_LINES = 100;
+
+export const pasteCapNotice = (ignored: number): string =>
+  `Foram coladas as primeiras ${MAX_PASTED_LINES} linhas; ${ignored} ignoradas.`;
+
 export const PASTE_HINT = `Cole várias linhas do Excel (colunas separadas por Tab: ${PASTE_COLUMNS.join(", ")}).`;
 
 export interface PastedLine {

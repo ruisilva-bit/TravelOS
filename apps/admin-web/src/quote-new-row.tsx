@@ -1,10 +1,16 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { ClipboardEvent, DragEvent } from "react";
 
 import { GridCell, GridRow } from "./grid/index.js";
 import type { CommitKey } from "./grid/index.js";
 import type { QuoteSection } from "./quote-format.js";
-import { PASTE_HINT, looksLikeBlock, parsePastedLines } from "./quote-paste.js";
+import {
+  MAX_PASTED_LINES,
+  PASTE_HINT,
+  looksLikeBlock,
+  parsePastedLines,
+  pasteCapNotice,
+} from "./quote-paste.js";
 import type { PastedLine } from "./quote-paste.js";
 import type { ColumnId } from "./quote-columns.js";
 
@@ -37,15 +43,22 @@ export function QuoteNewRow({
 }: QuoteNewRowProps) {
   const [section, setSection] = useState<QuoteSection>("BASE");
   const [pending, setPending] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  // The ref, not the disabled cell, is the guard: two quick Enters or pastes in the same tick
+  // would both see "not pending" in state.
+  const busy = useRef(false);
   const at = (id: ColumnId): number => order.indexOf(id) + 1;
   const optional = section === "OPTION";
   const rest = order.length - 3;
 
   const create = (service: string, how: CommitKey): void => {
     const text = service.trim();
-    if (text === "") return;
+    if (text === "" || busy.current) return;
+    busy.current = true;
+    setNotice(null);
     setPending(text);
     void onCreate(section, text).then((id) => {
+      busy.current = false;
       setPending(null);
       if (id !== null) onCreated(id, how);
     });
@@ -55,10 +68,15 @@ export function QuoteNewRow({
     const text = event.clipboardData.getData("text/plain");
     if (!looksLikeBlock(text)) return;
     event.preventDefault();
-    const lines = parsePastedLines(text, currency, reference);
-    if (lines.length === 0) return;
+    if (busy.current) return;
+    const all = parsePastedLines(text, currency, reference);
+    if (all.length === 0) return;
+    const lines = all.slice(0, MAX_PASTED_LINES);
+    busy.current = true;
+    setNotice(all.length > lines.length ? pasteCapNotice(all.length - lines.length) : null);
     setPending(`${lines.length} linhas…`);
     void onPaste(section, lines).then((id) => {
+      busy.current = false;
       setPending(null);
       if (id !== null) onCreated(id, "Enter");
     });
@@ -106,8 +124,10 @@ export function QuoteNewRow({
         placeholder="Escreva um serviço para adicionar…"
         onCommit={create}
       />
-      <td className="q-new-hint" colSpan={rest} aria-hidden="true">
-        {pending === null ? (
+      <td className="q-new-hint" colSpan={rest} aria-hidden={notice === null ? true : undefined}>
+        {notice !== null ? (
+          <span role="status">{notice}</span>
+        ) : pending === null ? (
           <>
             <span className="q-new-hint__category">
               Categoria deduzida do texto (por exemplo “voo” ou “hotel”).

@@ -122,7 +122,7 @@ export function QuoteGridRow({
   const suggestion =
     editable && line.pvpMinor === "0" && agencyNet !== "0"
       ? minorToDecimal(
-          suggestPvpMinor(agencyNet, quote.targetMarginBp, quote.roundingUnit),
+          suggestPvpMinor(agencyNet, quote.targetMarginBp, quote.roundingUnit, digits),
           currency,
         )
       : undefined;
@@ -255,6 +255,9 @@ export function QuoteGridRow({
         colIndex={at("quantity")}
         kind="integer"
         align="end"
+        min={1}
+        max={1000}
+        invalidMessage="Indique uma quantidade entre 1 e 1000."
         label={`Quantidade: ${name}`}
         value={String(line.quantity)}
         disabled={!editable}

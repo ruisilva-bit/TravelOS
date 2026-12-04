@@ -312,6 +312,13 @@ describe.sequential("quotes schema, functions and privileges (0004)", () => {
     await markSent(quoteId);
     expect(await shift(3, -1)).toBe("NOT_DRAFT");
     expect(await rounding(3, "CENT")).toBe("NOT_DRAFT");
+    // Revising a sent quote (back to DRAFT) keeps the chosen rounding.
+    expect(
+      await callText(
+        `sales.set_quote_state(${agency}::uuid, '${quoteId}'::uuid, 3, ARRAY['SENT']::text[], 'DRAFT')`,
+      ),
+    ).toBe("UPDATED");
+    expect(await unitOf()).toBe("TEN_EUROS");
   });
 
   it("freezes lines once the quote leaves DRAFT and reorders atomically while DRAFT", async () => {

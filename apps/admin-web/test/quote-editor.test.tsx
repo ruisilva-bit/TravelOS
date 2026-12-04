@@ -178,6 +178,64 @@ describe("quote editor sheet (one grid)", () => {
     expect(screen.getByText(/colunas separadas por Tab/u)).toBeInTheDocument();
   });
 
+  it("caps a paste at 100 lines and says how many were ignored", async () => {
+    await open();
+    const newRow = cell("Serviço da nova linha").closest("tr") as HTMLElement;
+    const text = Array.from({ length: 103 }, (_, i) => `Transfer ${i + 1}\tForn`).join("\n");
+    fireEvent.paste(newRow, { clipboardData: { getData: () => text } });
+    expect(
+      await screen.findByText("Foram coladas as primeiras 100 linhas; 3 ignoradas."),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(writes()).toHaveLength(100), { timeout: 15000 });
+    expect(writes().some((c) => JSON.stringify(c.body).includes("Transfer 101"))).toBe(false);
+  }, 30000);
+
+  it("ignores a second Enter or paste while a creation is pending", async () => {
+    await open();
+    fireEvent.click(cell("Serviço da nova linha"));
+    const field = screen.getByRole("textbox", { name: "Serviço da nova linha" });
+    fireEvent.change(field, { target: { value: "Seguro extra" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.keyDown(field, { key: "Enter" });
+    const newRow = cell("Serviço da nova linha").closest("tr") as HTMLElement;
+    fireEvent.paste(newRow, { clipboardData: { getData: () => "Transfer A\tF\nTransfer B\tF" } });
+    fireEvent.paste(newRow, { clipboardData: { getData: () => "Transfer A\tF\nTransfer B\tF" } });
+    await waitFor(() => expect(screen.queryByText("A criar…")).toBeNull());
+    expect(writes()).toHaveLength(1);
+    // After it finished, a new paste works again (two lines).
+    fireEvent.paste(newRow, { clipboardData: { getData: () => "Transfer A\tF\nTransfer B\tF" } });
+    await waitFor(() => expect(writes()).toHaveLength(3));
+  });
+
+  it("rejects quantity 0 and 1001 with a message and saves a valid one", async () => {
+    await open();
+    for (const bad of ["0", "1001"]) {
+      fireEvent.click(cell("Quantidade: Seguro de viagem"));
+      const field = screen.getByRole("textbox", { name: "Quantidade: Seguro de viagem" });
+      fireEvent.change(field, { target: { value: bad } });
+      fireEvent.keyDown(field, { key: "Enter" });
+      expect(screen.getByRole("alert")).toHaveTextContent("entre 1 e 1000");
+      fireEvent.keyDown(field, { key: "Escape" });
+    }
+    expect(writes()).toHaveLength(0);
+    edit("Quantidade: Seguro de viagem", "3");
+    await waitFor(() => expect(writes()).toHaveLength(1));
+  });
+
+  it("the category select commits when it is left, not on every arrow key", async () => {
+    await open();
+    fireEvent.click(cell("Categoria: Seguro de viagem"));
+    const select = screen.getByRole("combobox", { name: "Categoria: Seguro de viagem" });
+    fireEvent.keyDown(select, { key: "ArrowDown" });
+    fireEvent.change(select, { target: { value: "CAR" } });
+    fireEvent.keyDown(select, { key: "ArrowDown" });
+    fireEvent.change(select, { target: { value: "OTHER" } });
+    expect(writes()).toHaveLength(0);
+    fireEvent.keyDown(select, { key: "Enter" });
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]?.body).toMatchObject({ category: "OTHER" });
+  });
+
   it("toggles Tipo with the O key or a click, moving the line between included and optional", async () => {
     await open();
     fireEvent.keyDown(cell("Tipo: Seguro de viagem (incluído; O alterna)"), { key: "o" });
@@ -383,6 +441,18 @@ describe("quote editor header strip and dates", () => {
     await waitFor(() => expect(writes()).toHaveLength(1));
     expect(writes()[0]?.method).toBe("PATCH");
     expect(writes()[0]?.body).toMatchObject({ startDate: "2027-04-28" });
+  });
+
+  it("Esc on the shift question cancels the date change completely", async () => {
+    await open();
+    const start = screen.getByRole("textbox", { name: "Partida" });
+    fireEvent.change(start, { target: { value: "4/5" } });
+    fireEvent.keyDown(start, { key: "Enter" });
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(writes()).toHaveLength(0);
+    expect(screen.getByRole("textbox", { name: "Partida" })).toHaveValue("01/05/2027");
   });
 
   it("does not ask when no service has dates", async () => {

@@ -132,14 +132,15 @@
 }
 
 .q-table th {
-  height: 2rem;
+  height: 2.25rem;
   padding: 0 var(--space-2);
+  line-height: 1.15;
+  overflow-wrap: anywhere;
   background: var(--surface-soft);
   color: var(--text-muted);
   font-size: var(--font-size-xs);
   font-weight: 600;
   text-align: left;
-  white-space: nowrap;
 }
 
 .q-table th.q-num,
@@ -368,7 +369,8 @@
 }
 
 .g-cell .ds-category-chip {
-  padding: 1px var(--space-2);
+  padding: 1px 6px;
+  font-size: var(--font-size-xs);
 }
 
 .q-table th.q-num:not(:last-of-type) {

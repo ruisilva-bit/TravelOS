@@ -399,6 +399,7 @@ export {
   nightsBetween,
   quoteTotals,
   quoteWarnings,
+  currencyExponent,
   suggestedPvpMinor,
   type QuoteCalcHeader,
   type QuoteCalcLine,

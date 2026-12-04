@@ -24,6 +24,7 @@ import {
   includedItems,
   quoteTotals,
   quoteWarnings,
+  currencyExponent,
   suggestedPvpMinor,
   type QuoteLineSection,
   type QuoteRoundingUnit,
@@ -928,7 +929,12 @@ export const createStaffQuoteOperations = (
             line.recommendedMinor,
             aggregate.quote.agencyNetShareBp,
           );
-          const pvpMinor = suggestedPvpMinor(agencyNet, aggregate.quote.targetMarginBp, rounding);
+          const pvpMinor = suggestedPvpMinor(
+            agencyNet,
+            aggregate.quote.targetMarginBp,
+            rounding,
+            currencyExponent(aggregate.quote.currencyCode),
+          );
           return {
             lineId: line.id,
             expectedLockVersion: line.lockVersion,

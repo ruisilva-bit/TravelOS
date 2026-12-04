@@ -9,6 +9,7 @@ import {
   quoteTotals,
   quoteWarnings,
   suggestedPvpMinor,
+  currencyExponent,
   type QuoteCalcHeader,
   type QuoteCalcLine,
 } from "../../src/index.js";
@@ -180,6 +181,16 @@ describe("quote calculations: suggested price", () => {
     expect(suggestedPvpMinor(EUR(1938), 1500, "CENT")).toBe(EUR(2280));
     expect(suggestedPvpMinor(EUR(1938), 1500, "TEN_EUROS")).toBe(EUR(2280));
     expect(suggestedPvpMinor(0n, 1500, "EURO")).toBe(0n);
+  });
+
+  it("respects the currency's minor-unit exponent: whole and ten units are 1 and 10 for a zero-decimal currency", () => {
+    expect(currencyExponent("EUR")).toBe(2);
+    expect(currencyExponent("JPY")).toBe(0);
+    // 750 / 0.85 = 882.35 -> 883 whole units, 890 ten-units, 883 "cents" (1 minor unit)
+    expect(suggestedPvpMinor(750n, 1500, "EURO", 0)).toBe(883n);
+    expect(suggestedPvpMinor(750n, 1500, "TEN_EUROS", 0)).toBe(890n);
+    expect(suggestedPvpMinor(750n, 1500, "CENT", 0)).toBe(883n);
+    expect(suggestedPvpMinor(EUR(750), 1500, "EURO", 2)).toBe(88_300n);
   });
 });
 

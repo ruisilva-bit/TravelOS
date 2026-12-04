@@ -39,6 +39,11 @@ export interface GridCellProps {
   readonly fractionDigits?: number;
   /** `money`: a canonical decimal offered when the cell is left empty (accepted with Tab or Enter). */
   readonly suggestion?: string | undefined;
+  /** `integer`: smallest and largest accepted value (anything else is marked invalid). */
+  readonly min?: number;
+  readonly max?: number;
+  /** Shown on the input while its text cannot be read. */
+  readonly invalidMessage?: string;
   /** `date`: ISO date used to complete a missing year. */
   readonly reference?: string | null;
   /** Tab walks past this cell (arrows and clicks still reach it). */
@@ -95,6 +100,9 @@ export function GridCell({
   fractionDigits = 2,
   suggestion,
   reference = null,
+  min,
+  max,
+  invalidMessage = "Valor inválido",
   skipTab,
   trapTab,
   className,
@@ -112,6 +120,7 @@ export function GridCell({
   const [invalid, setInvalid] = useState(false);
   const closing = useRef(false);
   const select = useRef(true);
+  const browsing = useRef(false);
   const editable = !disabled && (TEXT_KINDS.includes(kind) || kind === "select");
   const editing = draft !== null;
 
@@ -138,7 +147,14 @@ export function GridCell({
     }
     if (kind === "integer") {
       const parsed = parseIntegerInput(text);
-      return parsed === null ? { ok: false } : { ok: true, value: String(parsed) };
+      if (parsed === null) return { ok: false };
+      if (
+        parsed === ""
+          ? min !== undefined
+          : (min !== undefined && parsed < min) || (max !== undefined && parsed > max)
+      )
+        return { ok: false };
+      return { ok: true, value: String(parsed) };
     }
     return { ok: true, value: text };
   };
@@ -154,15 +170,10 @@ export function GridCell({
   /** Leaves edit mode; true when the edit ended (committed or cancelled), false when text was invalid. */
   const finish = (commit: boolean, how: CommitKey): boolean => {
     if (draft === null) return true;
-    // A select has already committed on every change; leaving it only closes it.
-    if (commit && kind !== "select") {
+    if (commit) {
       const parsed = parse(draft);
       if (!parsed.ok) {
-        if (how === "blur") {
-          setDraft(null);
-          setInvalid(false);
-          return true;
-        }
+        // Never a silent revert: the cell stays open and marked until fixed or cancelled with Esc.
         setInvalid(true);
         return false;
       }
@@ -275,6 +286,9 @@ export function GridCell({
     } else if ((key === "Delete" || key === "Backspace") && plain && kind !== "select") {
       event.preventDefault();
       if (value !== "") onCommit?.("", "Enter");
+    } else if (key === "Dead" && kind === "text") {
+      // An accent typed as a dead key: open the editor and let the composition land in the input.
+      begin("");
     } else if (plain && key.length === 1 && kind !== "select") {
       if (START_CHAR[kind]?.test(key) === true) {
         event.preventDefault();
@@ -294,6 +308,7 @@ export function GridCell({
   const common = {
     "aria-label": label,
     "aria-invalid": invalid ? true : undefined,
+    title: invalid ? invalidMessage : undefined,
     onKeyDown: onEditKey,
     onBlur: () => {
       if (closing.current) {
@@ -332,9 +347,17 @@ export function GridCell({
           }}
           className="g-cell__input"
           value={draft}
+          onKeyDown={(event) => {
+            // Arrow keys only browse the options; Enter, Tab or leaving the cell commits.
+            browsing.current = event.key === "ArrowUp" || event.key === "ArrowDown";
+            onEditKey(event);
+          }}
           onChange={(event) => {
             setDraft(event.target.value);
-            if (event.target.value !== value) onCommit?.(event.target.value, "Arrow");
+            // A pick with the mouse is final; browsing with the keyboard is not.
+            if (!browsing.current && event.target.value !== value) {
+              onCommit?.(event.target.value, "Arrow");
+            }
           }}
         >
           {(options ?? []).map((option) => (
@@ -368,6 +391,11 @@ export function GridCell({
           )}
         </>
       )}
+      {editing && invalid ? (
+        <span className="g-cell__error" role="alert">
+          {invalidMessage}
+        </span>
+      ) : null}
     </td>
   );
 }

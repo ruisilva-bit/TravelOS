@@ -136,6 +136,9 @@ describe("price suggestion and margin", () => {
     expect(suggestPvpMinor("76000", 1500, "TEN_EUROS")).toBe("90000");
     expect(suggestPvpMinor("76000", 1500, "CENT")).toBe("89412");
     expect(suggestPvpMinor("0", 1500, "EURO")).toBe("0");
+    // A zero-decimal currency: one whole unit is 1 minor unit, ten units is 10.
+    expect(suggestPvpMinor("750", 1500, "EURO", 0)).toBe("883");
+    expect(suggestPvpMinor("750", 1500, "TEN_EUROS", 0)).toBe("890");
   });
 
   it("computes the margin of a line, or nothing without a PVP", () => {

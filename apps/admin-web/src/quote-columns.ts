@@ -31,17 +31,17 @@ interface ColumnDefinition {
 export const COLUMN_DEFINITIONS: readonly ColumnDefinition[] = [
   { id: "handle", label: "", width: 3.5 },
   { id: "type", label: "Tipo", width: 5.75 },
-  { id: "service", label: "Serviço", width: 10.5 },
-  { id: "category", label: "Categoria", width: 7 },
+  { id: "service", label: "Serviço", width: 9.5 },
+  { id: "category", label: "Categoria", width: 6.5 },
   { id: "quantity", label: "Qtd", width: 2.75, numeric: true },
   { id: "net", label: "NET forn.", width: 5.5, numeric: true },
-  { id: "recommended", label: "Recomend.", width: 5.5, numeric: true },
+  { id: "recommended", label: "Recom.", width: 5.5, numeric: true },
   { id: "pvp", label: "PVP", width: 5.5, numeric: true },
   { id: "margin", label: "% margem", width: 4.5, numeric: true },
-  { id: "supplier", label: "Fornecedor", width: 6.75, group: "supplier" },
+  { id: "supplier", label: "Fornecedor", width: 6.25, group: "supplier" },
   { id: "description", label: "Descrição", width: 12, group: "description" },
-  { id: "start", label: "Início", width: 5.25, group: "dates" },
-  { id: "end", label: "Fim", width: 5.25, group: "dates" },
+  { id: "start", label: "Início", width: 5, group: "dates" },
+  { id: "end", label: "Fim", width: 5, group: "dates" },
   { id: "actions", label: "", width: 4.5 },
 ];
 

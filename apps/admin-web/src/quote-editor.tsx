@@ -305,18 +305,24 @@ function QuoteEditorBody({
             : `A partida passa de ${formatDate(quote.startDate ?? "")} para ${formatDate(shiftPrompt.next)}. Se deslocar, a data de regresso e as datas de todas as linhas mudam o mesmo número de dias.`
         }
         confirmLabel="Deslocar tudo"
-        cancelLabel="Só mudar a partida"
-        onClose={() => {
-          const prompt = shiftPrompt;
-          setShiftPrompt(null);
-          if (prompt !== null) patchHeader({ startDate: prompt.next });
-        }}
+        cancelLabel="Cancelar"
+        onClose={() => setShiftPrompt(null)}
         onConfirm={() => {
           const prompt = shiftPrompt;
           setShiftPrompt(null);
           if (prompt !== null) actions.shiftDates(prompt.days);
         }}
-      />
+      >
+        <Button
+          onClick={() => {
+            const prompt = shiftPrompt;
+            setShiftPrompt(null);
+            if (prompt !== null) patchHeader({ startDate: prompt.next });
+          }}
+        >
+          Só mudar a partida
+        </Button>
+      </Dialog>
       <Dialog
         open={confirm !== null}
         tone="danger"

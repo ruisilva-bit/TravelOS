@@ -102,11 +102,13 @@ export const suggestPvpMinor = (
   agencyNet: string,
   targetMarginBp: number,
   rounding: "CENT" | "EURO" | "TEN_EUROS",
+  fractionDigits = 2,
 ): string => {
   const denominator = 10_000n - BigInt(Math.min(targetMarginBp, 9999));
   const ceil = (numerator: bigint, divisor: bigint): bigint => (numerator + divisor - 1n) / divisor;
   const raw = ceil(BigInt(agencyNet) * 10_000n, denominator);
-  const unit = rounding === "CENT" ? 1n : rounding === "EURO" ? 100n : 1000n;
+  const whole = 10n ** BigInt(fractionDigits);
+  const unit = rounding === "CENT" ? 1n : rounding === "EURO" ? whole : whole * 10n;
   return (ceil(raw, unit) * unit).toString();
 };
 
