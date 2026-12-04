@@ -126,4 +126,34 @@ describe("Stage 8 allowlisted telemetry", () => {
     finish();
     expect(JSON.parse(lines[0]!)).not.toHaveProperty("route");
   });
+
+  it("reports a real ZodError with its class name and key paths only", async () => {
+    const { z } = await import("zod");
+    const lines: string[] = [];
+    const middleware = telemetry.createRequestTelemetry("admin-api", (line) => lines.push(line));
+    let finish: () => void = () => undefined;
+    const response = {
+      statusCode: 500,
+      setHeader: () => undefined,
+      once: (_event: "finish", listener: () => void) => {
+        finish = listener;
+      },
+    };
+    middleware(
+      { method: "POST", headers: {}, route: { path: "/api/x/:id" } },
+      response,
+      () => undefined,
+    );
+    const parsed = z
+      .object({ totals: z.object({ profit: z.string().regex(/^\d+$/u) }) })
+      .safeParse({ totals: { profit: "-SEGREDO" } });
+    expect(parsed.success).toBe(false);
+    telemetry.recordRequestFailure(response, parsed.error);
+    finish();
+    expect(JSON.parse(lines[0]!)).toMatchObject({
+      errorName: "ZodError",
+      failingPaths: "totals.profit",
+    });
+    expect(lines.join("")).not.toContain("SEGREDO");
+  });
 });

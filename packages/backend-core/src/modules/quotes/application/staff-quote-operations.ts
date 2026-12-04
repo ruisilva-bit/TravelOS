@@ -62,6 +62,9 @@ import {
   type QuoteShareLinkRecord,
   type QuoteState,
   type QuoteVersionRecord,
+  clampText,
+  QUOTE_DESTINATION_MAX_LENGTH,
+  QUOTE_TITLE_MAX_LENGTH,
 } from "../domain/quote-model.js";
 
 /** Permission policy per use case; the persistence adapter re-checks it inside the transaction. */
@@ -658,7 +661,10 @@ export const createStaffQuoteOperations = (
       const today = isoDay(nowMs(dependencies));
       // The request's own data fills whatever the caller did not give; 2 adults only when nothing is known.
       const intake = context.intake ?? null;
-      const destination = draft.destination ?? intake?.destination ?? null;
+      const inherited = intake?.destination ?? null;
+      const destination =
+        draft.destination ??
+        (inherited === null ? null : clampText(inherited, QUOTE_DESTINATION_MAX_LENGTH));
       const intakeDates =
         draft.startDate === null && draft.endDate === null && intake !== null
           ? { start: intake.travelStartDate, end: intake.travelEndDate }
@@ -678,9 +684,12 @@ export const createStaffQuoteOperations = (
           leadId: leadKey,
           title:
             draft.title ??
-            (destination !== null
-              ? `${destination} · ${customerName}`
-              : `Orçamento ${customerName}`),
+            clampText(
+              destination !== null
+                ? `${destination} · ${customerName}`
+                : `Orçamento ${customerName}`,
+              QUOTE_TITLE_MAX_LENGTH,
+            ),
           destination,
           startDate: intakeDates.start,
           endDate: intakeDates.end,

@@ -18,6 +18,7 @@ import {
 } from "@travelos/contracts/admin";
 import type { AuthSurfacePolicy } from "@travelos/auth-adapters";
 
+import { recordRequestFailure } from "@travelos/observability";
 import { ADMIN_PRIVATE_NO_STORE } from "./http-security.js";
 import {
   headersFor,
@@ -120,6 +121,7 @@ const writeManagementError = (response: OutgoingHttpResponse, error: unknown): v
     response.status(404).end();
     return;
   }
+  recordRequestFailure(response, error);
   response.status(500).end();
 };
 
@@ -156,6 +158,7 @@ const acceptError = (response: OutgoingHttpResponse, error: unknown): void => {
     response.status(404).end();
     return;
   }
+  recordRequestFailure(response, error);
   response.status(500).end();
 };
 

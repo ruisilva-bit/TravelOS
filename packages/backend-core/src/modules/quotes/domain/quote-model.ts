@@ -22,6 +22,15 @@ export type QuoteState = (typeof QUOTE_STATES)[number];
 export const QUOTE_VALIDITY_DAYS = 14;
 export const QUOTE_TITLE_MAX_LENGTH = 200;
 export const QUOTE_DESTINATION_MAX_LENGTH = 200;
+
+/** Cuts at a word boundary and appends "…" when the text is longer than the limit (result never exceeds it). */
+export const clampText = (value: string, maximum: number): string => {
+  const text = value.trim();
+  if (text.length <= maximum) return text;
+  const cut = text.slice(0, maximum - 1);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > 0 ? cut.slice(0, space) : cut).trimEnd()}…`;
+};
 export const QUOTE_INTRO_MAX_LENGTH = 2_000;
 export const QUOTE_INTERNAL_NOTES_MAX_LENGTH = 8_000;
 export const QUOTE_EXCLUDED_ITEMS_MAX_COUNT = 50;

@@ -25,7 +25,13 @@ const SIGNED_MINOR_UNITS_TEXT = /^(?:0|-?[1-9]\d*)(?![\s\S])/u;
 export const AdminQuoteSignedMinorUnitsSchema = z
   .string()
   .max(20)
-  .regex(SIGNED_MINOR_UNITS_TEXT, "Money must be an integer string");
+  .regex(SIGNED_MINOR_UNITS_TEXT, "Money must be an integer string")
+  .refine(
+    (value) =>
+      !SIGNED_MINOR_UNITS_TEXT.test(value) ||
+      (BigInt(value) <= POSTGRES_BIGINT_MAX && BigInt(value) >= -POSTGRES_BIGINT_MAX - 1n),
+    "Money exceeds PostgreSQL bigint range",
+  );
 
 const ISO_DATE = z.iso.date();
 const IATA = z.string().regex(/^[A-Z]{3}$/u);

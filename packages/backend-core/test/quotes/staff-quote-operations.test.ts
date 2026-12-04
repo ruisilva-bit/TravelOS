@@ -366,6 +366,46 @@ describe("createQuote", () => {
     );
   });
 
+  it("clamps an inherited 300-character destination and the generated title to 200", async () => {
+    const longDestination = `${"Ilha das Flores e arredores ".repeat(12)}fim`.slice(0, 300);
+    const { operations, repository } = makeOperations({
+      readLeadContext: vi.fn(async (): Promise<QuoteLeadContext | null> => ({
+        leadId,
+        state: "QUALIFIED",
+        customerId,
+        customer: {
+          customerId,
+          displayName: "Cliente Com Um Nome Muito Comprido ".repeat(4).trim(),
+          email: null,
+          phone: null,
+          primaryGivenName: "Cliente",
+        },
+        intake: {
+          destination: longDestination,
+          travelStartDate: null,
+          travelEndDate: null,
+          adultCount: null,
+          childCount: null,
+        },
+      })),
+    });
+    await operations.createQuote(cookie, leadId, {});
+    const created = vi.mocked(repository.insertQuote).mock.calls[0]?.[1];
+    expect(created?.destination?.length).toBeLessThanOrEqual(200);
+    expect(created?.destination?.endsWith("…")).toBe(true);
+    expect(created?.title.length).toBeLessThanOrEqual(200);
+  });
+
+  it("rejects a non-flight line without a service", async () => {
+    const { operations, repository } = makeOperations({
+      readAggregate: vi.fn(async () => storedAggregate({ lines: [] })),
+    });
+    await expect(
+      operations.addLine(cookie, quoteId, { section: "BASE", line: { category: "ACTIVITY" } }),
+    ).rejects.toBeInstanceOf(InputValidationError);
+    expect(repository.insertLine).not.toHaveBeenCalled();
+  });
+
   it("uses the generic title when no destination is given", async () => {
     const { operations, repository } = makeOperations();
     await operations.createQuote(cookie, leadId, {});
