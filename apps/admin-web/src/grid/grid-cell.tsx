@@ -2,14 +2,11 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 
 import { edge, neighbour } from "./grid-nav.js";
+import { SuggestList, useSuggest } from "./suggest.js";
+import type { GridSuggest } from "./suggest.js";
 import type { GridMove } from "./grid-nav.js";
-import {
-  decimalToEditable,
-  isoToEditable,
-  parseDateInput,
-  parseDecimalInput,
-  parseIntegerInput,
-} from "./parsers.js";
+import { decimalToEditable, isoToEditable, parseCellText } from "./parsers.js";
+import type { Parsed } from "./parsers.js";
 
 export type GridCellKind = "text" | "money" | "integer" | "date" | "select" | "action" | "readonly";
 
@@ -61,6 +58,8 @@ export interface GridCellProps {
   readonly onActivate?: () => void;
   /** First look at keys on the focused cell; return true when the key was handled. */
   readonly onCellKeyDown?: (event: KeyboardEvent<HTMLElement>) => boolean | void;
+  /** `text`: autocomplete list shown under the input while editing. */
+  readonly suggest?: GridSuggest;
   readonly children?: ReactNode;
 }
 
@@ -72,8 +71,6 @@ const START_CHAR: Partial<Record<GridCellKind, RegExp>> = {
   date: /^\d$/u,
   text: /^[^\s]$|^ $/u,
 };
-
-type Parsed = { readonly ok: true; readonly value: string } | { readonly ok: false };
 
 const toEditable = (kind: GridCellKind, value: string): string => {
   if (kind === "money") return value === "" ? "" : decimalToEditable(value);
@@ -112,6 +109,7 @@ export function GridCell({
   onCommit,
   onActivate,
   onCellKeyDown,
+  suggest,
   children,
 }: GridCellProps) {
   const cell = useRef<HTMLTableCellElement | null>(null);
@@ -123,6 +121,13 @@ export function GridCell({
   const browsing = useRef(false);
   const editable = !disabled && (TEXT_KINDS.includes(kind) || kind === "select");
   const editing = draft !== null;
+  const combo = useSuggest(suggest, editing, () => {
+    // A picked entry replaces the typed text: end the edit without committing it.
+    closing.current = true;
+    setDraft(null);
+    setInvalid(false);
+    cell.current?.focus();
+  });
 
   useLayoutEffect(() => {
     if (!editing) return;
@@ -135,31 +140,8 @@ export function GridCell({
     }
   }, [editing]);
 
-  const parse = (text: string, how: CommitKey): Parsed => {
-    if (kind === "money") {
-      // The suggestion is only ever accepted by Enter or Tab, never by leaving the cell.
-      if (text.trim() === "" && suggestion !== undefined && (how === "Enter" || how === "Tab"))
-        return { ok: true, value: suggestion };
-      const parsed = parseDecimalInput(text, fractionDigits);
-      return parsed === null ? { ok: false } : { ok: true, value: parsed };
-    }
-    if (kind === "date") {
-      const parsed = parseDateInput(text, reference);
-      return parsed === null ? { ok: false } : { ok: true, value: parsed };
-    }
-    if (kind === "integer") {
-      const parsed = parseIntegerInput(text);
-      if (parsed === null) return { ok: false };
-      if (
-        parsed === ""
-          ? min !== undefined
-          : (min !== undefined && parsed < min) || (max !== undefined && parsed > max)
-      )
-        return { ok: false };
-      return { ok: true, value: String(parsed) };
-    }
-    return { ok: true, value: text };
-  };
+  const parse = (text: string, how: CommitKey): Parsed =>
+    parseCellText(kind, text, how, { fractionDigits, suggestion, min, max, reference });
 
   const begin = (initial: string | null): void => {
     if (!editable) return;
@@ -198,6 +180,7 @@ export function GridCell({
   };
 
   const onEditKey = (event: KeyboardEvent<HTMLElement>): void => {
+    if (combo.onKey(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -371,6 +354,7 @@ export function GridCell({
       ) : editing ? (
         <input
           {...common}
+          {...(suggest === undefined ? {} : combo.inputProps)}
           ref={(element) => {
             field.current = element;
           }}
@@ -381,7 +365,10 @@ export function GridCell({
           maxLength={maxLength}
           placeholder={suggestion === undefined ? placeholder : decimalToEditable(suggestion)}
           value={draft}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            suggest?.onInput(event.target.value);
+          }}
         />
       ) : (
         <>
@@ -393,6 +380,7 @@ export function GridCell({
           )}
         </>
       )}
+      {suggest === undefined ? null : <SuggestList state={combo} anchor={cell} label={label} />}
       {editing && invalid ? (
         <span className="g-cell__error" role="alert">
           {invalidMessage}

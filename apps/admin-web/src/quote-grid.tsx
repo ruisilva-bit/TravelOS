@@ -2,6 +2,9 @@ import { Dialog } from "@travelos/design-system";
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { DragEvent, KeyboardEvent } from "react";
 
+import { catalogFields, catalogPrices, wouldOverwritePrices } from "./catalog/catalog-line.js";
+import type { CatalogItem } from "./catalog/catalog-cells.js";
+import { CatalogPickDialog } from "./catalog/catalog-pick-dialog.js";
 import { Grid, focusGridCell } from "./grid/index.js";
 import type { CommitKey } from "./grid/index.js";
 import {
@@ -51,6 +54,11 @@ export interface QuoteGridProps {
     section: QuoteSection,
     lines: readonly PastedLine[],
   ) => Promise<string | null>;
+  readonly onCreateFromCatalog: (
+    section: QuoteSection,
+    item: CatalogItem,
+  ) => Promise<string | null>;
+  readonly onSaveToCatalog: (line: QuoteLine) => void;
   readonly onDuplicate: (line: QuoteLine) => Promise<string | null>;
   readonly onDelete: (line: QuoteLine) => Promise<void>;
   readonly onReorder: (order: OrderEntry[]) => void;
@@ -73,6 +81,8 @@ export function QuoteGrid({
   onPatchLine,
   onAddLine,
   onPasteLines,
+  onCreateFromCatalog,
+  onSaveToCatalog,
   onDuplicate,
   onDelete,
   onReorder,
@@ -84,6 +94,7 @@ export function QuoteGrid({
   const order: ColumnId[] = columns.map((column) => column.id);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [deleting, setDeleting] = useState<QuoteLine | null>(null);
+  const [picking, setPicking] = useState<{ line: QuoteLine; item: CatalogItem } | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [drop, setDrop] = useState<DropTarget | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
@@ -129,6 +140,15 @@ export function QuoteGrid({
       `${line.service} movida para a posição ${place} de ${group.length} (${SECTION_NAME[placed?.section ?? "BASE"]}).`,
     );
     onReorder(next);
+  };
+
+  /** Fills an existing line from the catalog; asks first when it would replace typed prices. */
+  const pickCatalog = (line: QuoteLine, item: CatalogItem): void => {
+    if (wouldOverwritePrices(line, item, quote.currencyCode)) {
+      setPicking({ line, item });
+      return;
+    }
+    onPatchLine(line, { ...catalogFields(item), ...catalogPrices(item, quote.currencyCode) });
   };
 
   const toggleType = (line: QuoteLine): void =>
@@ -280,6 +300,8 @@ export function QuoteGrid({
                     void onDuplicate(line).then((id) => id !== null && onFocusCell(id, "service"))
                   }
                   onDelete={() => setDeleting(line)}
+                  onPickCatalog={(item) => pickCatalog(line, item)}
+                  onSaveToCatalog={() => onSaveToCatalog(line)}
                   onDragStart={(event) => {
                     event.dataTransfer.setData("text/plain", line.id);
                     event.dataTransfer.effectAllowed = "move";
@@ -311,6 +333,7 @@ export function QuoteGrid({
                   onAddLine(section, service, inferQuoteLineCategory(service))
                 }
                 onPaste={onPasteLines}
+                onCreateFromCatalog={onCreateFromCatalog}
                 onCreated={created}
                 onDragOver={(event) => {
                   if (dragId === null) return;
@@ -333,6 +356,19 @@ export function QuoteGrid({
       <p className="sr-only" role="status" aria-live="polite">
         {announcement}
       </p>
+      <CatalogPickDialog
+        picking={picking}
+        onClose={() => setPicking(null)}
+        onChoose={(withPrices) => {
+          const current = picking;
+          setPicking(null);
+          if (current === null) return;
+          onPatchLine(current.line, {
+            ...catalogFields(current.item),
+            ...(withPrices ? catalogPrices(current.item, quote.currencyCode) : {}),
+          });
+        }}
+      />
       <Dialog
         open={deleting !== null}
         tone="danger"

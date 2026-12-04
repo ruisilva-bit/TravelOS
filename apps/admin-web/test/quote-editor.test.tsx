@@ -56,7 +56,9 @@ const cell = (name: string): HTMLElement => screen.getByRole("gridcell", { name 
 /** Click a cell, type into its input and press the key that commits. */
 const edit = (name: string, text: string, key = "Enter"): void => {
   fireEvent.click(cell(name));
-  const input = screen.getByRole("textbox", { name });
+  const input = screen.getByRole(/^(Serviço|Fornecedor)/u.test(name) ? "combobox" : "textbox", {
+    name,
+  });
   fireEvent.change(input, { target: { value: text } });
   fireEvent.keyDown(input, { key });
 };
@@ -193,7 +195,7 @@ describe("quote editor sheet (one grid)", () => {
   it("ignores a second Enter or paste while a creation is pending", async () => {
     await open();
     fireEvent.click(cell("Serviço da nova linha"));
-    const field = screen.getByRole("textbox", { name: "Serviço da nova linha" });
+    const field = screen.getByRole("combobox", { name: "Serviço da nova linha" });
     fireEvent.change(field, { target: { value: "Seguro extra" } });
     fireEvent.keyDown(field, { key: "Enter" });
     fireEvent.keyDown(field, { key: "Enter" });

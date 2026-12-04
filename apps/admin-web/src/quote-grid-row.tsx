@@ -6,6 +6,8 @@ import {
 } from "@travelos/design-system";
 import type { DragEvent, KeyboardEvent, ReactNode } from "react";
 
+import { CatalogServiceCell, SupplierCell } from "./catalog/catalog-cells.js";
+import type { CatalogItem } from "./catalog/catalog-cells.js";
 import { GridCell, GridRow, isoToShort } from "./grid/index.js";
 import type { GridCellProps } from "./grid/index.js";
 import {
@@ -45,6 +47,8 @@ export interface QuoteGridRowProps {
   readonly onToggleDetails: () => void;
   readonly onDuplicate: () => void;
   readonly onDelete: () => void;
+  readonly onPickCatalog: (item: CatalogItem) => void;
+  readonly onSaveToCatalog: () => void;
   readonly onDragStart: (event: DragEvent<HTMLElement>) => void;
   readonly onDragEnd: () => void;
   readonly onDragOver: (event: DragEvent<HTMLTableRowElement>) => void;
@@ -70,6 +74,8 @@ export function QuoteGridRow({
   onToggleDetails,
   onDuplicate,
   onDelete,
+  onPickCatalog,
+  onSaveToCatalog,
   onDragStart,
   onDragEnd,
   onDragOver,
@@ -127,18 +133,24 @@ export function QuoteGridRow({
         )
       : undefined;
 
-  const text = (id: ColumnId, field: "supplier" | "description", label: string, max: number) => (
-    <GridCell
-      key={id}
-      col={id}
-      colIndex={at(id)}
-      label={`${label}: ${name}`}
-      value={line[field] ?? ""}
-      disabled={!editable}
-      maxLength={max}
-      onCommit={(value) => onPatch({ [field]: value.trim() === "" ? null : value.trim() })}
-    />
-  );
+  const text = (id: ColumnId, field: "supplier" | "description", label: string, max: number) => {
+    const commit = (value: string): void =>
+      onPatch({ [field]: value.trim() === "" ? null : value.trim() });
+    const props = {
+      col: id,
+      colIndex: at(id),
+      label: `${label}: ${name}`,
+      value: line[field] ?? "",
+      disabled: !editable,
+      maxLength: max,
+      onCommit: commit,
+    };
+    return field === "supplier" ? (
+      <SupplierCell key={id} {...props} onPick={commit} />
+    ) : (
+      <GridCell key={id} {...props} />
+    );
+  };
 
   const date = (id: ColumnId, field: "startDate" | "endDate", label: string) => {
     const iso = line[field];
@@ -216,7 +228,7 @@ export function QuoteGridRow({
       </GridCell>
     ),
     service: (
-      <GridCell
+      <CatalogServiceCell
         key="service"
         col="service"
         colIndex={at("service")}
@@ -227,6 +239,7 @@ export function QuoteGridRow({
         onCommit={(value) => {
           if (value.trim() !== "") onPatch({ service: value.trim() });
         }}
+        onPick={onPickCatalog}
       />
     ),
     category: (
@@ -331,6 +344,7 @@ export function QuoteGridRow({
               label: expanded ? "Fechar detalhes" : "Detalhes",
               onSelect: onToggleDetails,
             },
+            { key: "catalog", label: "Guardar no catálogo", onSelect: onSaveToCatalog },
             {
               key: "delete",
               label: "Apagar",

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test, type Page, type Route } from "@playwright/test";
 
+import { MockCatalogApi } from "../../../apps/admin-web/test/catalog-fixtures.js";
 import {
   CUSTOMER_ID,
   LEAD_ID,
@@ -62,7 +63,11 @@ test.afterAll(() => {
 const json = (route: Route, status: number, body: unknown): Promise<void> =>
   route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
-const install = async (page: Page, api: MockQuoteApi): Promise<void> => {
+interface Mock {
+  handle(method: string, path: string, body: unknown): [number, unknown] | null;
+}
+
+const install = async (page: Page, api: Mock): Promise<void> => {
   await page.route("**/api/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -295,9 +300,9 @@ for (const viewport of sheetViewports) {
       // Typing into the empty row creates a line without any button.
       await page.getByRole("gridcell", { name: "Serviço da nova linha" }).click();
       await page
-        .getByRole("textbox", { name: "Serviço da nova linha" })
+        .getByRole("combobox", { name: "Serviço da nova linha" })
         .fill("Excursão à Ponta de São Lourenço");
-      await page.getByRole("textbox", { name: "Serviço da nova linha" }).press("Enter");
+      await page.getByRole("combobox", { name: "Serviço da nova linha" }).press("Enter");
       await expect.poll(() => api.writes().filter((call) => call.method === "POST").length).toBe(1);
       expect(api.lines.at(-1)?.["category"]).toBe("ACTIVITY");
       if (shotsDir !== undefined) {
@@ -311,6 +316,31 @@ for (const viewport of sheetViewports) {
     });
   });
 }
+
+test.describe("Catalog (1440)", () => {
+  test.use({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+
+  test("autocomplete open in the grid and the catalog screen", async ({ page }) => {
+    const quotes = new MockQuoteApi();
+    const catalog = new MockCatalogApi(quotes);
+    await install(page, {
+      handle: (method, path, body) =>
+        catalog.handle(method, path, body) ?? quotes.handle(method, path, body),
+    });
+    await page.goto(`${origin}/#/orcamentos/${QUOTE_ID}`);
+    await page.getByRole("gridcell", { name: "Serviço da nova linha" }).click();
+    const input = page.getByRole("combobox", { name: "Serviço da nova linha" });
+    await input.fill("hotel");
+    await expect(page.getByRole("listbox")).toBeVisible();
+    await input.press("ArrowDown");
+    await input.scrollIntoViewIfNeeded();
+    await shot(page, "qc-grid-autocomplete", false);
+    await page.goto(`${origin}/#/definicoes/catalogo`);
+    await expect(page.getByRole("table", { name: "Catálogo de serviços" })).toBeVisible();
+    await expect(page.getByText("Hotel Miramar")).toBeVisible();
+    await shot(page, "qc-catalog-settings", false);
+  });
+});
 
 async function freePort(): Promise<number> {
   return new Promise((done, fail) => {

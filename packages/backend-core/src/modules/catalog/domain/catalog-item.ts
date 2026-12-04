@@ -76,8 +76,8 @@ export interface CatalogListQuery {
  * Accent- and case-insensitive matching. The same character map is applied in SQL (translate(lower(...)))
  * and to the search text here, so both sides compare on plain ASCII letters.
  */
-export const CATALOG_SEARCH_FROM = "áàâãäéèêëíìîïóòôõöúùûüçñ";
-export const CATALOG_SEARCH_TO = "aaaaaeeeeiiiiooooouuuucn";
+export const CATALOG_SEARCH_FROM = "áàâãäéèêëíìîïóòôõöúùûüçñÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇÑ";
+export const CATALOG_SEARCH_TO = "aaaaaeeeeiiiiooooouuuucnaaaaaeeeeiiiiooooouuuucn";
 
 export const normalizeCatalogSearch = (value: string): string =>
   [...value.toLowerCase()]

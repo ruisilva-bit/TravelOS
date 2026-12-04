@@ -226,6 +226,9 @@ export function AgencySettingsView({
         description="Dados da agência e estado da ligação ao site."
         actions={
           <>
+            <a className="ds-button ds-button--ghost" href="#/definicoes/catalogo">
+              Catálogo
+            </a>
             <a className="ds-button ds-button--ghost" href="#/definicoes/formularios">
               Formulários de pedido
             </a>

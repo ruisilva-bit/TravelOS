@@ -1,17 +1,22 @@
-import { Dialog, StateMessage, TextField } from "@travelos/design-system";
-import { useEffect, useState } from "react";
+import { Dialog, Select, StateMessage } from "@travelos/design-system";
+import { useCallback, useEffect, useState } from "react";
 
-import { AdminApiError, createAdminQuote, listAdminLeads } from "./api.js";
+import {
+  AdminApiError,
+  createAdminQuote,
+  createAdminQuoteFromTemplate,
+  listAdminQuoteTemplates,
+} from "./api.js";
 import { crmErrorMessage, isAuthenticationRequired } from "./crm-shared.js";
+import { LeadPicker, useLeadChoices } from "./quote-lead-picker.js";
+import type { LeadChoice } from "./quote-lead-picker.js";
 
-export interface LeadChoice {
-  readonly id: string;
-  readonly name: string;
-  readonly detail?: string | undefined;
-}
+export type { LeadChoice } from "./quote-lead-picker.js";
 
 export const QUOTE_LEAD_NOT_QUALIFIED_MESSAGE =
   "Não foi possível criar o orçamento. Confirme que a lead está qualificada e ligada a um cliente.";
+
+type Template = Awaited<ReturnType<typeof listAdminQuoteTemplates>>["items"][number];
 
 export interface QuoteCreateDialogProps {
   /** Leads to choose from. When absent, qualified leads are loaded. */
@@ -22,49 +27,40 @@ export interface QuoteCreateDialogProps {
   readonly onAuthenticationRequired: () => void;
 }
 
-/** "Novo orçamento": pick the lead (a quote always belongs to a lead and its customer) and open the editor. */
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+/** "Novo orçamento": pick the lead (and optionally a template) and open the editor. */
 export function QuoteCreateDialog({
   leads,
   presetLeadId,
   onClose,
   onAuthenticationRequired,
 }: QuoteCreateDialogProps) {
-  const [choices, setChoices] = useState<readonly LeadChoice[] | null>(leads ?? null);
   const [selected, setSelected] = useState<string | null>(presetLeadId ?? null);
-  const [search, setSearch] = useState("");
+  const [templates, setTemplates] = useState<readonly Template[]>([]);
+  const [templateId, setTemplateId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const choices = useLeadChoices(
+    leads,
+    presetLeadId !== undefined,
+    onAuthenticationRequired,
+    useCallback((message: string) => setError(message), []),
+  );
 
   useEffect(() => {
-    if (leads !== undefined || presetLeadId !== undefined) return;
     let current = true;
-    void listAdminLeads({ limit: 50, cursor: null, state: "QUALIFIED" }).then(
-      (page) => {
-        if (!current) return;
-        setChoices(
-          page.items.map((lead) => ({
-            id: lead.id,
-            name: `${lead.contactGivenName} ${lead.contactFamilyName}`.trim(),
-            detail: lead.contactEmail ?? lead.contactPhone ?? undefined,
-          })),
-        );
-      },
-      (failure: unknown) => {
-        if (!current) return;
-        if (isAuthenticationRequired(failure)) onAuthenticationRequired();
-        setChoices([]);
-        setError(crmErrorMessage(failure));
-      },
+    // Templates are optional: without permission (or on failure) the section simply stays hidden.
+    void listAdminQuoteTemplates().then(
+      (page) => current && setTemplates(page.items),
+      () => undefined,
     );
     return () => {
       current = false;
     };
-  }, [leads, presetLeadId, onAuthenticationRequired]);
+  }, []);
 
-  const needle = search.trim().toLowerCase();
-  const visible = (choices ?? []).filter(
-    (lead) => needle === "" || lead.name.toLowerCase().includes(needle),
-  );
+  const template = templates.find((entry) => entry.id === templateId);
 
   const create = async (): Promise<void> => {
     if (selected === null) {
@@ -74,7 +70,11 @@ export function QuoteCreateDialog({
     setBusy(true);
     setError(null);
     try {
-      const quote = await createAdminQuote({ leadId: selected });
+      const quote =
+        template === undefined
+          ? await createAdminQuote({ leadId: selected })
+          : (await createAdminQuoteFromTemplate({ templateId: template.id, leadId: selected }))
+              .quote;
       window.location.hash = `#/orcamentos/${encodeURIComponent(quote.id)}`;
       onClose();
     } catch (failure) {
@@ -109,35 +109,28 @@ export function QuoteCreateDialog({
       ) : choices === null ? (
         <StateMessage role="status">A carregar leads…</StateMessage>
       ) : (
-        <div className="q-leadpicker">
-          {choices.length > 6 ? (
-            <TextField
-              label="Procurar lead"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          ) : null}
-          {visible.length === 0 ? (
-            <p className="q-leadpicker__empty">
-              {choices.length === 0
-                ? "Não há leads qualificadas. Qualifique uma lead para criar um orçamento."
-                : "Nenhuma lead corresponde à pesquisa."}
+        <LeadPicker choices={choices} selected={selected} onSelect={setSelected} />
+      )}
+      {templates.length === 0 ? null : (
+        <div className="q-template-pick">
+          <Select
+            label="A partir de um modelo"
+            value={templateId}
+            onChange={(event) => setTemplateId(event.target.value)}
+          >
+            <option value="">Sem modelo (orçamento em branco)</option>
+            {templates.map((entry) => (
+              <option key={entry.id} value={entry.id}>
+                {entry.name}
+              </option>
+            ))}
+          </Select>
+          {template === undefined ? null : (
+            <p role="status" className="q-template-pick__preview">
+              {plural(template.lineCount, "linha", "linhas")}
+              {template.dayCount > 0 ? `, ${plural(template.dayCount, "dia", "dias")}` : ""}. As
+              datas seguem a viagem do pedido.
             </p>
-          ) : (
-            <ul aria-label="Leads">
-              {visible.map((lead) => (
-                <li key={lead.id}>
-                  <button
-                    type="button"
-                    aria-pressed={selected === lead.id}
-                    onClick={() => setSelected(lead.id)}
-                  >
-                    <span>{lead.name}</span>
-                    {lead.detail === undefined ? null : <small>{lead.detail}</small>}
-                  </button>
-                </li>
-              ))}
-            </ul>
           )}
         </div>
       )}

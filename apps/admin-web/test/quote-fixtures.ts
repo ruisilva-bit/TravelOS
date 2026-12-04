@@ -465,6 +465,20 @@ export class MockQuoteApi {
   }
 
   /** The set of calls whose method is not GET, in order. */
+  /** A new line added on the server side (catalog tests); returns the new detail. */
+  append(over: Json): Json {
+    const section = (over["section"] as "BASE" | "OPTION" | undefined) ?? "BASE";
+    this.lines.push(
+      blankLine(this.next++, {
+        supplier: null,
+        ...over,
+        section,
+        position: this.sorted(section).length,
+      }),
+    );
+    return this.bump();
+  }
+
   writes(): { method: string; path: string; body: unknown }[] {
     return this.calls.filter((c) => c.method !== "GET");
   }

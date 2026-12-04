@@ -339,3 +339,21 @@
     margin-left: auto;
   }
 }
+
+.q-template-pick {
+  margin-top: var(--space-3);
+}
+
+.q-template-pick__preview {
+  margin: var(--space-2) 0 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.q-dup-choice {
+  display: flex;
+  gap: var(--space-4);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  border: 0;
+}

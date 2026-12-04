@@ -17,6 +17,7 @@ import { GlobalSearch } from "./global-search.js";
 import { LeadsView } from "./leads-view.js";
 import { PipelineBoardView } from "./pipeline/board-view.js";
 import { FormsView } from "./forms/forms-view.js";
+import { CatalogSettingsView } from "./catalog/catalog-settings-view.js";
 import { StageSettingsView } from "./pipeline/stage-settings-view.js";
 import { QuotesView } from "./quotes-view.js";
 import { PermissionsProvider } from "./permissions.js";
@@ -58,6 +59,7 @@ interface AdminWorkspaceViewProps {
     | "pipeline"
     | "stage-settings"
     | "settings"
+    | "catalog-settings"
     | "forms"
     | "form-detail"
     | "lead-detail"
@@ -429,7 +431,10 @@ export function AdminWorkspaceView({
   const activeHref =
     page === "overview"
       ? "#/"
-      : page === "settings" || page === "forms" || page === "form-detail"
+      : page === "settings" ||
+          page === "catalog-settings" ||
+          page === "forms" ||
+          page === "form-detail"
         ? "#/definicoes"
         : page === "staff-invitations"
           ? "#/equipa"
@@ -499,6 +504,8 @@ export function AdminWorkspaceView({
             formId={page === "form-detail" ? formId : null}
             onAuthenticationRequired={onAuthenticationRequired}
           />
+        ) : page === "catalog-settings" ? (
+          <CatalogSettingsView onAuthenticationRequired={onAuthenticationRequired} />
         ) : page === "settings" ? (
           <AgencySettingsView onAuthenticationRequired={onAuthenticationRequired} />
         ) : page === "staff-invitations" ? (

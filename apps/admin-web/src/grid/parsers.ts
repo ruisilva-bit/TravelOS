@@ -117,3 +117,44 @@ export const parseIntegerInput = (text: string): number | "" | null => {
   if (value === "") return "";
   return /^\d{1,6}$/u.test(value) ? Number(value) : null;
 };
+
+export type Parsed = { readonly ok: true; readonly value: string } | { readonly ok: false };
+
+/** Parses what was typed into a cell of this kind; `how` decides whether a PVP suggestion applies. */
+export const parseCellText = (
+  kind: string,
+  text: string,
+  how: string,
+  options: {
+    readonly fractionDigits: number;
+    readonly suggestion: string | undefined;
+    readonly min: number | undefined;
+    readonly max: number | undefined;
+    readonly reference: string | null;
+  },
+): Parsed => {
+  const { fractionDigits, suggestion, min, max, reference } = options;
+  if (kind === "money") {
+    // The suggestion is only ever accepted by Enter or Tab, never by leaving the cell.
+    if (text.trim() === "" && suggestion !== undefined && (how === "Enter" || how === "Tab"))
+      return { ok: true, value: suggestion };
+    const parsed = parseDecimalInput(text, fractionDigits);
+    return parsed === null ? { ok: false } : { ok: true, value: parsed };
+  }
+  if (kind === "date") {
+    const parsed = parseDateInput(text, reference);
+    return parsed === null ? { ok: false } : { ok: true, value: parsed };
+  }
+  if (kind === "integer") {
+    const parsed = parseIntegerInput(text);
+    if (parsed === null) return { ok: false };
+    if (
+      parsed === ""
+        ? min !== undefined
+        : (min !== undefined && parsed < min) || (max !== undefined && parsed > max)
+    )
+      return { ok: false };
+    return { ok: true, value: String(parsed) };
+  }
+  return { ok: true, value: text };
+};

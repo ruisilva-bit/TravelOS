@@ -2,6 +2,7 @@ import { useCallback } from "react";
 
 import {
   addAdminQuoteLine,
+  addAdminQuoteLineFromCatalog,
   deleteAdminQuoteLine,
   duplicateAdminQuoteLine,
   reorderAdminQuoteLines,
@@ -101,6 +102,19 @@ export function useQuoteActions(editor: ReturnType<typeof useQuoteEditor>, quote
     [run, quoteId],
   );
 
+  /** Creates a line from a catalog item; resolves to its id (null when the write failed). */
+  const addFromCatalog = useCallback(
+    async (section: QuoteSection, catalogItemId: string): Promise<string | null> => {
+      let before = new Set<string>();
+      const after = await run((current) => {
+        before = idsOf(current);
+        return addAdminQuoteLineFromCatalog(quoteId, { catalogItemId, sheet: section });
+      });
+      return after?.lines.find((entry) => !before.has(entry.id))?.id ?? null;
+    },
+    [run, quoteId],
+  );
+
   /** Pasted block: one line per row, created one after the other. */
   const addLines = useCallback(
     async (section: QuoteSection, lines: readonly PastedLine[]): Promise<string | null> => {
@@ -178,6 +192,7 @@ export function useQuoteActions(editor: ReturnType<typeof useQuoteEditor>, quote
     patchLine,
     addLine,
     addLines,
+    addFromCatalog,
     duplicate,
     remove,
     reorder,

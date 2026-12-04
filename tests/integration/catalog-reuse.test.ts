@@ -161,6 +161,16 @@ describe.sequential("agency catalog, quote duplication and templates over Postgr
       limit: 20,
     });
     expect(byAccentedTerm.map((item) => item.id)).toEqual([hotelId]);
+    const upper = await catalog.createItem(editorCookie, {
+      category: "ACTIVITY",
+      service: "Visita a Évora",
+      supplierName: "ÉVORA TURISMO",
+    });
+    for (const term of ["evora", "ÉVORA", "Évora"]) {
+      const found = await catalog.listItems(editorCookie, { q: term, category: null, limit: 20 });
+      expect(found.map((item) => item.id)).toEqual([upper.id]);
+    }
+    await catalog.archiveItem(editorCookie, upper.id, upper.lockVersion);
     const flights = await catalog.listItems(editorCookie, {
       q: null,
       category: "FLIGHT",

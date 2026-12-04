@@ -24,6 +24,7 @@ type AdminRoute =
   | { readonly kind: "pipeline" }
   | { readonly kind: "stage-settings" }
   | { readonly kind: "settings" }
+  | { readonly kind: "catalog-settings" }
   | { readonly kind: "forms" }
   | { readonly kind: "form-detail"; readonly formId: string }
   | { readonly kind: "lead-detail"; readonly leadId: string }
@@ -50,6 +51,7 @@ const readRoute = (): AdminRoute => {
   if (rawPath === "/leads") return { kind: "leads" };
   if (rawPath === "/pedidos") return { kind: "pipeline" };
   if (rawPath === "/definicoes") return { kind: "settings" };
+  if (rawPath === "/definicoes/catalogo") return { kind: "catalog-settings" };
   if (rawPath === "/definicoes/etapas") return { kind: "stage-settings" };
   if (rawPath === "/definicoes/formularios") return { kind: "forms" };
   const formMatch = /^\/definicoes\/formularios\/([^/]+)$/u.exec(rawPath);
@@ -175,6 +177,7 @@ export function AdminRoot() {
       route.kind === "pipeline" ||
       route.kind === "stage-settings" ||
       route.kind === "settings" ||
+      route.kind === "catalog-settings" ||
       route.kind === "forms" ||
       route.kind === "form-detail" ||
       route.kind === "lead-detail" ||

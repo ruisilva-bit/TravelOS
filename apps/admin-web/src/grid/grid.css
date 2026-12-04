@@ -82,3 +82,57 @@
   font-size: var(--font-size-xs);
   white-space: nowrap;
 }
+
+/* Autocomplete list (rendered in a portal, positioned from the input). */
+.g-suggest {
+  position: fixed;
+  z-index: 60;
+  max-height: 18rem;
+  margin: 0;
+  padding: var(--space-1);
+  overflow-y: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+  list-style: none;
+}
+
+.g-suggest__option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: var(--font-size-sm);
+}
+
+.g-suggest__option[aria-selected="true"],
+.g-suggest__option:hover {
+  background: var(--status-info-bg);
+}
+
+.g-suggest__main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.g-suggest__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.g-suggest__detail {
+  color: var(--text-muted);
+}
+
+.g-suggest__trailing {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

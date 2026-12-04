@@ -855,3 +855,35 @@
   color: var(--text-muted);
   font-size: var(--font-size-xs);
 }
+
+/* Catalog settings */
+.cat-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.cat-actions {
+  display: inline-flex;
+  gap: var(--space-1);
+}
+
+.cat-form {
+  display: grid;
+  gap: var(--space-3);
+  max-height: 60vh;
+  margin-top: var(--space-3);
+  overflow-y: auto;
+}
+
+.cat-form__row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-3);
+}
+
+.cat-form__row--wrap {
+  grid-template-columns: repeat(2, 1fr);
+}

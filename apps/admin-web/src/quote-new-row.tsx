@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
 import type { ClipboardEvent, DragEvent } from "react";
 
+import { CatalogServiceCell } from "./catalog/catalog-cells.js";
+import type { CatalogItem } from "./catalog/catalog-cells.js";
 import { GridCell, GridRow } from "./grid/index.js";
 import type { CommitKey } from "./grid/index.js";
 import type { QuoteSection } from "./quote-format.js";
@@ -21,6 +23,11 @@ export interface QuoteNewRowProps {
   readonly reference: string | null;
   /** Creates the line; resolves to its id (null when the write failed). */
   readonly onCreate: (section: QuoteSection, service: string) => Promise<string | null>;
+  /** Creates the line from a catalog item; resolves to its id (null when the write failed). */
+  readonly onCreateFromCatalog: (
+    section: QuoteSection,
+    item: CatalogItem,
+  ) => Promise<string | null>;
   readonly onPaste: (section: QuoteSection, lines: readonly PastedLine[]) => Promise<string | null>;
   /** Called once the new line exists, with the key that created it, to place focus. */
   readonly onCreated: (lineId: string, how: CommitKey) => void;
@@ -38,6 +45,7 @@ export function QuoteNewRow({
   reference,
   onCreate,
   onPaste,
+  onCreateFromCatalog,
   onCreated,
   onDragOver,
 }: QuoteNewRowProps) {
@@ -61,6 +69,18 @@ export function QuoteNewRow({
       busy.current = false;
       setPending(null);
       if (id !== null) onCreated(id, how);
+    });
+  };
+
+  const pick = (item: CatalogItem): void => {
+    if (busy.current) return;
+    busy.current = true;
+    setNotice(null);
+    setPending(item.service);
+    void onCreateFromCatalog(section, item).then((id) => {
+      busy.current = false;
+      setPending(null);
+      if (id !== null) onCreated(id, "Enter");
     });
   };
 
@@ -112,7 +132,7 @@ export function QuoteNewRow({
           {optional ? "Opcional" : "Incluído"}
         </span>
       </GridCell>
-      <GridCell
+      <CatalogServiceCell
         col="service"
         colIndex={at("service")}
         label="Serviço da nova linha"
@@ -123,6 +143,7 @@ export function QuoteNewRow({
         maxLength={200}
         placeholder="Escreva um serviço para adicionar…"
         onCommit={create}
+        onPick={pick}
       />
       <td className="q-new-hint" colSpan={rest} aria-hidden={notice === null ? true : undefined}>
         {notice !== null ? (

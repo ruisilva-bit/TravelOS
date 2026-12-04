@@ -9,6 +9,7 @@ import {
   StatusPill,
   Tabs,
   ToastProvider,
+  useToast,
 } from "@travelos/design-system";
 import { useEffect, useRef, useState } from "react";
 
@@ -20,6 +21,7 @@ import {
   declineAdminQuote,
   reviseAdminQuote,
   revokeAdminQuoteShareLink,
+  saveAdminQuoteLineToCatalog,
 } from "./api.js";
 import { crmErrorMessage, isAuthenticationRequired } from "./crm-shared.js";
 import { formatDate } from "./format.js";
@@ -27,6 +29,7 @@ import { DraftTextArea } from "./quote-fields.js";
 import { STATE_LABELS, daysBetween } from "./quote-format.js";
 import { ProposalEditor } from "./proposal-editor.js";
 import { QuoteStateBanner } from "./quote-banners.js";
+import { QuoteDuplicateDialog, QuoteTemplateDialog } from "./quote-reuse-dialogs.js";
 import { QuoteGrid } from "./quote-grid.js";
 import type { FocusRequest } from "./quote-grid.js";
 import { QuoteSendDialog } from "./quote-send-dialog.js";
@@ -37,6 +40,7 @@ import { useQuoteActions } from "./use-quote-actions.js";
 import { QUOTE_CONFLICT_MESSAGE, useQuoteEditor } from "./use-quote-editor.js";
 
 type Confirm = "decline" | "archive" | null;
+type Reuse = "duplicate" | "template" | null;
 
 function QuoteEditorBody({
   quoteId,
@@ -47,9 +51,11 @@ function QuoteEditorBody({
 }) {
   const editor = useQuoteEditor(quoteId, onAuthenticationRequired);
   const { detail, run, load, saving } = editor;
+  const { notify } = useToast();
   const actions = useQuoteActions(editor, quoteId);
   const [sending, setSending] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
+  const [reuse, setReuse] = useState<Reuse>(null);
   const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null);
   const [shiftPrompt, setShiftPrompt] = useState<{ next: string; days: number } | null>(null);
   const [savedOnce, setSavedOnce] = useState(false);
@@ -101,7 +107,17 @@ function QuoteEditorBody({
   const [stateLabel, stateTone] = STATE_LABELS[quote.state];
   const id = quote.id;
 
-  const { patchHeader, patchLine, addLine, addLines, duplicate, remove, reorder } = actions;
+  const { patchHeader, patchLine, addLine, addLines, addFromCatalog, duplicate, remove, reorder } =
+    actions;
+  const saveToCatalog = (line: { id: string }): void => {
+    saveAdminQuoteLineToCatalog(id, line.id).then(
+      () => notify("Guardado no catálogo.", "success"),
+      (failure: unknown) => {
+        if (isAuthenticationRequired(failure)) onAuthenticationRequired();
+        else notify(crmErrorMessage(failure), "danger");
+      },
+    );
+  };
   const focusCell = (lineId: string, col: string): void =>
     setFocusRequest({ lineId, col, nonce: Date.now() });
 
@@ -139,6 +155,8 @@ function QuoteEditorBody({
   };
 
   const more = [
+    { key: "duplicate", label: "Duplicar orçamento", onSelect: () => setReuse("duplicate") },
+    { key: "template", label: "Guardar como modelo", onSelect: () => setReuse("template") },
     ...(quote.state === "SENT"
       ? [{ key: "decline", label: "Marcar como recusado", onSelect: () => setConfirm("decline") }]
       : []),
@@ -234,6 +252,8 @@ function QuoteEditorBody({
                       addLine({ section, service, category })
                     }
                     onPasteLines={addLines}
+                    onCreateFromCatalog={(section, item) => addFromCatalog(section, item.id)}
+                    onSaveToCatalog={saveToCatalog}
                     onDuplicate={duplicate}
                     onDelete={remove}
                     onReorder={reorder}
@@ -288,6 +308,21 @@ function QuoteEditorBody({
           },
         ]}
       />
+      {reuse === "duplicate" ? (
+        <QuoteDuplicateDialog
+          quoteId={id}
+          onClose={() => setReuse(null)}
+          onAuthenticationRequired={onAuthenticationRequired}
+        />
+      ) : null}
+      {reuse === "template" ? (
+        <QuoteTemplateDialog
+          quoteId={id}
+          title={quote.title}
+          onClose={() => setReuse(null)}
+          onAuthenticationRequired={onAuthenticationRequired}
+        />
+      ) : null}
       {sending ? (
         <QuoteSendDialog
           detail={detail}
