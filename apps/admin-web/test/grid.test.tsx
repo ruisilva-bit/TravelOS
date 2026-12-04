@@ -294,6 +294,20 @@ describe("grid suggestions", () => {
     expect(commits).toEqual([["1", "price", "118.00"]]);
   });
 
+  it("clicking into an empty cell with a suggestion and clicking away saves nothing", () => {
+    render(<Harness suggestion="118.00" />);
+    fireEvent.click(cell("Preço 1"));
+    fireEvent.blur(input("Preço 1"));
+    expect(commits).toEqual([]);
+    fireEvent.click(cell("Preço 1"));
+    fireEvent.keyDown(input("Preço 1"), { key: "Escape" });
+    expect(commits).toEqual([]);
+    // Enter in the open, empty cell does accept it.
+    fireEvent.click(cell("Preço 1"));
+    fireEvent.keyDown(input("Preço 1"), { key: "Enter" });
+    expect(commits).toEqual([["1", "price", "118.00"]]);
+  });
+
   it("does not offer a suggestion on a cell that already has a value", () => {
     const onCommit = vi.fn();
     render(

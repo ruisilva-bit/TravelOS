@@ -88,6 +88,7 @@ export function QuoteGrid({
   const [drop, setDrop] = useState<DropTarget | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
+  const handledFocus = useRef<number | null>(null);
   const refocus = useRef<{ lineId: string; col: string } | null>(null);
   const root = useRef<HTMLDivElement | null>(null);
 
@@ -102,14 +103,17 @@ export function QuoteGrid({
 
   useEffect(() => {
     if (focusRequest === null || root.current === null) return;
+    if (handledFocus.current === focusRequest.nonce) return;
     const row = root.current.querySelector<HTMLElement>(`[data-line-id="${focusRequest.lineId}"]`);
+    // A line that was just created may reach the screen a moment after the request: retry on
+    // the next change of the lines, once.
     if (row === null) return;
+    handledFocus.current = focusRequest.nonce;
     row.scrollIntoView?.({ block: "nearest" });
     focusGridCell(root.current, focusRequest.lineId, focusRequest.col);
     setHighlight(focusRequest.lineId);
-    const timer = window.setTimeout(() => setHighlight(null), 2200);
-    return () => window.clearTimeout(timer);
-  }, [focusRequest]);
+    window.setTimeout(() => setHighlight(null), 2200);
+  }, [focusRequest, lines]);
 
   const warningsOf = (lineId: string): string[] =>
     warnings.filter((warning) => warning.lineId === lineId).map((w) => warningText(w.code));

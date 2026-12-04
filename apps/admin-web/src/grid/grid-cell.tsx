@@ -135,9 +135,11 @@ export function GridCell({
     }
   }, [editing]);
 
-  const parse = (text: string): Parsed => {
+  const parse = (text: string, how: CommitKey): Parsed => {
     if (kind === "money") {
-      if (text.trim() === "" && suggestion !== undefined) return { ok: true, value: suggestion };
+      // The suggestion is only ever accepted by Enter or Tab, never by leaving the cell.
+      if (text.trim() === "" && suggestion !== undefined && (how === "Enter" || how === "Tab"))
+        return { ok: true, value: suggestion };
       const parsed = parseDecimalInput(text, fractionDigits);
       return parsed === null ? { ok: false } : { ok: true, value: parsed };
     }
@@ -171,7 +173,7 @@ export function GridCell({
   const finish = (commit: boolean, how: CommitKey): boolean => {
     if (draft === null) return true;
     if (commit) {
-      const parsed = parse(draft);
+      const parsed = parse(draft, how);
       if (!parsed.ok) {
         // Never a silent revert: the cell stays open and marked until fixed or cancelled with Esc.
         setInvalid(true);
