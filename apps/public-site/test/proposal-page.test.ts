@@ -261,6 +261,10 @@ describe("snapshot checks", () => {
     void row;
     form.dispatchEvent(new Event("submit", { cancelable: true }));
     await flush();
+    // The flag key is a SHA-256 digest (crypto.subtle is async), so wait for it instead of assuming one tick.
+    await vi.waitFor(() => {
+      expect(sessionStorage.length).toBe(1);
+    });
     const keys = Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i));
     const digest = createHash("sha256").update(TOKEN).digest("hex");
     expect(keys).toEqual([`travelos-traveller-data-sent:${digest.slice(0, 16)}`]);
