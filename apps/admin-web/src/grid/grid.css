@@ -1,0 +1,71 @@
+/* Generic spreadsheet grid cells. Tokens only. */
+.g-cell {
+  position: relative;
+  height: 2.25rem;
+  padding: 0 var(--space-2);
+  border-top: 1px solid var(--border-rule);
+  overflow: hidden;
+  cursor: cell;
+  font-size: var(--font-size-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.g-cell[aria-disabled="true"],
+.g-cell[aria-readonly="true"] {
+  cursor: default;
+}
+
+.g-cell[aria-disabled="true"] {
+  color: var(--text-muted);
+}
+
+.g-cell:focus {
+  background: var(--surface-raised);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.g-cell[data-align="end"] {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.g-cell__text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.g-cell__text[data-empty="true"] {
+  color: var(--text-muted);
+}
+
+.g-cell[data-editing="true"] {
+  overflow: visible;
+}
+
+.g-cell__input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0 var(--space-2);
+  border: 0;
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+  text-align: inherit;
+}
+
+.g-cell__input[aria-invalid="true"] {
+  outline-color: var(--action-negative);
+}
+
+.g-ghost {
+  color: var(--text-muted);
+  font-style: italic;
+}
