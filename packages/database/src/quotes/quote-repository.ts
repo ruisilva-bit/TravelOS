@@ -28,6 +28,9 @@ import {
   type QuoteSharedRecord,
   type QuoteShareLinkRecord,
   type QuoteState,
+  type QuoteCopy,
+  type QuoteTemplateRecord,
+  type CatalogItemDetails,
   type QuoteVersionRecord,
   type StaffAuthorizationOperationProof,
   type StaffPermissionId,
@@ -47,6 +50,7 @@ import {
 } from "../trip-operations/staff-trip-workspace-write-operations.js";
 import { createStructuredLogger } from "@travelos/observability";
 import { createTransactionalPipelinePort } from "../pipeline/pipeline-store.js";
+import { CATALOG_COLUMNS, mapCatalogRow, type CatalogRow } from "../catalog/catalog-repository.js";
 import { createUuidV7 } from "../uuidv7.js";
 
 type DatabaseShape = Record<string, never>;
@@ -454,6 +458,49 @@ const readAggregateRows = async (
     versions,
   };
 };
+
+/** Inserts one line at a given position (DRAFT enforced by the trigger); returns its id. */
+const insertLineRow = async (
+  database: Kysely<DatabaseShape>,
+  agencyId: OpaqueId,
+  quoteId: OpaqueId,
+  section: QuoteLineSection,
+  position: number,
+  draft: QuoteLineDraft,
+): Promise<string> => {
+  const lineId = createUuidV7();
+  const values = lineValues(draft);
+  await sql`
+    INSERT INTO "sales"."quote_line" ("id", "agencyId", "quoteId", "section", "position", "category", "service",
+      "supplier", "description", "startDate", "endDate", "quantity", "netSupplierMinor", "recommendedMinor",
+      "pvpMinor", "customerVisible", "imageUrl", "internalNote", "fromIata", "toIata", "departTime",
+      "arriveTime", "carrier", "flightNumber", "baggage", "roomType", "boardBasis", "location")
+    VALUES (${lineId}::uuid, ${agencyId}::uuid, ${quoteId}::uuid, ${section}, ${position},
+      ${values.category}, ${values.service}, ${values.supplier}, ${values.description},
+      ${values.startDate}::date, ${values.endDate}::date, ${values.quantity},
+      ${values.netSupplierMinor}::bigint, ${values.recommendedMinor}::bigint, ${values.pvpMinor}::bigint,
+      ${values.customerVisible}, ${values.imageUrl}, ${values.internalNote}, ${values.fromIata},
+      ${values.toIata}, ${values.departTime}::time, ${values.arriveTime}::time, ${values.carrier},
+      ${values.flightNumber}, ${values.baggage}, ${values.roomType}, ${values.boardBasis}, ${values.location})
+  `.execute(database);
+  return lineId;
+};
+
+const nextLinePosition = async (
+  database: Kysely<DatabaseShape>,
+  agencyId: OpaqueId,
+  quoteId: OpaqueId,
+  section: QuoteLineSection,
+): Promise<number> =>
+  first(
+    (
+      await sql<{ position: number }>`
+        SELECT (COALESCE(MAX("position"), -1) + 1)::integer AS "position"
+          FROM "sales"."quote_line"
+         WHERE "agencyId" = ${agencyId}::uuid AND "quoteId" = ${quoteId}::uuid AND "section" = ${section}
+      `.execute(database)
+    ).rows,
+  )?.position ?? 0;
 
 const outcomeOf = (rows: readonly { readonly result: string }[]): string => {
   const row = first(rows);
@@ -868,30 +915,8 @@ export const createPostgresQuoteRepository = (
         const quote = await lockQuoteOrThrow(database, agencyId, quoteId);
         if (quote === null) return { outcome: "NOT_FOUND", lineId: null };
         if (quote.state !== "DRAFT") return { outcome: "NOT_DRAFT", lineId: null };
-        const next = first(
-          (
-            await sql<{ position: number }>`
-              SELECT (COALESCE(MAX("position"), -1) + 1)::integer AS "position"
-                FROM "sales"."quote_line"
-               WHERE "agencyId" = ${agencyId}::uuid AND "quoteId" = ${quoteId}::uuid AND "section" = ${section}
-            `.execute(database)
-          ).rows,
-        );
-        const lineId = createUuidV7();
-        const values = lineValues(draft);
-        await sql`
-          INSERT INTO "sales"."quote_line" ("id", "agencyId", "quoteId", "section", "position", "category", "service",
-            "supplier", "description", "startDate", "endDate", "quantity", "netSupplierMinor", "recommendedMinor",
-            "pvpMinor", "customerVisible", "imageUrl", "internalNote", "fromIata", "toIata", "departTime",
-            "arriveTime", "carrier", "flightNumber", "baggage", "roomType", "boardBasis", "location")
-          VALUES (${lineId}::uuid, ${agencyId}::uuid, ${quoteId}::uuid, ${section}, ${next?.position ?? 0},
-            ${values.category}, ${values.service}, ${values.supplier}, ${values.description},
-            ${values.startDate}::date, ${values.endDate}::date, ${values.quantity},
-            ${values.netSupplierMinor}::bigint, ${values.recommendedMinor}::bigint, ${values.pvpMinor}::bigint,
-            ${values.customerVisible}, ${values.imageUrl}, ${values.internalNote}, ${values.fromIata},
-            ${values.toIata}, ${values.departTime}::time, ${values.arriveTime}::time, ${values.carrier},
-            ${values.flightNumber}, ${values.baggage}, ${values.roomType}, ${values.boardBasis}, ${values.location})
-        `.execute(database);
+        const position = await nextLinePosition(database, agencyId, quoteId, section);
+        const lineId = await insertLineRow(database, agencyId, quoteId, section, position, draft);
         return { outcome: "CREATED", lineId: asOpaqueId(lineId) };
       });
     },
@@ -1302,6 +1327,193 @@ export const createPostgresQuoteRepository = (
         .catch((error: unknown) => {
           throw mapPostgresMutationError(error);
         });
+    },
+
+    async insertQuoteCopy(agencyId, copy: QuoteCopy, authorization) {
+      return inTransaction(agencyId, authorization, PERMISSIONS.CREATE, async (database) => {
+        const header = copy.header;
+        const number = outcomeOf(
+          (
+            await sql<{ result: string }>`
+              SELECT sales.next_quote_number(${agencyId}::uuid, ${header.year}::integer) AS "result"
+            `.execute(database)
+          ).rows,
+        );
+        const quoteId = createUuidV7();
+        await sql`
+          INSERT INTO "sales"."quote" ("id", "agencyId", "customerId", "leadId", "number", "title", "destination",
+                                       "startDate", "endDate", "adults", "children", "validUntil", "currencyCode",
+                                       "pvpOverrideMinor", "targetMarginBp", "agencyNetShareBp", "depositBp",
+                                       "balanceDueDays", "roundingUnit", "heroImageUrl", intro, "internalNotes",
+                                       "excludedItems", "createdByStaffPrincipalId")
+          VALUES (${quoteId}::uuid, ${agencyId}::uuid, ${header.customerId}::uuid, ${header.leadId}::uuid,
+                  ${number}, ${header.title}, ${header.destination}, ${header.startDate}::date, ${header.endDate}::date,
+                  ${header.adults}, ${header.children}, ${header.validUntil}::date, ${header.currencyCode},
+                  ${header.pvpOverrideMinor === null ? null : header.pvpOverrideMinor.toString()}::bigint,
+                  ${header.targetMarginBp}, ${header.agencyNetShareBp}, ${header.depositBp}, ${header.balanceDueDays},
+                  ${header.roundingUnit}, ${header.heroImageUrl}, ${header.intro}, ${header.internalNotes},
+                  ${[...header.excludedItems]}::text[], ${authorization.session.staffPrincipalId})
+        `.execute(database);
+        for (const line of copy.lines) {
+          await insertLineRow(database, agencyId, quoteId, line.section, line.position, line.draft);
+        }
+        for (const day of copy.days) {
+          await sql`
+            INSERT INTO "sales"."quote_day" ("agencyId", "quoteId", "dayIndex", "title", "description")
+            VALUES (${agencyId}::uuid, ${quoteId}::uuid, ${day.dayIndex}, ${day.title}, ${day.description})
+          `.execute(database);
+        }
+        const aggregate = await readAggregateRows(database, agencyId, asOpaqueId(quoteId));
+        if (aggregate === null) throw new Error("Quote disappeared during its copy transaction");
+        await createTransactionalPipelinePort(database, asOpaqueId(agencyId)).applyEvent(
+          asOpaqueId(header.leadId),
+          "QUOTE_CREATED",
+          "AUTOMATIC",
+        );
+        return aggregate;
+      });
+    },
+
+    async insertLineFromCatalog(agencyId, quoteId, section, catalogItemId, authorization) {
+      return inTransaction(agencyId, authorization, PERMISSIONS.EDIT, async (database) => {
+        const quote = await lockQuoteOrThrow(database, agencyId, quoteId);
+        if (quote === null) return { outcome: "NOT_FOUND", lineId: null };
+        if (quote.state !== "DRAFT") return { outcome: "NOT_DRAFT", lineId: null };
+        const item = first(
+          (
+            await sql<CatalogRow>`
+              SELECT ${CATALOG_COLUMNS}
+                FROM "sales"."catalog_item" AS item
+               WHERE item."agencyId" = ${agencyId}::uuid AND item."id" = ${catalogItemId}::uuid
+                 AND NOT item."archived"
+            `.execute(database)
+          ).rows,
+        );
+        if (item === null) return { outcome: "ITEM_NOT_FOUND", lineId: null };
+        const used = outcomeOf(
+          (
+            await sql<{ result: string }>`
+              SELECT sales.record_catalog_item_use(${agencyId}::uuid, ${catalogItemId}::uuid) AS "result"
+            `.execute(database)
+          ).rows,
+        );
+        if (used !== "UPDATED") return { outcome: "ITEM_NOT_FOUND", lineId: null };
+        const mapped = mapCatalogRow(item);
+        const details: CatalogItemDetails = mapped.details ?? {};
+        const position = await nextLinePosition(database, agencyId, quoteId, section);
+        const lineId = await insertLineRow(database, agencyId, quoteId, section, position, {
+          category: mapped.category,
+          service: mapped.service,
+          supplier: mapped.supplierName,
+          description: mapped.description,
+          startDate: quote.startDate,
+          endDate: quote.endDate,
+          quantity: 1,
+          netSupplierMinor: mapped.netSupplierMinor ?? 0n,
+          recommendedMinor: mapped.recommendedMinor ?? 0n,
+          pvpMinor: mapped.pvpMinor ?? 0n,
+          customerVisible: true,
+          imageUrl: mapped.imageUrl,
+          internalNote: null,
+          fromIata: details.fromIata ?? null,
+          toIata: details.toIata ?? null,
+          departTime: details.departTime ?? null,
+          arriveTime: details.arriveTime ?? null,
+          carrier: details.carrier ?? null,
+          flightNumber: details.flightNumber ?? null,
+          baggage: details.baggage ?? null,
+          roomType: details.roomType ?? null,
+          boardBasis: details.boardBasis ?? null,
+          location: details.location ?? null,
+        });
+        return { outcome: "CREATED", lineId: asOpaqueId(lineId) };
+      });
+    },
+
+    async insertTemplate(agencyId, template, authorization): Promise<QuoteTemplateRecord> {
+      return inTransaction(agencyId, authorization, PERMISSIONS.EDIT, async (database) => {
+        const templateId = createUuidV7();
+        const row = first(
+          (
+            await sql<{
+              id: string;
+              name: string;
+              createdAt: Date;
+              lineCount: number;
+              dayCount: number;
+            }>`
+              INSERT INTO "sales"."quote_template" ("id", "agencyId", "name", "payload")
+              VALUES (${templateId}::uuid, ${agencyId}::uuid, ${template.name}, ${JSON.stringify(template.payload)}::jsonb)
+              RETURNING "id"::text AS "id", "name", "createdAt",
+                        jsonb_array_length("payload"->'lines')::integer AS "lineCount",
+                        jsonb_array_length("payload"->'days')::integer AS "dayCount"
+            `.execute(database)
+          ).rows,
+        );
+        if (row === null) throw new Error("PostgreSQL returned no quote template row");
+        return {
+          id: asOpaqueId(row.id),
+          name: row.name,
+          createdAt: row.createdAt.toISOString(),
+          lineCount: row.lineCount,
+          dayCount: row.dayCount,
+        };
+      });
+    },
+
+    async listTemplates(agencyId, authorization) {
+      return read(agencyId, authorization, PERMISSIONS.VIEW, async (database) => {
+        const rows = (
+          await sql<{
+            id: string;
+            name: string;
+            createdAt: Date;
+            lineCount: number;
+            dayCount: number;
+          }>`
+            SELECT template."id"::text AS "id", template."name", template."createdAt",
+                   jsonb_array_length(template."payload"->'lines')::integer AS "lineCount",
+                   jsonb_array_length(template."payload"->'days')::integer AS "dayCount"
+              FROM "sales"."quote_template" AS template
+             WHERE template."agencyId" = ${agencyId}::uuid AND NOT template."archived"
+             ORDER BY template."createdAt" DESC, template."id" DESC
+          `.execute(database)
+        ).rows;
+        return rows.map((row) => ({
+          id: asOpaqueId(row.id),
+          name: row.name,
+          createdAt: row.createdAt.toISOString(),
+          lineCount: row.lineCount,
+          dayCount: row.dayCount,
+        }));
+      });
+    },
+
+    async readTemplate(agencyId, templateId, authorization) {
+      return read(agencyId, authorization, PERMISSIONS.VIEW, async (database) => {
+        const row = first(
+          (
+            await sql<{ archived: boolean; payload: unknown }>`
+              SELECT template."archived", template."payload"
+                FROM "sales"."quote_template" AS template
+               WHERE template."agencyId" = ${agencyId}::uuid AND template."id" = ${templateId}::uuid
+            `.execute(database)
+          ).rows,
+        );
+        return row === null ? null : { archived: row.archived, payload: row.payload };
+      });
+    },
+
+    async archiveTemplate(agencyId, templateId, authorization) {
+      return inTransaction(agencyId, authorization, PERMISSIONS.EDIT, async (database) =>
+        outcomeOf(
+          (
+            await sql<{ result: string }>`
+              SELECT sales.archive_quote_template(${agencyId}::uuid, ${templateId}::uuid) AS "result"
+            `.execute(database)
+          ).rows,
+        ),
+      );
     },
   };
   return repository;

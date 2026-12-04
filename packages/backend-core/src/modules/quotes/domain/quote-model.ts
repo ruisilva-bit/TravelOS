@@ -232,6 +232,24 @@ export class QuoteNotFoundError extends Error {
   }
 }
 
+export class QuoteLineNotFoundError extends Error {
+  readonly code = "NOT_FOUND" as const;
+
+  constructor() {
+    super("Quote line not found");
+    this.name = "QuoteLineNotFoundError";
+  }
+}
+
+export class QuoteTemplateNotFoundError extends Error {
+  readonly code = "NOT_FOUND" as const;
+
+  constructor() {
+    super("Quote template not found");
+    this.name = "QuoteTemplateNotFoundError";
+  }
+}
+
 export class QuoteStaleError extends Error {
   readonly code = "OPTIMISTIC_CONFLICT" as const;
 
@@ -252,7 +270,7 @@ export class QuoteRuleError extends Error {
   }
 }
 
-const fail = (message: string): never => {
+export const fail = (message: string): never => {
   throw new InputValidationError(message);
 };
 
@@ -264,7 +282,7 @@ const containsControlCharacter = (text: string): boolean => {
   return false;
 };
 
-const asText = (value: unknown, label: string, maximum: number, minimum = 0): string => {
+export const asText = (value: unknown, label: string, maximum: number, minimum = 0): string => {
   if (typeof value !== "string") fail(`${label} must be text`);
   const text = (value as string).trim();
   if (text.length < minimum || text.length > maximum) {
@@ -274,13 +292,13 @@ const asText = (value: unknown, label: string, maximum: number, minimum = 0): st
   return text;
 };
 
-const asOptionalText = (value: unknown, label: string, maximum: number): string | null => {
+export const asOptionalText = (value: unknown, label: string, maximum: number): string | null => {
   if (value === null || value === undefined) return null;
   const text = asText(value, label, maximum);
   return text.length === 0 ? null : text;
 };
 
-const asOptionalDate = (value: unknown, label: string): string | null => {
+export const asOptionalDate = (value: unknown, label: string): string | null => {
   if (value === null || value === undefined) return null;
   if (typeof value !== "string") fail(`${label} must be a calendar date`);
   try {
@@ -290,7 +308,12 @@ const asOptionalDate = (value: unknown, label: string): string | null => {
   }
 };
 
-const asInteger = (value: unknown, label: string, minimum: number, maximum: number): number => {
+export const asInteger = (
+  value: unknown,
+  label: string,
+  minimum: number,
+  maximum: number,
+): number => {
   if (
     typeof value !== "number" ||
     !Number.isSafeInteger(value) ||
@@ -302,29 +325,29 @@ const asInteger = (value: unknown, label: string, minimum: number, maximum: numb
   return value as number;
 };
 
-const asMoney = (value: unknown, label: string): bigint => {
+export const asMoney = (value: unknown, label: string): bigint => {
   if (typeof value !== "bigint" || value < 0n || value > POSTGRES_BIGINT_MAX) {
     fail(`${label} must be a non-negative amount in minor units`);
   }
   return value as bigint;
 };
 
-const asOptionalMoney = (value: unknown, label: string): bigint | null =>
+export const asOptionalMoney = (value: unknown, label: string): bigint | null =>
   value === null || value === undefined ? null : asMoney(value, label);
 
-const asOptionalHttps = (value: unknown, label: string): string | null => {
+export const asOptionalHttps = (value: unknown, label: string): string | null => {
   const url = asOptionalText(value, label, 1_000);
   if (url !== null && !url.startsWith("https://")) fail(`${label} must be an https URL`);
   return url;
 };
 
-const asOptionalIata = (value: unknown, label: string): string | null => {
+export const asOptionalIata = (value: unknown, label: string): string | null => {
   if (value === null || value === undefined || value === "") return null;
   if (typeof value !== "string" || !IATA_PATTERN.test(value)) fail(`${label} must be an IATA code`);
   return value as string;
 };
 
-const asOptionalTime = (value: unknown, label: string): string | null => {
+export const asOptionalTime = (value: unknown, label: string): string | null => {
   if (value === null || value === undefined || value === "") return null;
   if (typeof value !== "string" || !TIME_PATTERN.test(value)) fail(`${label} must be HH:MM`);
   return value as string;

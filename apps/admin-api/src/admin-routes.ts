@@ -9,6 +9,7 @@ import { registerAdminPostAcceptanceRoutes } from "./post-acceptance-routes.js";
 import type { AdminExpressApplication, AdminRouteOptions } from "./admin-route-http.js";
 import { registerAdminPublicationRoutes } from "./publication-routes.js";
 import { registerAdminQuoteRoutes } from "./quote-routes.js";
+import { registerAdminCatalogRoutes } from "./catalog-routes.js";
 import { registerAdminShareLinkRoutes } from "./share-link-routes.js";
 import { registerAdminTripRoutes } from "./trip-routes.js";
 
@@ -26,6 +27,7 @@ export const registerAdminRoutes = (
   registerAdminLeadRoutes(application, options);
   registerAdminCrmRoutes(application, options);
   registerAdminQuoteRoutes(application, options);
+  registerAdminCatalogRoutes(application, options);
   registerAdminPipelineRoutes(application, options);
   registerAdminAgencyRoutes(application, options);
   registerAdminFormRoutes(application, options);

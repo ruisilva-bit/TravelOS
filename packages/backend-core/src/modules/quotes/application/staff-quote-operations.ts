@@ -32,6 +32,17 @@ import {
   type QuoteWarning,
 } from "../domain/quote-calculations.js";
 import {
+  QUOTE_TEMPLATE_LIST_LIMIT,
+  addIsoDays,
+  buildQuoteTemplatePayload,
+  materializeQuoteTemplate,
+  parseQuoteTemplatePayload,
+  validateQuoteTemplateName,
+  type QuoteTemplatePayloadV1,
+  type QuoteTemplateRecord,
+} from "../domain/quote-template.js";
+import { CatalogItemNotFoundError } from "../../catalog/domain/catalog-item.js";
+import {
   buildMailtoUrl,
   buildProposalMessageText,
   buildQuoteProposalV1,
@@ -46,6 +57,7 @@ import {
   QUOTE_LIST_MAXIMUM_LIMIT,
   QUOTE_VALIDITY_DAYS,
   QuoteNotFoundError,
+  QuoteTemplateNotFoundError,
   QuoteRuleError,
   QuoteStaleError,
   isQuoteState,
@@ -55,6 +67,7 @@ import {
   validateQuoteHeaderPatch,
   validateQuoteLineDraft,
   type QuoteAggregate,
+  type QuoteCreateDraft,
   type QuoteLeadBudget,
   type QuoteHeaderPatch,
   type QuoteLineDraft,
@@ -320,6 +333,69 @@ export interface QuoteRepository {
   }>;
   readQuoteShare(tokenHash: Uint8Array): Promise<QuoteSharedRecord | null>;
   acceptQuoteShare(tokenHash: Uint8Array, acceptedName: string): Promise<string>;
+  /** One transaction: the quote header, its lines and days (all DRAFT) and the lead's QUOTE_CREATED event. */
+  insertQuoteCopy(
+    agencyId: OpaqueId,
+    copy: QuoteCopy,
+    authorization: StaffAuthorizationOperationProof,
+  ): Promise<QuoteAggregate>;
+  /** Copies a catalog item into a DRAFT quote as one line, dated from the quote; bumps the item's use count. */
+  insertLineFromCatalog(
+    agencyId: OpaqueId,
+    quoteId: OpaqueId,
+    section: QuoteLineSection,
+    catalogItemId: OpaqueId,
+    authorization: StaffAuthorizationOperationProof,
+  ): Promise<QuoteLineInsertResult>;
+  insertTemplate(
+    agencyId: OpaqueId,
+    template: { readonly name: string; readonly payload: QuoteTemplatePayloadV1 },
+    authorization: StaffAuthorizationOperationProof,
+  ): Promise<QuoteTemplateRecord>;
+  listTemplates(
+    agencyId: OpaqueId,
+    authorization: StaffAuthorizationOperationProof,
+  ): Promise<readonly QuoteTemplateRecord[]>;
+  readTemplate(
+    agencyId: OpaqueId,
+    templateId: OpaqueId,
+    authorization: StaffAuthorizationOperationProof,
+  ): Promise<{ readonly archived: boolean; readonly payload: unknown } | null>;
+  /** Outcome vocabulary: UPDATED, NOT_FOUND, ARCHIVED. */
+  archiveTemplate(
+    agencyId: OpaqueId,
+    templateId: OpaqueId,
+    authorization: StaffAuthorizationOperationProof,
+  ): Promise<string>;
+}
+
+/** Header, lines and days of a new DRAFT copied from a source (duplicate) or a template. */
+export interface QuoteCopyHeader extends NewQuoteRecord {
+  readonly currencyCode: string;
+  readonly pvpOverrideMinor: bigint | null;
+  readonly targetMarginBp: number;
+  readonly agencyNetShareBp: number;
+  readonly depositBp: number;
+  readonly balanceDueDays: number;
+  readonly roundingUnit: QuoteRoundingUnit;
+  readonly heroImageUrl: string | null;
+  readonly intro: string | null;
+  readonly internalNotes: string | null;
+  readonly excludedItems: readonly string[];
+}
+
+export interface QuoteCopy {
+  readonly header: QuoteCopyHeader;
+  readonly lines: readonly {
+    readonly section: QuoteLineSection;
+    readonly position: number;
+    readonly draft: QuoteLineDraft;
+  }[];
+  readonly days: readonly {
+    readonly dayIndex: number;
+    readonly title: string;
+    readonly description: string | null;
+  }[];
 }
 
 export interface QuoteView {
@@ -452,6 +528,28 @@ export interface StaffQuoteOperations {
     cookieHeader: unknown,
     quoteId: OpaqueId,
   ): Promise<{ readonly tripId: OpaqueId; readonly created: boolean }>;
+  /** A new DRAFT for the same lead (or another lead of the Agency) with the lines, proposal and days. */
+  duplicateQuote(
+    cookieHeader: unknown,
+    quoteId: OpaqueId,
+    input: { readonly leadId: OpaqueId | null },
+  ): Promise<QuoteView>;
+  addLineFromCatalog(
+    cookieHeader: unknown,
+    quoteId: OpaqueId,
+    input: { readonly catalogItemId: OpaqueId; readonly section: QuoteLineSection },
+  ): Promise<QuoteView>;
+  saveAsTemplate(
+    cookieHeader: unknown,
+    quoteId: OpaqueId,
+    input: { readonly name: unknown },
+  ): Promise<QuoteTemplateRecord>;
+  listTemplates(cookieHeader: unknown): Promise<readonly QuoteTemplateRecord[]>;
+  archiveTemplate(cookieHeader: unknown, templateId: OpaqueId): Promise<void>;
+  createQuoteFromTemplate(
+    cookieHeader: unknown,
+    input: { readonly templateId: OpaqueId; readonly leadId: OpaqueId },
+  ): Promise<QuoteView>;
 }
 
 const POSTGRES_BIGINT_MAX = 9_223_372_036_854_775_807n;
@@ -627,6 +725,90 @@ const assertSendable = (aggregate: QuoteAggregate): void => {
   }
 };
 
+/** The lead's Customer, required before any quote is created for it. */
+const qualifiedLead = (
+  context: QuoteLeadContext | null,
+): { readonly customerId: OpaqueId; readonly customerName: string } => {
+  if (context === null) throw new LeadNotFoundError();
+  if (context.customerId === null || context.customer === null) {
+    throw new QuoteRuleError("LEAD_NOT_QUALIFIED", "Qualifique a lead primeiro");
+  }
+  return { customerId: context.customerId, customerName: context.customer.displayName };
+};
+
+/**
+ * Header of a new quote for a lead. The request's own data fills whatever the caller did not give; 2 adults
+ * only when nothing is known.
+ */
+const newQuoteHeader = (
+  context: QuoteLeadContext,
+  customer: { readonly customerId: OpaqueId; readonly customerName: string },
+  draft: QuoteCreateDraft,
+  today: string,
+): NewQuoteRecord => {
+  const intake = context.intake ?? null;
+  const inherited = intake?.destination ?? null;
+  const destination =
+    draft.destination ??
+    (inherited === null ? null : clampText(inherited, QUOTE_DESTINATION_MAX_LENGTH));
+  const intakeDates =
+    draft.startDate === null && draft.endDate === null && intake !== null
+      ? { start: intake.travelStartDate, end: intake.travelEndDate }
+      : { start: draft.startDate, end: draft.endDate };
+  const intakeAdults =
+    intake?.adultCount != null && intake.adultCount >= 1 ? Math.min(intake.adultCount, 50) : null;
+  const intakeChildren =
+    intake?.childCount != null && intake.childCount >= 0 ? Math.min(intake.childCount, 50) : null;
+  return {
+    customerId: customer.customerId,
+    leadId: context.leadId,
+    title:
+      draft.title ??
+      clampText(
+        destination !== null
+          ? `${destination} · ${customer.customerName}`
+          : `Orçamento ${customer.customerName}`,
+        QUOTE_TITLE_MAX_LENGTH,
+      ),
+    destination,
+    startDate: intakeDates.start,
+    endDate: intakeDates.end,
+    adults: draft.adults ?? intakeAdults ?? 2,
+    children: draft.children ?? intakeChildren ?? 0,
+    validUntil: addDays(today, QUOTE_VALIDITY_DAYS),
+    year: Number(today.slice(0, 4)),
+  };
+};
+
+const COPY_SUFFIX = " (cópia)";
+
+/** The draft a stored line becomes when it is copied into another quote. */
+const draftOfLine = (line: QuoteLineRecord): QuoteLineDraft => ({
+  category: line.category,
+  service: line.service,
+  supplier: line.supplier,
+  description: line.description,
+  startDate: line.startDate,
+  endDate: line.endDate,
+  quantity: line.quantity,
+  netSupplierMinor: line.netSupplierMinor,
+  recommendedMinor: line.recommendedMinor,
+  pvpMinor: line.pvpMinor,
+  customerVisible: line.customerVisible,
+  imageUrl: line.imageUrl,
+  internalNote: line.internalNote,
+  fromIata: line.fromIata,
+  toIata: line.toIata,
+  departTime: line.departTime,
+  arriveTime: line.arriveTime,
+  carrier: line.carrier,
+  flightNumber: line.flightNumber,
+  baggage: line.baggage,
+  roomType: line.roomType,
+  boardBasis: line.boardBasis,
+  location: line.location,
+});
+
 export const createStaffQuoteOperations = (
   dependencies: StaffQuoteOperationsDependencies,
 ): StaffQuoteOperations => {
@@ -679,54 +861,235 @@ export const createStaffQuoteOperations = (
       );
       const agencyId = asOpaqueId(authorization.session.agencyId);
       const context = await repository.readLeadContext(agencyId, leadKey, authorization);
-      if (context === null) throw new LeadNotFoundError();
-      if (context.customerId === null || context.customer === null) {
-        throw new QuoteRuleError("LEAD_NOT_QUALIFIED", "Qualifique a lead primeiro");
-      }
-      const customerName = context.customer.displayName;
+      const customer = qualifiedLead(context);
       const today = isoDay(nowMs(dependencies));
-      // The request's own data fills whatever the caller did not give; 2 adults only when nothing is known.
-      const intake = context.intake ?? null;
-      const inherited = intake?.destination ?? null;
-      const destination =
-        draft.destination ??
-        (inherited === null ? null : clampText(inherited, QUOTE_DESTINATION_MAX_LENGTH));
-      const intakeDates =
-        draft.startDate === null && draft.endDate === null && intake !== null
-          ? { start: intake.travelStartDate, end: intake.travelEndDate }
-          : { start: draft.startDate, end: draft.endDate };
-      const intakeAdults =
-        intake?.adultCount != null && intake.adultCount >= 1
-          ? Math.min(intake.adultCount, 50)
-          : null;
-      const intakeChildren =
-        intake?.childCount != null && intake.childCount >= 0
-          ? Math.min(intake.childCount, 50)
-          : null;
       const aggregate = await repository.insertQuote(
         agencyId,
-        {
-          customerId: context.customerId,
-          leadId: leadKey,
-          title:
-            draft.title ??
-            clampText(
-              destination !== null
-                ? `${destination} · ${customerName}`
-                : `Orçamento ${customerName}`,
-              QUOTE_TITLE_MAX_LENGTH,
-            ),
-          destination,
-          startDate: intakeDates.start,
-          endDate: intakeDates.end,
-          adults: draft.adults ?? intakeAdults ?? 2,
-          children: draft.children ?? intakeChildren ?? 0,
-          validUntil: addDays(today, QUOTE_VALIDITY_DAYS),
-          year: Number(today.slice(0, 4)),
-        },
+        newQuoteHeader(context as QuoteLeadContext, customer, draft, today),
         authorization,
       );
       return aggregate.quote;
+    },
+
+    async duplicateQuote(cookieHeader, quoteId, input) {
+      const key = requireId(quoteId, "Quote");
+      const leadOverride = input.leadId === null ? null : requireId(input.leadId, "Lead");
+      const authorization = await authorizeOperation(
+        dependencies,
+        cookieHeader,
+        null,
+        QUOTE_PERMISSION_REQUIREMENTS.CREATE,
+      );
+      const agencyId = asOpaqueId(authorization.session.agencyId);
+      const source = await repository.readAggregate(agencyId, key, authorization);
+      if (source === null) throw new QuoteNotFoundError();
+      const leadKey = leadOverride ?? source.quote.leadId;
+      const context = await repository.readLeadContext(agencyId, leadKey, authorization);
+      const customer = qualifiedLead(context);
+      const today = isoDay(nowMs(dependencies));
+      const base = newQuoteHeader(
+        context as QuoteLeadContext,
+        customer,
+        {
+          leadId: leadKey,
+          title: null,
+          destination: null,
+          startDate: null,
+          endDate: null,
+          adults: null,
+          children: null,
+        },
+        today,
+      );
+      const title = `${source.quote.title.slice(0, QUOTE_TITLE_MAX_LENGTH - COPY_SUFFIX.length).trimEnd()}${COPY_SUFFIX}`;
+      const copy: QuoteCopy = {
+        header: {
+          ...base,
+          // The header is copied as it is; only the title, the lead and the validity are new.
+          destination: source.quote.destination,
+          startDate: source.quote.startDate,
+          endDate: source.quote.endDate,
+          adults: source.quote.adults,
+          children: source.quote.children,
+          title,
+          currencyCode: source.quote.currencyCode,
+          pvpOverrideMinor: source.quote.pvpOverrideMinor,
+          targetMarginBp: source.quote.targetMarginBp,
+          agencyNetShareBp: source.quote.agencyNetShareBp,
+          depositBp: source.quote.depositBp,
+          balanceDueDays: source.quote.balanceDueDays,
+          roundingUnit: source.quote.roundingUnit,
+          heroImageUrl: source.quote.heroImageUrl,
+          intro: source.quote.intro,
+          internalNotes: source.quote.internalNotes,
+          excludedItems: [...source.quote.excludedItems],
+        },
+        lines: source.lines.map((line) => ({
+          section: line.section,
+          position: line.position,
+          draft: draftOfLine(line),
+        })),
+        days: source.days.map((day) => ({
+          dayIndex: day.dayIndex,
+          title: day.title,
+          description: day.description,
+        })),
+      };
+      const aggregate = await repository.insertQuoteCopy(agencyId, copy, authorization);
+      return viewOf(aggregate, today);
+    },
+
+    async createQuoteFromTemplate(cookieHeader, input) {
+      const templateKey = requireId(input.templateId, "Quote template");
+      const leadKey = requireId(input.leadId, "Lead");
+      const authorization = await authorizeOperation(
+        dependencies,
+        cookieHeader,
+        null,
+        QUOTE_PERMISSION_REQUIREMENTS.CREATE,
+      );
+      const agencyId = asOpaqueId(authorization.session.agencyId);
+      const template = await repository.readTemplate(agencyId, templateKey, authorization);
+      if (template === null) throw new QuoteTemplateNotFoundError();
+      if (template.archived) {
+        throw new QuoteRuleError("TEMPLATE_ARCHIVED", "Este modelo está arquivado");
+      }
+      const payload = parseQuoteTemplatePayload(template.payload);
+      const context = await repository.readLeadContext(agencyId, leadKey, authorization);
+      const customer = qualifiedLead(context);
+      const today = isoDay(nowMs(dependencies));
+      const base = newQuoteHeader(
+        context as QuoteLeadContext,
+        customer,
+        {
+          leadId: leadKey,
+          title: null,
+          destination: null,
+          startDate: null,
+          endDate: null,
+          adults: null,
+          children: null,
+        },
+        today,
+      );
+      // The trip starts where the request says; the template's length gives the end when nothing else does.
+      const startDate = base.startDate;
+      const endDate =
+        base.endDate ??
+        (startDate !== null && payload.durationDays !== null
+          ? addIsoDays(startDate, payload.durationDays)
+          : null);
+      const materialized = materializeQuoteTemplate(payload, startDate);
+      const positions = new Map<QuoteLineSection, number>();
+      const lines = materialized.lines.map((entry) => {
+        const position = positions.get(entry.section) ?? 0;
+        positions.set(entry.section, position + 1);
+        return { section: entry.section, position, draft: entry.draft };
+      });
+      const aggregate = await repository.insertQuoteCopy(
+        agencyId,
+        {
+          header: {
+            ...base,
+            endDate,
+            currencyCode: "EUR",
+            pvpOverrideMinor: null,
+            targetMarginBp: payload.header.targetMarginBp,
+            agencyNetShareBp: payload.header.agencyNetShareBp,
+            depositBp: payload.header.depositBp,
+            balanceDueDays: payload.header.balanceDueDays,
+            roundingUnit: payload.header.roundingUnit,
+            heroImageUrl: payload.header.heroImageUrl,
+            intro: payload.header.intro,
+            internalNotes: null,
+            excludedItems: [...payload.header.excludedItems],
+          },
+          lines,
+          days: payload.days.map((day) => ({
+            dayIndex: day.dayIndex,
+            title: day.title,
+            description: day.description,
+          })),
+        },
+        authorization,
+      );
+      return viewOf(aggregate, today);
+    },
+
+    async addLineFromCatalog(cookieHeader, quoteId, input) {
+      const key = requireId(quoteId, "Quote");
+      const catalogItem = requireId(input.catalogItemId, "Catalog item");
+      const section = requireSection(input.section);
+      const { agencyId, authorization, aggregate } = await loadAggregate(
+        dependencies,
+        cookieHeader,
+        key,
+        QUOTE_PERMISSION_REQUIREMENTS.EDIT,
+      );
+      if (aggregate.quote.state !== "DRAFT")
+        throw new QuoteRuleError("NOT_DRAFT", "Só é possível alterar um orçamento em rascunho");
+      const result = await repository.insertLineFromCatalog(
+        agencyId,
+        key,
+        section,
+        catalogItem,
+        authorization,
+      );
+      if (result.outcome === "ITEM_NOT_FOUND") throw new CatalogItemNotFoundError();
+      assertQuoteWriteOutcome(result.outcome);
+      return viewOf(
+        (await repository.readAggregate(agencyId, key, authorization)) ?? aggregate,
+        isoDay(nowMs(dependencies)),
+      );
+    },
+
+    async saveAsTemplate(cookieHeader, quoteId, input) {
+      const key = requireId(quoteId, "Quote");
+      const name = validateQuoteTemplateName(input.name);
+      const { agencyId, authorization, aggregate } = await loadAggregate(
+        dependencies,
+        cookieHeader,
+        key,
+        QUOTE_PERMISSION_REQUIREMENTS.EDIT,
+      );
+      return repository.insertTemplate(
+        agencyId,
+        { name, payload: buildQuoteTemplatePayload(aggregate) },
+        authorization,
+      );
+    },
+
+    async listTemplates(cookieHeader) {
+      const authorization = await authorizeOperation(
+        dependencies,
+        cookieHeader,
+        null,
+        QUOTE_PERMISSION_REQUIREMENTS.VIEW,
+      );
+      const templates = await repository.listTemplates(
+        asOpaqueId(authorization.session.agencyId),
+        authorization,
+      );
+      return templates.slice(0, QUOTE_TEMPLATE_LIST_LIMIT);
+    },
+
+    async archiveTemplate(cookieHeader, templateId) {
+      const key = requireId(templateId, "Quote template");
+      const authorization = await authorizeOperation(
+        dependencies,
+        cookieHeader,
+        null,
+        QUOTE_PERMISSION_REQUIREMENTS.EDIT,
+      );
+      const outcome = await repository.archiveTemplate(
+        asOpaqueId(authorization.session.agencyId),
+        key,
+        authorization,
+      );
+      if (outcome === "NOT_FOUND") throw new QuoteTemplateNotFoundError();
+      if (outcome === "ARCHIVED")
+        throw new QuoteRuleError("TEMPLATE_ARCHIVED", "Este modelo já está arquivado");
+      assertQuoteWriteOutcome(outcome);
     },
 
     async getQuote(cookieHeader, quoteId) {

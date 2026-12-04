@@ -418,6 +418,16 @@ export * from "./modules/pipeline/application/pipeline-port.js";
 export * from "./modules/pipeline/application/staff-pipeline-operations.js";
 export * from "./modules/quotes/domain/quote-model.js";
 export * from "./modules/quotes/domain/quote-proposal.js";
+export * from "./modules/quotes/domain/quote-template.js";
+export * from "./modules/catalog/domain/catalog-item.js";
+export {
+  CATALOG_PERMISSION_REQUIREMENTS,
+  catalogDetailsFromLine,
+  createStaffCatalogOperations,
+  type CatalogRepository,
+  type StaffCatalogOperations,
+  type StaffCatalogOperationsDependencies,
+} from "./modules/catalog/application/staff-catalog-operations.js";
 export {
   QUOTE_PERMISSION_REQUIREMENTS,
   assertQuoteWriteOutcome,
@@ -429,6 +439,8 @@ export {
   type QuoteCustomerContext,
   type QuoteLeadContext,
   type QuoteLeadIntake,
+  type QuoteCopy,
+  type QuoteCopyHeader,
   type QuoteLineInsertResult,
   type QuoteLineLockUpdate,
   type QuoteListQuery,

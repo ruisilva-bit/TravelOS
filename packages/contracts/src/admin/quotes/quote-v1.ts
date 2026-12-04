@@ -194,6 +194,40 @@ export const AdminQuoteSendV1RequestSchema = z
   })
   .strict();
 
+/** Catalog line: the sheet (BASE or OPTION) decides where the new line goes. */
+export const AdminQuoteAddLineFromCatalogV1RequestSchema = z
+  .object({ catalogItemId: AdminOpaqueIdSchema, sheet: AdminQuoteSectionSchema })
+  .strict();
+
+/** Duplicate: the same lead when absent, otherwise another lead of the Agency. */
+export const AdminQuoteDuplicateV1RequestSchema = z
+  .object({ leadId: AdminOpaqueIdSchema.nullable().optional() })
+  .strict();
+
+export const AdminQuoteSaveTemplateV1RequestSchema = z.object({ name: text(120) }).strict();
+
+export const AdminQuoteFromTemplateV1RequestSchema = z
+  .object({ templateId: AdminOpaqueIdSchema, leadId: AdminOpaqueIdSchema })
+  .strict();
+
+export const AdminQuoteTemplateV1ResponseSchema = z
+  .object({
+    id: AdminOpaqueIdSchema,
+    name: z.string(),
+    createdAt: z.iso.datetime({ offset: true }),
+    lineCount: z.number().int().min(0),
+    dayCount: z.number().int().min(0),
+  })
+  .strict();
+
+export const AdminQuoteTemplateListV1ResponseSchema = z
+  .object({ items: z.array(AdminQuoteTemplateV1ResponseSchema).max(100) })
+  .strict();
+
+export const AdminQuoteTemplateArchivedV1ResponseSchema = z
+  .object({ archived: z.literal(true) })
+  .strict();
+
 export const AdminQuoteListQuerySchema = z
   .object({
     state: AdminQuoteStateSchema.optional(),
@@ -384,3 +418,7 @@ export type AdminQuoteExpectedVersionV1Request = z.input<
 >;
 export type AdminQuoteListV1Response = z.infer<typeof AdminQuoteListV1ResponseSchema>;
 export type AdminQuoteV1Response = z.infer<typeof AdminQuoteV1ResponseSchema>;
+export type AdminQuoteTemplateV1Response = z.infer<typeof AdminQuoteTemplateV1ResponseSchema>;
+export type AdminQuoteTemplateListV1Response = z.infer<
+  typeof AdminQuoteTemplateListV1ResponseSchema
+>;

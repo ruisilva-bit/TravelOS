@@ -2,6 +2,13 @@ import type { OpaqueId, QuoteView, StaffQuoteOperations } from "@travelos/backen
 import { asOpaqueId } from "@travelos/backend-core";
 import {
   AdminIdempotencyKeySchema,
+  AdminQuoteAddLineFromCatalogV1RequestSchema,
+  AdminQuoteDuplicateV1RequestSchema,
+  AdminQuoteFromTemplateV1RequestSchema,
+  AdminQuoteSaveTemplateV1RequestSchema,
+  AdminQuoteTemplateArchivedV1ResponseSchema,
+  AdminQuoteTemplateListV1ResponseSchema,
+  AdminQuoteTemplateV1ResponseSchema,
   AdminQuoteAddLineV1RequestSchema,
   AdminQuoteApplyMarginV1RequestSchema,
   AdminQuoteConvertedV1ResponseSchema,
@@ -48,12 +55,12 @@ class QuoteRouteReject extends Error {
   }
 }
 
-const reject = (status: 400 | 403 | 404): never => {
+export const reject = (status: 400 | 403 | 404): never => {
   throw new QuoteRouteReject(status);
 };
 
 /** Bigint and other non-JSON values become strings; dates are already ISO text. */
-const serialize = (value: unknown): unknown => {
+export const serialize = (value: unknown): unknown => {
   if (typeof value === "bigint") return value.toString();
   if (Array.isArray(value)) return value.map(serialize);
   if (value !== null && typeof value === "object") {
@@ -69,15 +76,15 @@ interface BodySchema<T> {
   ): { readonly success: true; readonly data: T } | { readonly success: false };
 }
 
-const parseBody = <T>(schema: BodySchema<T>, body: unknown): T => {
+export const parseBody = <T>(schema: BodySchema<T>, body: unknown): T => {
   const parsed = schema.safeParse(body ?? {});
   return parsed.success ? parsed.data : reject(400);
 };
 
-const idParam = (request: IncomingHttpRequest, name: string): OpaqueId =>
+export const idParam = (request: IncomingHttpRequest, name: string): OpaqueId =>
   idFrom(request.params?.[name]) ?? reject(400);
 
-const noQuery = (request: IncomingHttpRequest): void => {
+export const noQuery = (request: IncomingHttpRequest): void => {
   if (Object.keys(request.query ?? {}).length > 0) reject(400);
 };
 
@@ -94,17 +101,18 @@ const lineDraft = (line: Record<string, unknown>) => ({
 
 const quoteView = (view: QuoteView) => AdminQuoteDetailV1ResponseSchema.parse(serialize(view));
 
-const requireOrigin = (request: IncomingHttpRequest, options: AdminRouteOptions): void => {
+export const requireOrigin = (request: IncomingHttpRequest, options: AdminRouteOptions): void => {
   const rejection = surfaceRejectionStatus(request, options.policy, true);
   if (rejection !== null) reject(rejection);
 };
 
-const readOnly = (request: IncomingHttpRequest, options: AdminRouteOptions): void => {
+export const readOnly = (request: IncomingHttpRequest, options: AdminRouteOptions): void => {
   const rejection = surfaceRejectionStatus(request, options.policy, false);
   if (rejection !== null) reject(rejection);
 };
 
-const cookieOf = (request: IncomingHttpRequest): unknown => headersFor(request).get("cookie");
+export const cookieOf = (request: IncomingHttpRequest): unknown =>
+  headersFor(request).get("cookie");
 
 /** Optional Idempotency-Key header: absent is fine, present but malformed is a bad request. */
 const optionalIdempotencyKey = (request: IncomingHttpRequest): void => {
@@ -119,7 +127,7 @@ const optionalIdempotencyKey = (request: IncomingHttpRequest): void => {
   if (values.length === 1 && !AdminIdempotencyKeySchema.safeParse(values[0]).success) reject(400);
 };
 
-const handle =
+export const handle =
   (
     work: (request: IncomingHttpRequest, response: OutgoingHttpResponse) => Promise<void>,
   ): HttpHandler =>
@@ -468,6 +476,79 @@ export const registerAdminQuoteRoutes = (
       const quoteId = idParam(request, "quoteId");
       const converted = await operations.convertToTrip(cookieOf(request), quoteId);
       send(response, 200, AdminQuoteConvertedV1ResponseSchema.parse({ tripId: converted.tripId }));
+    }),
+  );
+
+  application.post(
+    "/api/admin/quotes/:quoteId/duplicate",
+    handle(async (request, response) => {
+      requireOrigin(request, options);
+      const quoteId = idParam(request, "quoteId");
+      const body = parseBody(AdminQuoteDuplicateV1RequestSchema, request.body);
+      const view = await operations.duplicateQuote(cookieOf(request), quoteId, {
+        leadId: body.leadId === undefined || body.leadId === null ? null : asOpaqueId(body.leadId),
+      });
+      send(response, 201, quoteView(view));
+    }),
+  );
+
+  application.post(
+    "/api/admin/quotes/:quoteId/lines/from-catalog",
+    handle(async (request, response) => {
+      requireOrigin(request, options);
+      const quoteId = idParam(request, "quoteId");
+      const body = parseBody(AdminQuoteAddLineFromCatalogV1RequestSchema, request.body);
+      const view = await operations.addLineFromCatalog(cookieOf(request), quoteId, {
+        catalogItemId: asOpaqueId(body.catalogItemId),
+        section: body.sheet,
+      });
+      send(response, 201, quoteView(view));
+    }),
+  );
+
+  application.post(
+    "/api/admin/quotes/:quoteId/save-as-template",
+    handle(async (request, response) => {
+      requireOrigin(request, options);
+      const quoteId = idParam(request, "quoteId");
+      const body = parseBody(AdminQuoteSaveTemplateV1RequestSchema, request.body);
+      const template = await operations.saveAsTemplate(cookieOf(request), quoteId, {
+        name: body.name,
+      });
+      send(response, 201, AdminQuoteTemplateV1ResponseSchema.parse(serialize(template)));
+    }),
+  );
+
+  application.post(
+    "/api/admin/quotes/from-template",
+    handle(async (request, response) => {
+      requireOrigin(request, options);
+      const body = parseBody(AdminQuoteFromTemplateV1RequestSchema, request.body);
+      const view = await operations.createQuoteFromTemplate(cookieOf(request), {
+        templateId: asOpaqueId(body.templateId),
+        leadId: asOpaqueId(body.leadId),
+      });
+      send(response, 201, quoteView(view));
+    }),
+  );
+
+  application.get(
+    "/api/admin/quote-templates",
+    handle(async (request, response) => {
+      readOnly(request, options);
+      noQuery(request);
+      const items = await operations.listTemplates(cookieOf(request));
+      send(response, 200, AdminQuoteTemplateListV1ResponseSchema.parse(serialize({ items })));
+    }),
+  );
+
+  application.post(
+    "/api/admin/quote-templates/:templateId/archive",
+    handle(async (request, response) => {
+      requireOrigin(request, options);
+      const templateId = idParam(request, "templateId");
+      await operations.archiveTemplate(cookieOf(request), templateId);
+      send(response, 200, AdminQuoteTemplateArchivedV1ResponseSchema.parse({ archived: true }));
     }),
   );
 

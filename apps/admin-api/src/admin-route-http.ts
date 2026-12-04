@@ -36,6 +36,12 @@ import {
   type StaffDocumentOperations,
   type StaffRequestFormOperations,
   QuoteNotFoundError,
+  QuoteLineNotFoundError,
+  QuoteTemplateNotFoundError,
+  CatalogItemArchivedError,
+  CatalogItemNotFoundError,
+  CatalogItemStaleError,
+  type StaffCatalogOperations,
   QuoteStaleError,
   QuoteRuleError,
 } from "@travelos/backend-core";
@@ -89,6 +95,7 @@ export interface AdminRouteOptions {
   readonly leadOperations?: StaffLeadOperations;
   readonly crmOperations?: StaffCrmOperations;
   readonly quoteOperations?: StaffQuoteOperations;
+  readonly catalogOperations?: StaffCatalogOperations;
   readonly pipelineOperations?: StaffPipelineOperations;
   readonly agencyProfileOperations?: StaffAgencyProfileOperations;
   readonly gatewayStatusOperations?: StaffGatewayStatusOperations;
@@ -177,8 +184,21 @@ export const runHandler = (
       response.status(404).end();
       return;
     }
-    if (error instanceof QuoteNotFoundError) {
+    if (
+      error instanceof QuoteNotFoundError ||
+      error instanceof QuoteLineNotFoundError ||
+      error instanceof QuoteTemplateNotFoundError ||
+      error instanceof CatalogItemNotFoundError
+    ) {
       response.status(404).end();
+      return;
+    }
+    if (error instanceof CatalogItemStaleError) {
+      send(response, 409, { error: "optimistic_conflict" });
+      return;
+    }
+    if (error instanceof CatalogItemArchivedError) {
+      send(response, 409, { error: error.code });
       return;
     }
     if (error instanceof QuoteStaleError) {

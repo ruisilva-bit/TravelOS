@@ -69,6 +69,10 @@
     {
       "file": "0017_quote_rounding_shift.cjs",
       "sha256": "694810656c827fd850e78e4c6b6fd9f9284a3efc5a8fdbc29959259c3a7a01ae"
+    },
+    {
+      "file": "0018_quote_catalog_templates.cjs",
+      "sha256": "fca7c8c6c7aae0cf563ded1b9ac676cdc50cd4e88c17556d88e2bc0b7468ce19"
     }
   ]
 }

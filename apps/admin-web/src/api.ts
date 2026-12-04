@@ -157,6 +157,25 @@ import {
   type AdminPipelineMoveV1Request,
   type AdminPipelineStageUpsertV1Request,
   type AdminPipelineStagesV1Response,
+  AdminCatalogArchiveV1RequestSchema,
+  AdminCatalogCreateV1RequestSchema,
+  AdminCatalogItemV1ResponseSchema,
+  AdminCatalogListV1ResponseSchema,
+  AdminCatalogSuppliersV1ResponseSchema,
+  AdminCatalogUpdateV1RequestSchema,
+  AdminQuoteAddLineFromCatalogV1RequestSchema,
+  AdminQuoteDuplicateV1RequestSchema,
+  AdminQuoteFromTemplateV1RequestSchema,
+  AdminQuoteSaveTemplateV1RequestSchema,
+  AdminQuoteTemplateArchivedV1ResponseSchema,
+  AdminQuoteTemplateListV1ResponseSchema,
+  AdminQuoteTemplateV1ResponseSchema,
+  type AdminQuoteTemplateListV1Response,
+  type AdminQuoteTemplateV1Response,
+  type AdminCatalogCreateV1Request,
+  type AdminCatalogUpdateV1Request,
+  type AdminCatalogItemV1Response,
+  type AdminCatalogListV1Response,
 } from "@travelos/contracts/admin";
 
 export type AdminApiErrorCode =
@@ -1156,6 +1175,137 @@ export const listAdminLeadQuotes = (
   leadId: string,
 ): Promise<{ readonly items: AdminQuoteV1Response[] }> =>
   getJson(leadResourcePath(leadId, "/quotes"), AdminLeadQuotesV1ResponseSchema);
+
+/** Catalog (catalogo): reusable service lines. Money is a string of minor units, supplier data is internal. */
+export const listAdminCatalogItems = (input: {
+  readonly q?: string;
+  readonly category?: string;
+  readonly limit?: number;
+}): Promise<AdminCatalogListV1Response> => {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(input)) {
+    if (value !== undefined && value !== "") query.set(key, String(value));
+  }
+  return getJson(`/api/admin/catalog?${query.toString()}`, AdminCatalogListV1ResponseSchema);
+};
+
+export const listAdminCatalogSuppliers = (q?: string): Promise<{ readonly items: string[] }> => {
+  const query = q === undefined || q === "" ? "" : `?${new URLSearchParams({ q }).toString()}`;
+  return getJson(`/api/admin/catalog/suppliers${query}`, AdminCatalogSuppliersV1ResponseSchema);
+};
+
+export const createAdminCatalogItem = (
+  input: AdminCatalogCreateV1Request,
+): Promise<AdminCatalogItemV1Response> =>
+  sendJson(
+    "/api/admin/catalog",
+    "POST",
+    input,
+    AdminCatalogCreateV1RequestSchema,
+    AdminCatalogItemV1ResponseSchema,
+  );
+
+export const updateAdminCatalogItem = (
+  itemId: string,
+  input: AdminCatalogUpdateV1Request,
+): Promise<AdminCatalogItemV1Response> =>
+  sendJson(
+    `/api/admin/catalog/${encodeURIComponent(AdminOpaqueIdSchema.parse(itemId))}`,
+    "PUT",
+    input,
+    AdminCatalogUpdateV1RequestSchema,
+    AdminCatalogItemV1ResponseSchema,
+  );
+
+export const archiveAdminCatalogItem = (
+  itemId: string,
+  expectedLockVersion: string,
+): Promise<AdminCatalogItemV1Response> =>
+  sendJson(
+    `/api/admin/catalog/${encodeURIComponent(AdminOpaqueIdSchema.parse(itemId))}/archive`,
+    "POST",
+    { expectedLockVersion },
+    AdminCatalogArchiveV1RequestSchema,
+    AdminCatalogItemV1ResponseSchema,
+  );
+
+/** Saves a quote line as a catalog item ("Guardar no catálogo"). */
+export const saveAdminQuoteLineToCatalog = (
+  quoteId: string,
+  lineId: string,
+): Promise<AdminCatalogItemV1Response> =>
+  sendJson(
+    `${quoteIdPath(quoteId, "/lines/")}${encodeURIComponent(AdminOpaqueIdSchema.parse(lineId))}/save-to-catalog`,
+    "POST",
+    {},
+    noBody,
+    AdminCatalogItemV1ResponseSchema,
+  );
+
+/** Fills a new line from a catalog item; the sheet is BASE or OPTION. */
+export const addAdminQuoteLineFromCatalog = (
+  quoteId: string,
+  input: { readonly catalogItemId: string; readonly sheet: "BASE" | "OPTION" },
+): Promise<AdminQuoteDetailV1Response> =>
+  sendJson(
+    quoteIdPath(quoteId, "/lines/from-catalog"),
+    "POST",
+    input,
+    AdminQuoteAddLineFromCatalogV1RequestSchema,
+    AdminQuoteDetailV1ResponseSchema,
+  );
+
+/** A new DRAFT copy of a quote; leadId absent keeps the same lead. */
+export const duplicateAdminQuote = (
+  quoteId: string,
+  input: { readonly leadId?: string | null } = {},
+): Promise<AdminQuoteDetailV1Response> =>
+  sendJson(
+    quoteIdPath(quoteId, "/duplicate"),
+    "POST",
+    input,
+    AdminQuoteDuplicateV1RequestSchema,
+    AdminQuoteDetailV1ResponseSchema,
+  );
+
+export const saveAdminQuoteAsTemplate = (
+  quoteId: string,
+  input: { readonly name: string },
+): Promise<AdminQuoteTemplateV1Response> =>
+  sendJson(
+    quoteIdPath(quoteId, "/save-as-template"),
+    "POST",
+    input,
+    AdminQuoteSaveTemplateV1RequestSchema,
+    AdminQuoteTemplateV1ResponseSchema,
+  );
+
+export const listAdminQuoteTemplates = (): Promise<AdminQuoteTemplateListV1Response> =>
+  getJson("/api/admin/quote-templates", AdminQuoteTemplateListV1ResponseSchema);
+
+export const archiveAdminQuoteTemplate = (
+  templateId: string,
+): Promise<{ readonly archived: true }> =>
+  sendJson(
+    `/api/admin/quote-templates/${encodeURIComponent(AdminOpaqueIdSchema.parse(templateId))}/archive`,
+    "POST",
+    {},
+    noBody,
+    AdminQuoteTemplateArchivedV1ResponseSchema,
+  );
+
+/** A new DRAFT for a lead; line dates follow the lead's trip start plus each template offset. */
+export const createAdminQuoteFromTemplate = (input: {
+  readonly templateId: string;
+  readonly leadId: string;
+}): Promise<AdminQuoteDetailV1Response> =>
+  sendJson(
+    "/api/admin/quotes/from-template",
+    "POST",
+    input,
+    AdminQuoteFromTemplateV1RequestSchema,
+    AdminQuoteDetailV1ResponseSchema,
+  );
 
 const PIPELINE_BASE = "/api/admin/pipeline";
 

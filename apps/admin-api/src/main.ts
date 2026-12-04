@@ -26,6 +26,7 @@ import {
   createGatewayConversionSweep,
   createPostgresPublicQuoteOperations,
   createPostgresStaffQuoteOperations,
+  createPostgresStaffCatalogOperations,
   createPostgresAgencyProfileRepository,
   createPostgresReadyMessageRepository,
   createPostgresRequestFormRepository,
@@ -196,6 +197,10 @@ const createAdminAuthOptions = async (
         : {}),
       nowEpochMs: Date.now,
     });
+    const catalogOperations = createPostgresStaffCatalogOperations(persistence, {
+      sessionResolver,
+      nowEpochMs: Date.now,
+    });
     const publicQuoteOperations = createPostgresPublicQuoteOperations(
       persistence,
       shareTokenCrypto,
@@ -291,6 +296,7 @@ const createAdminAuthOptions = async (
           gatewayStatusOperations,
           formOperations,
           quoteOperations,
+          catalogOperations,
           pipelineOperations,
           staffInvitationOperations,
           staffInvitationRateLimiter,
