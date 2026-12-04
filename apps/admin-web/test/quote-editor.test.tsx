@@ -8,7 +8,7 @@ import { QuoteEditor } from "../src/quote-editor.js";
 import { ToastProvider } from "@travelos/design-system";
 
 import type { QuoteDetail } from "../src/quote-format.js";
-import { QuoteSendDialog, SEND_RECENT_MFA_MESSAGE } from "../src/quote-send-dialog.js";
+import { QuoteSendDialog, SEND_DENIED_MESSAGE } from "../src/quote-send-dialog.js";
 import { MockQuoteApi, QUOTE_ID } from "./quote-fixtures.js";
 
 let api: MockQuoteApi;
@@ -292,13 +292,13 @@ describe("sending", () => {
     await waitFor(() => expect(screen.getByLabelText("Serviço: Seguro de viagem")).toBeDisabled());
   });
 
-  it("explains the recent-MFA requirement on 403", async () => {
+  it("explains the missing send permission on 403", async () => {
     await open();
     override = (method, url) => (method === "POST" && url.endsWith("/send") ? [403, {}] : null);
     fireEvent.click(screen.getByRole("button", { name: "Enviar ao cliente" }));
     const dialog = await screen.findByRole("dialog", { name: "Enviar ao cliente" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Criar link e mensagem" }));
-    expect(await screen.findByText(SEND_RECENT_MFA_MESSAGE)).toBeInTheDocument();
+    expect(await screen.findByText(SEND_DENIED_MESSAGE)).toBeInTheDocument();
   });
 });
 

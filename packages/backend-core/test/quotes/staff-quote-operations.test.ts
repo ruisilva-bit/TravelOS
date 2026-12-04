@@ -423,14 +423,14 @@ describe("line automations", () => {
   });
 });
 
-/** Sending needs recent MFA; the default session in these tests has just verified it. */
+/** Sending does not need a recent MFA verification. */
 const makeSendOperations = (
   repositoryOverrides: Partial<QuoteRepository> = {},
   options: {
     readonly permissions?: readonly StaffPermissionId[];
     readonly gatewayPublicBaseUrl?: string;
   } = {},
-) => makeOperations(repositoryOverrides, { ...options, recentMfa: true });
+) => makeOperations(repositoryOverrides, options);
 
 describe("sendQuote link", () => {
   it("sends the website link /p/#token when the gateway is enabled, with the same token as the LAN page", async () => {
@@ -481,12 +481,10 @@ describe("sendQuote", () => {
     );
   });
 
-  it("refuses to send without a recent MFA verification and publishes nothing", async () => {
+  it("sends without a recent MFA verification (the session has none)", async () => {
     const { operations, repository } = makeOperations();
-    await expect(
-      operations.sendQuote(cookie, quoteId, { expectedLockVersion: 3n, expiresAt: null }),
-    ).rejects.toBeInstanceOf(StaffAuthorizationError);
-    expect(vi.mocked(repository.publish)).not.toHaveBeenCalled();
+    await operations.sendQuote(cookie, quoteId, { expectedLockVersion: 3n, expiresAt: null });
+    expect(vi.mocked(repository.publish)).toHaveBeenCalledTimes(1);
   });
 
   it("freezes a customer snapshot with no internal fields and returns a ready message", async () => {

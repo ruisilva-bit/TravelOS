@@ -15,8 +15,8 @@ import { formatDate } from "./format.js";
 import { withMessageText } from "./quote-format.js";
 import type { QuoteDetail } from "./quote-format.js";
 
-export const SEND_RECENT_MFA_MESSAGE =
-  "Para enviar é preciso uma verificação recente em dois fatores (nos últimos 5 minutos) e permissão de envio. Termine sessão, inicie sessão de novo com o código e tente outra vez.";
+export const SEND_DENIED_MESSAGE =
+  "Não tem permissão para enviar orçamentos. Peça acesso a quem gere a equipa.";
 
 export const SEND_DATES_REQUIRED_MESSAGE = "Indique as datas da viagem antes de enviar a proposta.";
 
@@ -31,7 +31,7 @@ export interface QuoteSendDialogProps {
 const failureMessage = (error: unknown): string => {
   if (error instanceof AdminApiError) {
     if (error.reason === "DATES_REQUIRED") return SEND_DATES_REQUIRED_MESSAGE;
-    if (error.code === "ACCESS_DENIED") return SEND_RECENT_MFA_MESSAGE;
+    if (error.code === "ACCESS_DENIED") return SEND_DENIED_MESSAGE;
     if (error.code === "CONFLICT") {
       return "Não foi possível enviar: o orçamento mudou ou tem a validade ultrapassada. Atualize a validade, recarregue e tente novamente.";
     }
