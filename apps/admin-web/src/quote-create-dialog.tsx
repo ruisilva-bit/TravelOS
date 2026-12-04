@@ -14,7 +14,7 @@ import type { LeadChoice } from "./quote-lead-picker.js";
 export type { LeadChoice } from "./quote-lead-picker.js";
 
 export const QUOTE_LEAD_NOT_QUALIFIED_MESSAGE =
-  "Não foi possível criar o orçamento. Confirme que o pedido está qualificado e ligada a um cliente.";
+  "Não foi possível criar o orçamento. Confirme que o pedido está qualificado e ligado a um cliente.";
 
 type Template = Awaited<ReturnType<typeof listAdminQuoteTemplates>>["items"][number];
 

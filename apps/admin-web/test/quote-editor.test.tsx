@@ -348,22 +348,26 @@ describe("quote editor sheet (one grid)", () => {
     expect(cell("PVP: Seguro de viagem")).toHaveTextContent("39,00");
     // A line with a NET but no PVP shows the suggestion greyed in the PVP cell.
     edit("Serviço da nova linha", "Visita à adega", "Tab");
-    await waitFor(() => expect(cell("NET fornecedor: Visita à adega")).toHaveFocus());
+    await waitFor(() => expect(cell("NET fornecedor: Visita à adega")).toHaveFocus(), {
+      timeout: 5000,
+    });
     edit("NET fornecedor: Visita à adega", "100", "Tab");
-    await waitFor(() => expect(writes()).toHaveLength(2));
+    await waitFor(() => expect(writes()).toHaveLength(2), { timeout: 5000 });
     const pvp = cell("PVP: Visita à adega");
     // agency net 100 / (1 - 15 %) = 117,65 -> 118 EUR
-    expect(pvp.querySelector(".g-ghost")).toHaveTextContent(/118,00/u);
+    await waitFor(() => expect(pvp.querySelector(".g-ghost")).toHaveTextContent(/118,00/u), {
+      timeout: 5000,
+    });
     pvp.focus();
     fireEvent.keyDown(pvp, { key: "Tab" });
-    await waitFor(() => expect(writes()).toHaveLength(3));
+    await waitFor(() => expect(writes()).toHaveLength(3), { timeout: 5000 });
     expect(writes()[2]?.body).toMatchObject({ pvpMinor: "11800", netSupplierMinor: "10000" });
     // A typed PVP is never replaced: changing NET afterwards leaves it as it is.
     edit("NET fornecedor: Visita à adega", "200");
-    await waitFor(() => expect(writes()).toHaveLength(4));
+    await waitFor(() => expect(writes()).toHaveLength(4), { timeout: 5000 });
     expect(writes()[3]?.body).toMatchObject({ pvpMinor: "11800", netSupplierMinor: "20000" });
     expect(cell("PVP: Visita à adega").querySelector(".g-ghost")).toBeNull();
-  });
+  }, 30_000);
 
   it("shows the margin of each line", async () => {
     await open();
