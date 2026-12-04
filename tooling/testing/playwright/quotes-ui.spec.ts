@@ -20,6 +20,11 @@ const viewports = [
   { name: "desktop", width: 1440, height: 900 },
   { name: "mobile", width: 390, height: 844 },
 ] as const;
+const sheetViewports = [
+  { name: "1440", width: 1440, height: 900 },
+  { name: "1920", width: 1920, height: 1080 },
+  { name: "390", width: 390, height: 844 },
+] as const;
 
 let server: ReturnType<typeof spawn> | null = null;
 let origin = "";
@@ -83,6 +88,9 @@ const install = async (page: Page, api: MockQuoteApi): Promise<void> => {
         createdAt: "2026-11-01T10:00:00.000Z",
         updatedAt: "2026-11-01T10:00:00.000Z",
         people: [],
+        canViewSensitive: false,
+        mergedIntoCustomerId: null,
+        duplicateCandidates: [],
         leads: [{ id: LEAD_ID, name: "Madeira em maio", state: "QUALIFIED" }],
         trips: [],
       });
@@ -104,6 +112,7 @@ const install = async (page: Page, api: MockQuoteApi): Promise<void> => {
         createdAt: "2026-11-01T10:00:00.000Z",
         updatedAt: "2026-11-02T10:00:00.000Z",
         closedAt: null,
+        pipeline: null,
       });
     }
     if (url.pathname === "/api/admin/leads") {
@@ -130,7 +139,11 @@ const noHorizontalOverflow = async (page: Page): Promise<void> => {
     console.log(
       await page.evaluate(() =>
         [...document.querySelectorAll("body *")]
-          .filter((e) => e.getBoundingClientRect().right > window.innerWidth + 1)
+          .filter(
+            (e) =>
+              e.getBoundingClientRect().right > window.innerWidth + 1 &&
+              e.closest(".q-sheet__scroll") === null,
+          )
           .slice(0, 8)
           .map((e) => `${e.tagName}.${e.className} ${Math.round(e.getBoundingClientRect().right)}`)
           .join("\n"),
@@ -144,7 +157,7 @@ for (const viewport of viewports) {
   test.describe(`Quotes UI ${viewport.name}`, () => {
     test.use({ viewport: { width: viewport.width, height: viewport.height } });
 
-    test("list, editor, drawer and send flow", async ({ page, context }) => {
+    test("list, editor, inline details and send flow", async ({ page, context }) => {
       await context
         .grantPermissions(["clipboard-read", "clipboard-write"], { origin })
         .catch(() => undefined);
@@ -158,17 +171,28 @@ for (const viewport of viewports) {
 
       await page.goto(`${origin}/#/orcamentos/${QUOTE_ID}`);
       await expect(page.getByRole("heading", { name: "Orçamento ORC-2027-0007" })).toBeVisible();
-      await expect(page.getByLabel("Serviço: Hotel Atlântico, Funchal")).toBeVisible();
+
+      await expect(
+        page.getByRole("gridcell", { name: "Serviço: Hotel Atlântico, Funchal" }),
+      ).toBeVisible();
       await noHorizontalOverflow(page);
       await shot(page, `${viewport.name}-02-editor`);
       await shot(page, `${viewport.name}-02a-topo`, false);
-      await page.getByLabel("Serviço: Hotel Atlântico, Funchal").scrollIntoViewIfNeeded();
+      await page
+        .getByRole("gridcell", { name: "Serviço: Hotel Atlântico, Funchal" })
+        .scrollIntoViewIfNeeded();
       await shot(page, `${viewport.name}-02b-linhas`, false);
 
-      // Inline edit saves the whole line once, on blur.
-      const supplier = page.getByLabel("Fornecedor: Passeio de levada", { exact: true });
+      // Inline edit: click the cell, type, Enter. The whole line is saved once.
+      await page
+        .getByRole("gridcell", { name: "Fornecedor: Passeio de levada", exact: true })
+        .click();
+      const supplier = page.getByRole("textbox", {
+        name: "Fornecedor: Passeio de levada",
+        exact: true,
+      });
       await supplier.fill("Levadas Exemplo");
-      await supplier.blur();
+      await supplier.press("Enter");
       await expect.poll(() => api.writes().filter((c) => c.method === "PATCH").length).toBe(1);
       expect(api.lines.find((l) => l.service === "Passeio de levada")?.["supplier"]).toBe(
         "Levadas Exemplo",
@@ -182,21 +206,12 @@ for (const viewport of viewports) {
         await shot(page, `${viewport.name}-03-resumo`);
       }
 
-      await page.getByRole("button", { name: "Ações da linha Hotel Atlântico, Funchal" }).click();
-      if (process.env["QUOTES_UI_DEBUG"]) {
-        await page.waitForTimeout(300);
-        console.log(
-          "MENU",
-          await page.locator("[role=menu]").count(),
-          await page.evaluate(
-            () => `${window.scrollY} ${document.activeElement?.outerHTML.slice(0, 80)}`,
-          ),
-        );
-      }
-      await page.getByRole("menuitem", { name: "Detalhes…" }).click();
-      await expect(page.getByRole("dialog", { name: /Detalhes/u })).toBeVisible();
+      await page.getByRole("button", { name: "Menu da linha Hotel Atlântico, Funchal" }).click();
+      await page.getByRole("menuitem", { name: "Detalhes" }).click();
+      await expect(
+        page.getByRole("textbox", { name: "Quarto: Hotel Atlântico, Funchal" }),
+      ).toBeVisible();
       await shot(page, `${viewport.name}-04-detalhes`, false);
-      await page.keyboard.press("Escape");
 
       await page.getByRole("button", { name: "Enviar ao cliente" }).click();
       await shot(page, `${viewport.name}-05-enviar`, false);
@@ -252,6 +267,47 @@ for (const viewport of viewports) {
       await page.getByRole("tab", { name: "Orçamentos" }).click();
       await expect(page.getByRole("link", { name: "ORC-2027-0007" })).toBeVisible();
       await shot(page, `${viewport.name}-10-cliente`);
+    });
+  });
+}
+
+for (const viewport of sheetViewports) {
+  test.describe(`Quote sheet ${viewport.name}`, () => {
+    test.use({
+      viewport: { width: viewport.width, height: viewport.height },
+      deviceScaleFactor: 1,
+    });
+
+    test("one grid with included and optional lines, the empty row and the summary", async ({
+      page,
+    }) => {
+      const api = new MockQuoteApi();
+      await install(page, api);
+      await page.goto(`${origin}/#/orcamentos/${QUOTE_ID}`);
+      await expect(page.getByRole("grid", { name: "Linhas do orçamento" })).toBeVisible();
+      await expect(page.getByRole("gridcell", { name: "Serviço da nova linha" })).toBeVisible();
+      // One table, ~36 px rows.
+      const rowHeight = await page
+        .getByRole("gridcell", { name: "Serviço: Seguro de viagem" })
+        .evaluate((cell) => cell.getBoundingClientRect().height);
+      expect(rowHeight).toBeLessThanOrEqual(37);
+      await expect(page.getByRole("grid")).toHaveCount(1);
+      // Typing into the empty row creates a line without any button.
+      await page.getByRole("gridcell", { name: "Serviço da nova linha" }).click();
+      await page
+        .getByRole("textbox", { name: "Serviço da nova linha" })
+        .fill("Excursão à Ponta de São Lourenço");
+      await page.getByRole("textbox", { name: "Serviço da nova linha" }).press("Enter");
+      await expect.poll(() => api.writes().filter((call) => call.method === "POST").length).toBe(1);
+      expect(api.lines.at(-1)?.["category"]).toBe("ACTIVITY");
+      if (shotsDir !== undefined) {
+        mkdirSync(shotsDir, { recursive: true });
+        await page.screenshot({
+          path: resolve(shotsDir, `qb-${viewport.name}-editor.png`),
+          fullPage: true,
+        });
+        await page.screenshot({ path: resolve(shotsDir, `qb-${viewport.name}-topo.png`) });
+      }
     });
   });
 }

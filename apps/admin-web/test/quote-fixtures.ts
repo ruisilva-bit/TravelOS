@@ -204,6 +204,7 @@ export class MockQuoteApi {
       pvpOverrideMinor: options.pvpOverrideMinor ?? null,
       targetMarginBp: 1500,
       agencyNetShareBp: shareBp,
+      roundingUnit: "EURO",
       depositBp: 3000,
       balanceDueDays: 45,
       heroImageUrl: null,
@@ -337,7 +338,7 @@ export class MockQuoteApi {
       const { section, ...rest } = b as Json & { section: "BASE" | "OPTION" };
       const position = this.sorted(section).length;
       this.lines.push(
-        blankLine(this.next++, { ...rest, section, position, supplier: null, quantity: 1 }),
+        blankLine(this.next++, { supplier: null, quantity: 1, ...rest, section, position }),
       );
       return [201, this.bump()];
     }
@@ -366,6 +367,24 @@ export class MockQuoteApi {
         if (line !== undefined)
           Object.assign(line, { section: entry.section, position: counters[entry.section]++ });
       }
+      return [200, this.bump()];
+    }
+    if (method === "PUT" && path === `${quotePath}/rounding`) {
+      this.quote["roundingUnit"] = b["rounding"];
+      return [200, this.bump()];
+    }
+    if (method === "POST" && path === `${quotePath}/shift-dates`) {
+      const days = b["days"] as number;
+      const move = (iso: unknown): unknown =>
+        typeof iso === "string"
+          ? new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10)
+          : iso;
+      for (const l of this.lines)
+        Object.assign(l, { startDate: move(l.startDate), endDate: move(l.endDate) });
+      Object.assign(this.quote, {
+        startDate: move(this.quote["startDate"]),
+        endDate: move(this.quote["endDate"]),
+      });
       return [200, this.bump()];
     }
     if (method === "POST" && path === `${quotePath}/apply-margin`) {

@@ -41,6 +41,82 @@ export const CATEGORY_NEW_SERVICE: Record<QuoteCategory, string> = {
   OTHER: "Outro serviço",
 };
 
+/** Singular chip labels of the categories ("Voo", "Alojamento"), for the one-line-per-service sheet. */
+export const CATEGORY_CHIP_LABELS: Record<QuoteCategory, string> = {
+  FLIGHT: "Voo",
+  ACCOMMODATION: "Alojamento",
+  TRANSFER: "Transfer",
+  ACTIVITY: "Atividade",
+  INSURANCE: "Seguro",
+  CAR: "Carro",
+  OTHER: "Outro",
+};
+
+const normalizeForMatching = (text: string): string =>
+  text
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase();
+
+const CATEGORY_RULES: readonly (readonly [QuoteCategory, RegExp])[] = [
+  ["TRANSFER", /\b(transfers?|transporte|shuttle)\b/u],
+  ["INSURANCE", /\b(seguros?|insurance)\b/u],
+  [
+    "FLIGHT",
+    /\b(voos?|tap|ryanair|easyjet|vueling|iberia|binter|azores airlines|flights?|airlines?)\b/u,
+  ],
+  [
+    "ACCOMMODATION",
+    /\b(hotel|hoteis|resort|noites?|alojamento|apartamento|pousada|hostel|quarto|villa|guesthouse)\b/u,
+  ],
+  ["CAR", /\b(carro|rent a car|rent-a-car|aluguer de (carro|viatura)|viatura)\b/u],
+  [
+    "ACTIVITY",
+    /\b(excurs\w*|visitas?|tours?|passeios?|bilhetes?|espetaculo|jantar|degusta\w*|aulas?|mergulho|safari)\b/u,
+  ],
+];
+
+/** Two airport codes written together: "LIS-FNC", "LIS – OPO", "LIS/FNC", "LIS>FNC". */
+const IATA_PAIR = /\b[A-Z]{3}\s*(?:[-–—>/→]|a|para)\s*[A-Z]{3}\b/u;
+
+/**
+ * Category deduced from the service text, so a new line needs no category choice. First match wins:
+ * transfer, seguro, voo (or TAP, other airlines, two IATA codes), alojamento (hotel, resort, noites),
+ * carro, atividade (excursão, visita, tour, passeio); anything else is "Outro". The person can
+ * always change the chip afterwards.
+ */
+export const inferQuoteLineCategory = (text: string): QuoteCategory => {
+  const normalized = normalizeForMatching(text);
+  for (const [category, pattern] of CATEGORY_RULES) {
+    if (pattern.test(normalized)) return category;
+    if (category === "FLIGHT" && IATA_PAIR.test(text)) return category;
+  }
+  return "OTHER";
+};
+
+/**
+ * Sale price suggested for one unit: agency net divided by (1 - target margin), rounded UP to the
+ * rounding unit. Same arithmetic as the server's suggestedPvpMinor (used by "Aplicar margem alvo").
+ */
+export const suggestPvpMinor = (
+  agencyNet: string,
+  targetMarginBp: number,
+  rounding: "CENT" | "EURO" | "TEN_EUROS",
+): string => {
+  const denominator = 10_000n - BigInt(Math.min(targetMarginBp, 9999));
+  const ceil = (numerator: bigint, divisor: bigint): bigint => (numerator + divisor - 1n) / divisor;
+  const raw = ceil(BigInt(agencyNet) * 10_000n, denominator);
+  const unit = rounding === "CENT" ? 1n : rounding === "EURO" ? 100n : 1000n;
+  return (ceil(raw, unit) * unit).toString();
+};
+
+/** Margin of one unit in basis points: (PVP - agency net) / PVP; null when there is no PVP. */
+export const lineMarginBp = (pvp: string, agencyNet: string): number | null => {
+  const sale = BigInt(pvp);
+  if (sale <= 0n) return null;
+  return Number(((sale - BigInt(agencyNet)) * 10_000n) / sale);
+};
+
 export const categoryTone = (category: QuoteCategory) =>
   category.toLowerCase() as Lowercase<QuoteCategory>;
 
@@ -119,6 +195,10 @@ const dayNumber = (isoDate: string | null): number | null => {
     Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) / 86_400_000,
   );
 };
+
+/** Whole days from one ISO date to another (negative when `to` is earlier). */
+export const daysBetween = (from: string, to: string): number =>
+  (dayNumber(to) ?? 0) - (dayNumber(from) ?? 0);
 
 /** Nights between two ISO dates; null when either is missing or the range is inverted. */
 export const nightsBetween = (start: string | null, end: string | null): number | null => {

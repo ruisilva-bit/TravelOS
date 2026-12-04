@@ -9,7 +9,7 @@ import { ToastProvider } from "@travelos/design-system";
 
 import type { QuoteDetail } from "../src/quote-format.js";
 import { QuoteSendDialog, SEND_DENIED_MESSAGE } from "../src/quote-send-dialog.js";
-import { MockQuoteApi, QUOTE_ID } from "./quote-fixtures.js";
+import { MockQuoteApi, QUOTE_ID, sampleLines } from "./quote-fixtures.js";
 
 let api: MockQuoteApi;
 let override: ((method: string, url: string) => [number, unknown] | null) | null = null;
@@ -50,26 +50,44 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("quote editor sheets", () => {
-  it("shows both sheets with automatic totals from the API", async () => {
+/** The grid cell with this accessible name (a cell is a td until it is being edited). */
+const cell = (name: string): HTMLElement => screen.getByRole("gridcell", { name });
+
+/** Click a cell, type into its input and press the key that commits. */
+const edit = (name: string, text: string, key = "Enter"): void => {
+  fireEvent.click(cell(name));
+  const input = screen.getByRole("textbox", { name });
+  fireEvent.change(input, { target: { value: text } });
+  fireEvent.keyDown(input, { key });
+};
+
+const handleOf = (service: string): HTMLElement => cell(`Mover linha ${service}`);
+
+describe("quote editor sheet (one grid)", () => {
+  it("shows included and optional lines in ONE grid, with a Tipo column and both subtotals", async () => {
     await open();
-    expect(screen.getByRole("heading", { name: /Proposta/u })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: /Opções/u })).toBeInTheDocument();
+    expect(screen.getAllByRole("grid")).toHaveLength(1);
+    expect(screen.getByRole("columnheader", { name: "Tipo" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /Opções/u })).toBeNull();
+    const grid = screen.getByRole("grid", { name: "Linhas do orçamento" });
+    const types = within(grid)
+      .getAllByRole("row")
+      .map((row) => row.getAttribute("data-type"));
+    expect(types.filter((type) => type === "option")).toHaveLength(3); // 2 optional lines + the optional subtotal row
+    expect(within(grid).getByRole("rowheader", { name: "Total incluído" })).toBeInTheDocument();
+    expect(
+      within(grid).getByRole("rowheader", { name: "Total opcional (à parte)" }),
+    ).toBeInTheDocument();
     const summary = screen.getByRole("complementary", { name: "Resumo de preço" });
     expect(within(summary).getAllByText(/1\s804,00\s€/u).length).toBeGreaterThan(0);
-    // NET agência is automatic and read-only text, not an input.
-    expect(screen.queryByLabelText(/NET agência:/u)).toBeNull();
-    // Nights are derived from the dates.
-    expect(
-      screen.getAllByTitle("Calculado a partir das datas").some((cell) => cell.textContent === "7"),
-    ).toBe(true);
+    // Row height is compact and the grid is described for assistive technology.
+    expect(grid).toHaveAttribute("aria-rowcount", "11");
+    expect(cell("Serviço: Seguro de viagem")).toHaveAttribute("aria-colindex", "3");
   });
 
-  it("saves one full line PATCH when an inline cell loses focus", async () => {
+  it("saves one full line PATCH when a cell is edited and Enter is pressed", async () => {
     await open();
-    const cell = screen.getByLabelText("Fornecedor: Passeio de levada");
-    fireEvent.change(cell, { target: { value: "Levadas Exemplo" } });
-    fireEvent.blur(cell);
+    edit("Fornecedor: Passeio de levada", "Levadas Exemplo");
     await waitFor(() => expect(writes()).toHaveLength(1));
     const [call] = writes();
     expect(call?.method).toBe("PATCH");
@@ -80,101 +98,148 @@ describe("quote editor sheets", () => {
       expectedLockVersion: "1",
       pvpMinor: "6500",
     });
-    expect(await screen.findByLabelText("Fornecedor: Passeio de levada")).toHaveValue(
-      "Levadas Exemplo",
-    );
+    expect(
+      await screen.findByRole("gridcell", { name: "Fornecedor: Passeio de levada" }),
+    ).toHaveTextContent("Levadas Exemplo");
   });
 
-  it("sends money as minor-unit strings, never floats", async () => {
+  it("types a pt-PT decimal comma and sends minor-unit strings, never floats", async () => {
     await open();
-    const cell = screen.getByLabelText("PVP: Seguro de viagem");
-    fireEvent.change(cell, { target: { value: "41,5" } });
-    fireEvent.blur(cell);
+    edit("PVP: Seguro de viagem", "41,5");
     await waitFor(() => expect(writes()).toHaveLength(1));
     expect(writes()[0]?.body).toMatchObject({ pvpMinor: "4150" });
   });
 
-  it("adds a line to the sheet with the previous category and focuses its service", async () => {
+  it("creates a line by typing in the always-present empty row, inferring the category", async () => {
     await open();
-    const base = screen.getByRole("region", { name: /Proposta/u });
-    fireEvent.click(within(base).getByRole("button", { name: "+ Linha" }));
+    edit("Serviço da nova linha", "Hotel Pestana Churchill Bay, 3 noites");
     await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]?.method).toBe("POST");
+    expect(writes()[0]?.body).toEqual({
+      section: "BASE",
+      category: "ACCOMMODATION",
+      service: "Hotel Pestana Churchill Bay, 3 noites",
+    });
+    // The empty row is still there for the next line.
+    expect(
+      await screen.findByRole("gridcell", { name: "Serviço da nova linha" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("gridcell", { name: "Serviço: Hotel Pestana Churchill Bay, 3 noites" }),
+    ).toBeInTheDocument();
+  });
+
+  it("infers a flight from airport codes and puts the new line in Opcional when Tipo says so", async () => {
+    await open();
+    fireEvent.keyDown(cell("Tipo da nova linha (incluído; O alterna)"), { key: "o" });
+    edit("Serviço da nova linha", "LIS-FNC TAP");
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]?.body).toEqual({
+      section: "OPTION",
+      category: "FLIGHT",
+      service: "LIS-FNC TAP",
+    });
+  });
+
+  it("Tab after the service creates the line and moves focus to its NET cell", async () => {
+    await open();
+    edit("Serviço da nova linha", "Visita à adega", "Tab");
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    await waitFor(() => expect(cell("NET fornecedor: Visita à adega")).toHaveFocus());
+    expect(writes()[0]?.body).toMatchObject({ category: "ACTIVITY" });
+  });
+
+  it("pasting several tab-separated lines creates several lines", async () => {
+    await open();
+    const newRow = cell("Serviço da nova linha").closest("tr") as HTMLElement;
+    fireEvent.paste(newRow, {
+      clipboardData: {
+        getData: () =>
+          "Hotel Vila Baleira\tMadeira Hotels\t400\t450\t520\t10/5\t14/5\nTransfer privado\tTransfers Exemplo\t30,5\t\t45",
+      },
+    });
+    await waitFor(() => expect(writes()).toHaveLength(2));
     expect(writes()[0]?.body).toMatchObject({
       section: "BASE",
-      category: "CAR",
-      service: "Aluguer de carro",
+      category: "ACCOMMODATION",
+      service: "Hotel Vila Baleira",
+      supplier: "Madeira Hotels",
+      netSupplierMinor: "40000",
+      recommendedMinor: "45000",
+      pvpMinor: "52000",
+      startDate: "2027-05-10",
+      endDate: "2027-05-14",
     });
-    await waitFor(() =>
-      expect(screen.getAllByLabelText("Serviço: Aluguer de carro").length).toBeGreaterThan(0),
-    );
+    expect(writes()[1]?.body).toMatchObject({
+      category: "TRANSFER",
+      netSupplierMinor: "3050",
+      pvpMinor: "4500",
+    });
+    expect(screen.getByText(/colunas separadas por Tab/u)).toBeInTheDocument();
   });
 
-  it("does not send a fixed name for a new flight line, so the backend names it", async () => {
+  it("toggles Tipo with the O key or a click, moving the line between included and optional", async () => {
     await open();
-    const base = screen.getByRole("region", { name: /Proposta/u });
-    fireEvent.change(within(base).getByLabelText("Categoria da nova linha"), {
-      target: { value: "FLIGHT" },
-    });
-    fireEvent.click(within(base).getByRole("button", { name: "+ Linha" }));
+    fireEvent.keyDown(cell("Tipo: Seguro de viagem (incluído; O alterna)"), { key: "o" });
     await waitFor(() => expect(writes()).toHaveLength(1));
-    expect(writes()[0]?.body).toEqual({ section: "BASE", category: "FLIGHT" });
+    expect(writes()[0]?.path).toBe(`/api/admin/quotes/${QUOTE_ID}/line-order`);
+    const order = (writes()[0]?.body as { order: { lineId: string; section: string }[] }).order;
+    expect(
+      order.find((entry) => entry.lineId === "019b0301-0000-7000-8000-000000000106")?.section,
+    ).toBe("OPTION");
+    // The optional line comes back as optional and a click puts it back.
+    fireEvent.click(
+      await screen.findByRole("gridcell", { name: "Tipo: Seguro de viagem (opcional; O alterna)" }),
+    );
+    await waitFor(() => expect(writes()).toHaveLength(2));
+    const back = (writes()[1]?.body as { order: { lineId: string; section: string }[] }).order;
+    expect(
+      back.find((entry) => entry.lineId === "019b0301-0000-7000-8000-000000000106")?.section,
+    ).toBe("BASE");
   });
 
-  it("N and D act on the row whose handle has focus", async () => {
+  it("N focuses the empty row and D duplicates, from the row handle", async () => {
     await open();
-    const handle = screen.getByRole("button", { name: "Mover linha Seguro de viagem" });
+    const handle = handleOf("Seguro de viagem");
+    handle.focus();
+    fireEvent.keyDown(handle, { key: "n" });
+    expect(cell("Serviço da nova linha")).toHaveFocus();
     handle.focus();
     fireEvent.keyDown(handle, { key: "d" });
     await waitFor(() => expect(writes().some((c) => c.path.endsWith("/duplicate"))).toBe(true));
-    fireEvent.keyDown(handle, { key: "n" });
-    await waitFor(() =>
-      expect(writes().some((c) => c.method === "POST" && c.path.endsWith("/lines"))).toBe(true),
-    );
   });
 
   it("Alt+ArrowUp reorders through line-order and announces the move", async () => {
     await open();
-    const handle = screen.getByRole("button", { name: "Mover linha Voo Funchal – Lisboa" });
-    fireEvent.keyDown(handle, { key: "ArrowUp", altKey: true });
+    fireEvent.keyDown(handleOf("Voo Funchal – Lisboa"), { key: "ArrowUp", altKey: true });
     await waitFor(() => expect(writes()).toHaveLength(1));
     expect(writes()[0]?.method).toBe("PUT");
     expect(writes()[0]?.path).toBe(`/api/admin/quotes/${QUOTE_ID}/line-order`);
     const order = (writes()[0]?.body as { order: { lineId: string }[] }).order;
     expect(order[0]?.lineId).toBe("019b0301-0000-7000-8000-000000000102");
     expect(
-      await screen.findByText(/movida para a posição 1 de 7 em Proposta/u),
+      await screen.findByText(/movida para a posição 1 de 7 \(Incluído\)/u),
     ).toBeInTheDocument();
   });
 
-  it("Alt+ArrowRight moves a line to Opções", async () => {
-    await open();
-    const handle = screen.getByRole("button", { name: "Mover linha Seguro de viagem" });
-    fireEvent.keyDown(handle, { key: "ArrowRight", altKey: true });
-    await waitFor(() => expect(writes()).toHaveLength(1));
-    const order = (writes()[0]?.body as { order: { lineId: string; section: string }[] }).order;
-    expect(
-      order.find((entry) => entry.lineId === "019b0301-0000-7000-8000-000000000106")?.section,
-    ).toBe("OPTION");
-  });
-
-  it("drag and drop onto another row sends the new order", async () => {
+  it("dragging a line onto an optional row changes its Tipo", async () => {
     await open();
     const dataTransfer = { setData: vi.fn(), effectAllowed: "", setDragImage: vi.fn() };
-    const handle = screen.getByRole("button", { name: "Mover linha Seguro de viagem" });
-    fireEvent.dragStart(handle, { dataTransfer });
-    const target = screen
-      .getByLabelText("Serviço: Voo Lisboa – Funchal")
-      .closest("tr") as HTMLElement;
+    const grip = handleOf("Seguro de viagem").querySelector(".q-grip") as HTMLElement;
+    fireEvent.dragStart(grip, { dataTransfer });
+    const target = cell("Serviço: Jantar com espetáculo").closest("tr") as HTMLElement;
     fireEvent.dragOver(target, { dataTransfer, clientY: 0 });
     fireEvent.drop(target.closest("table") as HTMLElement, { dataTransfer });
     await waitFor(() => expect(writes()).toHaveLength(1));
-    const order = (writes()[0]?.body as { order: { lineId: string }[] }).order;
-    expect(order[0]?.lineId).toBe("019b0301-0000-7000-8000-000000000106");
+    const order = (writes()[0]?.body as { order: { lineId: string; section: string }[] }).order;
+    const moved = order.find((entry) => entry.lineId === "019b0301-0000-7000-8000-000000000106");
+    expect(moved?.section).toBe("OPTION");
+    expect(order.findIndex((entry) => entry.lineId === moved?.lineId)).toBe(6);
   });
 
   it("asks before deleting and sends the line lock version", async () => {
     await open();
-    const handle = screen.getByRole("button", { name: "Mover linha Seguro de viagem" });
+    const handle = handleOf("Seguro de viagem");
     fireEvent.keyDown(handle, { key: "Delete" });
     const dialog = await screen.findByRole("dialog", { name: "Apagar linha?" });
     expect(writes()).toHaveLength(0);
@@ -184,12 +249,154 @@ describe("quote editor sheets", () => {
     expect(writes()[0]?.path).toContain("expectedLockVersion=1");
   });
 
-  it("clicking a line warning focuses that line", async () => {
+  it("clicking a line warning focuses that line's service cell", async () => {
     await open();
     fireEvent.click(
       screen.getByRole("button", { name: "Falta indicar o fornecedor desta linha." }),
     );
-    await waitFor(() => expect(screen.getByLabelText("Serviço: Passeio de levada")).toHaveFocus());
+    await waitFor(() => expect(cell("Serviço: Passeio de levada")).toHaveFocus());
+  });
+
+  it("opens flight details under the row with Space and saves each field by itself", async () => {
+    await open();
+    expect(screen.queryByRole("button", { name: "Guardar detalhes" })).toBeNull();
+    const handle = handleOf("Voo Lisboa – Funchal");
+    handle.focus();
+    fireEvent.keyDown(handle, { key: " " });
+    const field = await screen.findByRole("textbox", { name: "Bagagem: Voo Lisboa – Funchal" });
+    expect(field).toHaveValue("1 mala de porão");
+    fireEvent.change(field, { target: { value: "2 malas" } });
+    fireEvent.blur(field);
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]?.body).toMatchObject({ baggage: "2 malas", fromIata: "LIS" });
+    // Invalid airport codes are explained and not sent.
+    const from = screen.getByRole("textbox", { name: "De (IATA): Voo Lisboa – Funchal" });
+    fireEvent.change(from, { target: { value: "lisboa" } });
+    fireEvent.blur(from);
+    expect(
+      await screen.findByText("Use 3 letras maiúsculas, por exemplo LIS."),
+    ).toBeInTheDocument();
+    expect(writes()).toHaveLength(1);
+    // Space closes them again.
+    fireEvent.keyDown(handleOf("Voo Lisboa – Funchal"), { key: " " });
+    expect(screen.queryByRole("textbox", { name: /Bagagem/u })).toBeNull();
+  });
+
+  it("suggests the PVP from NET and the target margin, accepts it with Tab, and never touches a typed PVP", async () => {
+    await open();
+    // Seguro de viagem has a PVP of 39,00: nothing to suggest, nothing overwritten.
+    expect(cell("PVP: Seguro de viagem")).toHaveTextContent("39,00");
+    // A line with a NET but no PVP shows the suggestion greyed in the PVP cell.
+    edit("Serviço da nova linha", "Visita à adega", "Tab");
+    await waitFor(() => expect(cell("NET fornecedor: Visita à adega")).toHaveFocus());
+    edit("NET fornecedor: Visita à adega", "100", "Tab");
+    await waitFor(() => expect(writes()).toHaveLength(2));
+    const pvp = cell("PVP: Visita à adega");
+    // agency net 100 / (1 - 15 %) = 117,65 -> 118 EUR
+    expect(pvp.querySelector(".g-ghost")).toHaveTextContent(/118,00/u);
+    pvp.focus();
+    fireEvent.keyDown(pvp, { key: "Tab" });
+    await waitFor(() => expect(writes()).toHaveLength(3));
+    expect(writes()[2]?.body).toMatchObject({ pvpMinor: "11800", netSupplierMinor: "10000" });
+    // A typed PVP is never replaced: changing NET afterwards leaves it as it is.
+    edit("NET fornecedor: Visita à adega", "200");
+    await waitFor(() => expect(writes()).toHaveLength(4));
+    expect(writes()[3]?.body).toMatchObject({ pvpMinor: "11800", netSupplierMinor: "20000" });
+    expect(cell("PVP: Visita à adega").querySelector(".g-ghost")).toBeNull();
+  });
+
+  it("shows the margin of each line", async () => {
+    await open();
+    // PVP 70,00, agency net 520 + 20 % of 80 = 536 -> not hidden in a tooltip
+    expect(cell("Margem: Seguro de viagem")).toHaveTextContent(/%/u);
+  });
+
+  it("hides and shows secondary columns and remembers the choice", async () => {
+    await open();
+    expect(screen.getByRole("columnheader", { name: "Fornecedor" })).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Descrição" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Fornecedor" }));
+    fireEvent.click(screen.getByRole("button", { name: "Descrição" }));
+    expect(screen.queryByRole("columnheader", { name: "Fornecedor" })).toBeNull();
+    expect(screen.getByRole("columnheader", { name: "Descrição" })).toBeInTheDocument();
+    expect(JSON.parse(window.localStorage.getItem("travelos.quote-sheet.columns") ?? "{}")).toEqual(
+      {
+        supplier: false,
+        description: true,
+        dates: true,
+      },
+    );
+    cleanup();
+    await open();
+    expect(screen.queryByRole("columnheader", { name: "Fornecedor" })).toBeNull();
+    window.localStorage.removeItem("travelos.quote-sheet.columns");
+  });
+});
+
+describe("column choice storage", () => {
+  it("still works when the browser refuses to store the choice", async () => {
+    const getItem = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    try {
+      await open();
+      fireEvent.click(screen.getByRole("button", { name: "Fornecedor" }));
+      expect(screen.queryByRole("columnheader", { name: "Fornecedor" })).toBeNull();
+    } finally {
+      getItem.mockRestore();
+      setItem.mockRestore();
+    }
+  });
+});
+
+describe("quote editor header strip and dates", () => {
+  it("edits the trip start in place, completing the year, and offers to shift the service dates", async () => {
+    await open();
+    const start = screen.getByRole("textbox", { name: "Partida" });
+    expect(start).toHaveValue("01/05/2027");
+    fireEvent.change(start, { target: { value: "4/5" } });
+    fireEvent.keyDown(start, { key: "Enter" });
+    const dialog = await screen.findByRole("dialog", {
+      name: "Deslocar também as datas dos serviços (+3 dias)?",
+    });
+    expect(writes()).toHaveLength(0);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Deslocar tudo" }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]?.path).toBe(`/api/admin/quotes/${QUOTE_ID}/shift-dates`);
+    expect(writes()[0]?.body).toEqual({ expectedLockVersion: "5", days: 3 });
+    expect(await screen.findByRole("textbox", { name: "Partida" })).toHaveValue("04/05/2027");
+    expect(cell("Início: Voo Lisboa – Funchal")).toHaveTextContent("04/05/27");
+  });
+
+  it("can change only the start date when the person declines to shift the services", async () => {
+    await open();
+    const start = screen.getByRole("textbox", { name: "Partida" });
+    fireEvent.change(start, { target: { value: "2027-04-28" } });
+    fireEvent.blur(start);
+    const dialog = await screen.findByRole("dialog", {
+      name: "Deslocar também as datas dos serviços (−3 dias)?",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Só mudar a partida" }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]?.method).toBe("PATCH");
+    expect(writes()[0]?.body).toMatchObject({ startDate: "2027-04-28" });
+  });
+
+  it("does not ask when no service has dates", async () => {
+    await open(
+      new MockQuoteApi({
+        lines: sampleLines().map((line) => ({ ...line, startDate: null, endDate: null })),
+      }),
+    );
+    const start = screen.getByRole("textbox", { name: "Partida" });
+    fireEvent.change(start, { target: { value: "5/5/27" } });
+    fireEvent.keyDown(start, { key: "Enter" });
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]?.method).toBe("PATCH");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 
@@ -216,6 +423,21 @@ describe("quote editor summary and states", () => {
     expect(screen.queryByText(/Orçamento indicado pelo cliente/u)).not.toBeInTheDocument();
   });
 
+  it("remembers the rounding on the quote and uses it for the suggestions", async () => {
+    await open();
+    fireEvent.change(screen.getByLabelText("Arredondar PVP"), { target: { value: "TEN_EUROS" } });
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]?.path).toBe(`/api/admin/quotes/${QUOTE_ID}/rounding`);
+    expect(writes()[0]?.body).toEqual({ expectedLockVersion: "5", rounding: "TEN_EUROS" });
+    expect(screen.getByLabelText("Arredondar PVP")).toHaveValue("TEN_EUROS");
+    // A reopened quote comes back with the same choice.
+    cleanup();
+    const reopened = new MockQuoteApi();
+    reopened.quote["roundingUnit"] = "TEN_EUROS";
+    await open(reopened);
+    expect(screen.getByLabelText("Arredondar PVP")).toHaveValue("TEN_EUROS");
+  });
+
   it("pins the PVP manually as minor units", async () => {
     await open();
     fireEvent.click(screen.getByLabelText("Fixar manualmente"));
@@ -226,9 +448,7 @@ describe("quote editor summary and states", () => {
   it("shows the conflict message with a reload button on 409", async () => {
     await open();
     override = (method) => (method === "PATCH" ? [409, {}] : null);
-    const cell = screen.getByLabelText("Serviço: Seguro de viagem");
-    fireEvent.change(cell, { target: { value: "Seguro completo" } });
-    fireEvent.blur(cell);
+    edit("Serviço: Seguro de viagem", "Seguro completo");
     const alert = await screen.findByText(/foi alterado por outra pessoa/u);
     expect(alert).toBeInTheDocument();
     override = null;
@@ -257,7 +477,7 @@ describe("quote editor summary and states", () => {
     await open(instance);
     expect(screen.getByText("Aceite por Marta Quintela em 29/11/2026.")).toBeInTheDocument();
     // Accepted quotes are read-only.
-    expect(screen.getByLabelText("Serviço: Seguro de viagem")).toBeDisabled();
+    expect(cell("Serviço: Seguro de viagem")).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(screen.getByRole("button", { name: "Converter em viagem" }));
     await waitFor(() =>
       expect(window.location.hash).toBe("#/viagens/019b0301-0000-7000-8000-000000000701"),
@@ -266,10 +486,12 @@ describe("quote editor summary and states", () => {
 
   it("offers a new version for a sent quote", async () => {
     await open(new MockQuoteApi({ state: "SENT" }));
-    expect(screen.getByLabelText("Serviço: Seguro de viagem")).toBeDisabled();
+    expect(cell("Serviço: Seguro de viagem")).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(screen.getByRole("button", { name: "Editar (nova versão)" }));
     await waitFor(() => expect(writes()[0]?.path).toBe(`/api/admin/quotes/${QUOTE_ID}/revise`));
-    await waitFor(() => expect(screen.getByLabelText("Serviço: Seguro de viagem")).toBeEnabled());
+    await waitFor(() =>
+      expect(cell("Serviço: Seguro de viagem")).not.toHaveAttribute("aria-disabled"),
+    );
   });
 
   it("opens the draft preview in a new tab", async () => {
@@ -312,7 +534,9 @@ describe("sending", () => {
       expect.stringContaining("https://wa.me/351912345678?text=Ol%C3%A1%20Marta%2C"),
     );
     // The sent quote is reloaded and becomes read-only.
-    await waitFor(() => expect(screen.getByLabelText("Serviço: Seguro de viagem")).toBeDisabled());
+    await waitFor(() =>
+      expect(cell("Serviço: Seguro de viagem")).toHaveAttribute("aria-disabled", "true"),
+    );
   });
 
   it("explains the missing send permission on 403", async () => {

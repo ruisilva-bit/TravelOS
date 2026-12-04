@@ -40,6 +40,8 @@ export interface QuoteSummaryProps {
   readonly editable: boolean;
   readonly onPatchHeader: (patch: HeaderPatch) => void;
   readonly onApplyMargin: (rounding: Rounding) => void;
+  /** Remembers the chosen rounding on the quote. */
+  readonly onRounding: (rounding: Rounding) => void;
   readonly onFocusLine: (lineId: string) => void;
 }
 
@@ -48,11 +50,12 @@ export function QuoteSummary({
   editable,
   onPatchHeader,
   onApplyMargin,
+  onRounding,
   onFocusLine,
 }: QuoteSummaryProps) {
   const { quote, totals, warnings } = detail;
   const [open, setOpen] = useState(false);
-  const [rounding, setRounding] = useState<Rounding>("EURO");
+  const rounding: Rounding = quote.roundingUnit;
   const [confirming, setConfirming] = useState(false);
   const [targetError, setTargetError] = useState<string | undefined>();
   const currency = quote.currencyCode;
@@ -80,6 +83,9 @@ export function QuoteSummary({
       >
         <span>PVP final</span>
         <strong>{money(totals.pvpFinalMinor)}</strong>
+        <span className="q-summary__bar-profit">
+          Lucro {money(totals.profitMinor)} ({formatBp(totals.profitBp)})
+        </span>
         <span className="q-summary__chevron" aria-hidden="true">
           {open ? "▴" : "▾"}
         </span>
@@ -169,7 +175,7 @@ export function QuoteSummary({
             label="Arredondar PVP"
             value={rounding}
             disabled={!editable}
-            onChange={(event) => setRounding(event.target.value as Rounding)}
+            onChange={(event) => onRounding(event.target.value as Rounding)}
           >
             {(Object.keys(ROUNDING_LABELS) as Rounding[]).map((key) => (
               <option key={key} value={key}>

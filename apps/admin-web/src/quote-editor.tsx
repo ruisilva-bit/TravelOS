@@ -14,45 +14,26 @@ import { useEffect, useRef, useState } from "react";
 
 import {
   AdminApiError,
-  addAdminQuoteLine,
   applyAdminQuoteMargin,
   archiveAdminQuote,
   convertAdminQuoteToTrip,
   declineAdminQuote,
-  deleteAdminQuoteLine,
-  duplicateAdminQuoteLine,
-  reorderAdminQuoteLines,
   reviseAdminQuote,
   revokeAdminQuoteShareLink,
-  updateAdminQuote,
-  updateAdminQuoteLine,
 } from "./api.js";
 import { crmErrorMessage, isAuthenticationRequired } from "./crm-shared.js";
 import { formatDate } from "./format.js";
 import { DraftTextArea } from "./quote-fields.js";
-import {
-  CATEGORY_NEW_SERVICE,
-  STATE_LABELS,
-  cleanLinePatch,
-  headerToRequest,
-  lineToRequest,
-} from "./quote-format.js";
-import type {
-  HeaderPatch,
-  QuoteCategory,
-  QuoteDetail,
-  QuoteLine,
-  QuoteSection,
-} from "./quote-format.js";
+import { STATE_LABELS, daysBetween } from "./quote-format.js";
 import { ProposalEditor } from "./proposal-editor.js";
 import { QuoteStateBanner } from "./quote-banners.js";
-import { QuoteHeader } from "./quote-header.js";
-import { applyOrder } from "./quote-order.js";
-import type { OrderEntry } from "./quote-order.js";
+import { QuoteGrid } from "./quote-grid.js";
+import type { FocusRequest } from "./quote-grid.js";
 import { QuoteSendDialog } from "./quote-send-dialog.js";
-import { QuoteSheets } from "./quote-sheets.js";
+import { QuoteStrip } from "./quote-strip.js";
 import { QuoteSummary } from "./quote-summary.js";
 import { QuoteVersions } from "./quote-versions.js";
+import { useQuoteActions } from "./use-quote-actions.js";
 import { QUOTE_CONFLICT_MESSAGE, useQuoteEditor } from "./use-quote-editor.js";
 
 type Confirm = "decline" | "archive" | null;
@@ -66,9 +47,11 @@ function QuoteEditorBody({
 }) {
   const editor = useQuoteEditor(quoteId, onAuthenticationRequired);
   const { detail, run, load, saving } = editor;
+  const actions = useQuoteActions(editor, quoteId);
   const [sending, setSending] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
-  const [focusRequest, setFocusRequest] = useState<{ lineId: string; nonce: number } | null>(null);
+  const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null);
+  const [shiftPrompt, setShiftPrompt] = useState<{ next: string; days: number } | null>(null);
   const [savedOnce, setSavedOnce] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const wasSaving = useRef(false);
@@ -118,68 +101,18 @@ function QuoteEditorBody({
   const [stateLabel, stateTone] = STATE_LABELS[quote.state];
   const id = quote.id;
 
-  const patchHeader = (patch: HeaderPatch): void => {
-    void run(
-      (current) => updateAdminQuote(id, headerToRequest(current, patch)),
-      (current) => ({ ...current, quote: { ...current.quote, ...patch } }),
-    );
-  };
+  const { patchHeader, patchLine, addLine, addLines, duplicate, remove, reorder } = actions;
+  const focusCell = (lineId: string, col: string): void =>
+    setFocusRequest({ lineId, col, nonce: Date.now() });
 
-  const patchLine = (line: QuoteLine, patch: Partial<QuoteLine>): void => {
-    const cleaned = cleanLinePatch(patch);
-    void run(
-      (current) => {
-        const latest = current.lines.find((entry) => entry.id === line.id);
-        return latest === undefined
-          ? Promise.resolve(current)
-          : updateAdminQuoteLine(id, line.id, lineToRequest(latest, cleaned));
-      },
-      (current) => ({
-        ...current,
-        lines: current.lines.map((entry) =>
-          entry.id === line.id ? { ...entry, ...cleaned } : entry,
-        ),
-      }),
-    );
-  };
-
-  const focusNew = (before: QuoteDetail, after: QuoteDetail | null): void => {
-    if (after === null) return;
-    const known = new Set(before.lines.map((entry) => entry.id));
-    const created = after.lines.find((entry) => !known.has(entry.id));
-    if (created !== undefined) setFocusRequest({ lineId: created.id, nonce: Date.now() });
-  };
-
-  const addLine = (section: QuoteSection, category: QuoteCategory): void => {
-    const before = detail;
-    void run(() =>
-      addAdminQuoteLine(id, {
-        section,
-        category,
-        // A flight is named by the backend ("Voo LIS–XXX") once its airports are known.
-        ...(category === "FLIGHT" ? {} : { service: CATEGORY_NEW_SERVICE[category] }),
-      }),
-    ).then((after) => focusNew(before, after));
-  };
-
-  const duplicate = (line: QuoteLine): void => {
-    const before = detail;
-    void run(() => duplicateAdminQuoteLine(id, line.id)).then((after) => focusNew(before, after));
-  };
-
-  const remove = async (line: QuoteLine): Promise<void> => {
-    await run((current) => {
-      const latest = current.lines.find((entry) => entry.id === line.id) ?? line;
-      return deleteAdminQuoteLine(id, line.id, latest.lockVersion);
-    });
-  };
-
-  const reorder = (order: OrderEntry[]): void => {
-    void run(
-      (current) =>
-        reorderAdminQuoteLines(id, { expectedLockVersion: current.quote.lockVersion, order }),
-      (current) => applyOrder(current, order),
-    );
+  /** A new start date: offer to move the service dates by the same number of days. */
+  const changeStartDate = (next: string | null): void => {
+    const hasDates = detail.lines.some((line) => line.startDate !== null || line.endDate !== null);
+    if (quote.startDate !== null && next !== null && next !== quote.startDate && hasDates) {
+      setShiftPrompt({ next, days: daysBetween(quote.startDate, next) });
+      return;
+    }
+    patchHeader({ startDate: next });
   };
 
   const attempt = async (work: () => Promise<unknown>): Promise<boolean> => {
@@ -219,7 +152,6 @@ function QuoteEditorBody({
       <PageHeader
         back={{ href: "#/orcamentos", label: "← Voltar aos orçamentos" }}
         title={`Orçamento ${quote.number}`}
-        description={`${quote.customerDisplayName} · válido até ${formatDate(quote.validUntil)}`}
         status={<StatusPill tone={stateTone}>{stateLabel}</StatusPill>}
         actions={
           <>
@@ -277,11 +209,12 @@ function QuoteEditorBody({
           })
         }
       />
-      <QuoteHeader
+      <QuoteStrip
         detail={detail}
         editable={editable}
         saveStatus={saving ? "A guardar…" : savedOnce ? "Guardado." : ""}
         onPatchHeader={patchHeader}
+        onStartDate={changeStartDate}
       />
       <Tabs
         label="Áreas do orçamento"
@@ -292,15 +225,19 @@ function QuoteEditorBody({
             panel: (
               <div className="q-layout">
                 <div className="q-main">
-                  <QuoteSheets
+                  <QuoteGrid
                     detail={detail}
                     editable={editable}
                     focusRequest={focusRequest}
                     onPatchLine={patchLine}
-                    onAddLine={addLine}
+                    onAddLine={(section, service, category) =>
+                      addLine({ section, service, category })
+                    }
+                    onPasteLines={addLines}
                     onDuplicate={duplicate}
                     onDelete={remove}
                     onReorder={reorder}
+                    onFocusCell={focusCell}
                   />
                   <section className="q-notes" aria-label="Notas internas">
                     <DraftTextArea
@@ -329,7 +266,8 @@ function QuoteEditorBody({
                   onApplyMargin={(rounding) =>
                     void run(() => applyAdminQuoteMargin(id, { lineIds: null, rounding }))
                   }
-                  onFocusLine={(lineId) => setFocusRequest({ lineId, nonce: Date.now() })}
+                  onRounding={actions.setRounding}
+                  onFocusLine={(lineId) => focusCell(lineId, "service")}
                 />
               </div>
             ),
@@ -358,6 +296,27 @@ function QuoteEditorBody({
           onAuthenticationRequired={onAuthenticationRequired}
         />
       ) : null}
+      <Dialog
+        open={shiftPrompt !== null}
+        title={`Deslocar também as datas dos serviços (${shiftPrompt === null ? "" : `${shiftPrompt.days > 0 ? "+" : "−"}${Math.abs(shiftPrompt.days)}`} dias)?`}
+        description={
+          shiftPrompt === null
+            ? undefined
+            : `A partida passa de ${formatDate(quote.startDate ?? "")} para ${formatDate(shiftPrompt.next)}. Se deslocar, a data de regresso e as datas de todas as linhas mudam o mesmo número de dias.`
+        }
+        confirmLabel="Deslocar tudo"
+        cancelLabel="Só mudar a partida"
+        onClose={() => {
+          const prompt = shiftPrompt;
+          setShiftPrompt(null);
+          if (prompt !== null) patchHeader({ startDate: prompt.next });
+        }}
+        onConfirm={() => {
+          const prompt = shiftPrompt;
+          setShiftPrompt(null);
+          if (prompt !== null) actions.shiftDates(prompt.days);
+        }}
+      />
       <Dialog
         open={confirm !== null}
         tone="danger"

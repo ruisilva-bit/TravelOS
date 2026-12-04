@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   agencyNetMinor,
+  daysBetween,
+  inferQuoteLineCategory,
+  lineMarginBp,
+  suggestPvpMinor,
   bpToPercentText,
   decimalToMinor,
   formatBp,
@@ -96,5 +100,53 @@ describe("line ordering", () => {
     const order = orderAfterMove(detail.lines, detail.lines[0]?.id as string, "OPTION", 0);
     const next = applyOrder(detail, order);
     expect(next.lines.find((line) => line.id === detail.lines[0]?.id)?.section).toBe("OPTION");
+  });
+});
+
+describe("category inference from the service text", () => {
+  it.each([
+    ["Voo Lisboa – Funchal", "FLIGHT"],
+    ["TAP Air Portugal", "FLIGHT"],
+    ["LIS-FNC", "FLIGHT"],
+    ["LIS – OPO ida e volta", "FLIGHT"],
+    ["Hotel Atlântico, Funchal", "ACCOMMODATION"],
+    ["Pestana Resort", "ACCOMMODATION"],
+    ["7 noites em Funchal", "ACCOMMODATION"],
+    ["Transfer aeroporto – hotel", "TRANSFER"],
+    ["Transfers privados", "TRANSFER"],
+    ["Seguro de viagem", "INSURANCE"],
+    ["Excursão ao Pico do Arieiro", "ACTIVITY"],
+    ["Visita guiada", "ACTIVITY"],
+    ["Tour de jipe", "ACTIVITY"],
+    ["Aluguer de carro 7 dias", "CAR"],
+    ["Gorjetas e extras", "OTHER"],
+    ["", "OTHER"],
+    ["Tapas e vinho", "OTHER"],
+  ] as const)("%s -> %s", (text, expected) => {
+    expect(inferQuoteLineCategory(text)).toBe(expected);
+  });
+});
+
+describe("price suggestion and margin", () => {
+  it("divides the agency net by (1 - margin) and rounds UP to the unit, like the server", () => {
+    // 750 / 0.85 = 882.35 -> 883 EUR (the server's own example)
+    expect(suggestPvpMinor("75000", 1500, "EURO")).toBe("88300");
+    // 760 / 0.85 = 894.12 -> 895 EUR
+    expect(suggestPvpMinor("76000", 1500, "EURO")).toBe("89500");
+    expect(suggestPvpMinor("76000", 1500, "TEN_EUROS")).toBe("90000");
+    expect(suggestPvpMinor("76000", 1500, "CENT")).toBe("89412");
+    expect(suggestPvpMinor("0", 1500, "EURO")).toBe("0");
+  });
+
+  it("computes the margin of a line, or nothing without a PVP", () => {
+    expect(lineMarginBp("10000", "8500")).toBe(1500);
+    expect(lineMarginBp("0", "8500")).toBeNull();
+    expect(lineMarginBp("5000", "6000")).toBe(-2000);
+  });
+
+  it("counts days between two ISO dates", () => {
+    expect(daysBetween("2027-05-01", "2027-05-04")).toBe(3);
+    expect(daysBetween("2027-05-01", "2027-04-28")).toBe(-3);
+    expect(daysBetween("2027-02-27", "2027-03-01")).toBe(2);
   });
 });
