@@ -70,6 +70,8 @@ export const warningText = (code: string): string =>
 
 /** Minor units ("12345") to a decimal string ("123.45") for a currency; string maths only. */
 export const minorToDecimal = (minor: string, currency: string): string => {
+  // Profit and margin can be negative: keep the sign out of the padding.
+  if (minor.startsWith("-")) return `-${minorToDecimal(minor.slice(1), currency)}`;
   const digits = currencyFractionDigits(currency);
   if (digits === 0) return minor;
   const padded = minor.padStart(digits + 1, "0");

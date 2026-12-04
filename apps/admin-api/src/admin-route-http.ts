@@ -39,6 +39,7 @@ import {
   QuoteStaleError,
   QuoteRuleError,
 } from "@travelos/backend-core";
+import { recordRequestFailure } from "@travelos/observability";
 import type { AuthSurfacePolicy } from "@travelos/auth-adapters";
 
 import { ADMIN_PRIVATE_NO_STORE } from "./http-security.js";
@@ -211,10 +212,12 @@ export const runHandler = (
     }
     if (error instanceof DocumentIntegrityError) {
       // A damaged or changed file: no bytes, no detail.
+      recordRequestFailure(response, error);
       send(response, 500, { error: error.code });
       return;
     }
     if (error instanceof DocumentStoreUnavailableError) {
+      recordRequestFailure(response, error);
       send(response, 503, { error: error.code });
       return;
     }
@@ -248,6 +251,7 @@ export const runHandler = (
       send(response, 409, { error: "ALREADY_MERGED" });
       return;
     }
+    recordRequestFailure(response, error);
     next(error);
   });
 };

@@ -19,6 +19,14 @@ export const AdminQuoteMinorUnitsSchema = z
     "Money exceeds PostgreSQL bigint range",
   );
 
+const SIGNED_MINOR_UNITS_TEXT = /^(?:0|-?[1-9]\d*)(?![\s\S])/u;
+
+/** Profit and margin can be negative (a line costs more than it sells for, or the PVP is not filled yet). */
+export const AdminQuoteSignedMinorUnitsSchema = z
+  .string()
+  .max(20)
+  .regex(SIGNED_MINOR_UNITS_TEXT, "Money must be an integer string");
+
 const ISO_DATE = z.iso.date();
 const IATA = z.string().regex(/^[A-Z]{3}$/u);
 const TIME_TEXT = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/u);
@@ -261,9 +269,9 @@ const AdminQuoteTotalsV1ResponseSchema = z.object({
   baseAgencyNetMinor: money,
   baseLinesPvpMinor: money,
   pvpFinalMinor: money,
-  profitMinor: money,
+  profitMinor: AdminQuoteSignedMinorUnitsSchema,
   profitBp: z.number().int().nullable(),
-  recommendedMarginMinor: money,
+  recommendedMarginMinor: AdminQuoteSignedMinorUnitsSchema,
   recommendedMarginBp: z.number().int().nullable(),
   perPersonMinor: money,
   depositMinor: money,

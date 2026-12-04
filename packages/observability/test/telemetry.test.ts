@@ -73,4 +73,57 @@ describe("Stage 8 allowlisted telemetry", () => {
     log({ action: "customer@example.test", outcome: "secret", errorCode: "private sentinel" });
     expect(lines.join("")).not.toMatch(/private|customer|secret/u);
   });
+
+  it("logs route pattern, method and error class for 5xx, with schema key paths but no values", () => {
+    const lines: string[] = [];
+    const middleware = telemetry.createRequestTelemetry("admin-api", (line) => lines.push(line));
+    let finish: () => void = () => undefined;
+    const response = {
+      statusCode: 500,
+      setHeader: () => undefined,
+      once: (_event: "finish", listener: () => void) => {
+        finish = listener;
+      },
+    };
+    const request = {
+      method: "GET",
+      headers: {},
+      url: "/api/admin/leads/abc?search=maria@example.test",
+      route: { path: "/api/admin/leads/:leadId" },
+    };
+    middleware(request, response, () => undefined);
+    const zodLike = Object.assign(new Error("secret value Maria"), {
+      name: "ZodError",
+      issues: [{ path: ["pipeline", 0, "stage"], message: "Maria" }],
+    });
+    telemetry.recordRequestFailure(response, zodLike);
+    finish();
+    const entry = JSON.parse(lines[0]!);
+    expect(entry).toMatchObject({
+      level: "error",
+      action: "http_request",
+      statusCode: 500,
+      method: "GET",
+      route: "/api/admin/leads/:leadId",
+      errorName: "ZodError",
+      failingPaths: "pipeline.*.stage",
+    });
+    expect(lines.join("")).not.toMatch(/Maria|secret|example\.test|search/u);
+  });
+
+  it("does not log route or error class for successful requests", () => {
+    const lines: string[] = [];
+    const middleware = telemetry.createRequestTelemetry("admin-api", (line) => lines.push(line));
+    let finish: () => void = () => undefined;
+    const response = {
+      statusCode: 200,
+      setHeader: () => undefined,
+      once: (_event: "finish", listener: () => void) => {
+        finish = listener;
+      },
+    };
+    middleware({ method: "GET", headers: {}, route: { path: "/x" } }, response, () => undefined);
+    finish();
+    expect(JSON.parse(lines[0]!)).not.toHaveProperty("route");
+  });
 });

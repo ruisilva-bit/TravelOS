@@ -23,6 +23,8 @@ describe("money helpers use string maths only", () => {
   it("converts between minor units and decimal strings", () => {
     expect(minorToDecimal("12345", "EUR")).toBe("123.45");
     expect(minorToDecimal("5", "EUR")).toBe("0.05");
+    expect(minorToDecimal("-5", "EUR")).toBe("-0.05");
+    expect(minorToDecimal("-70000", "EUR")).toBe("-700.00");
     expect(minorToDecimal("500", "JPY")).toBe("500");
     expect(decimalToMinor("123.4", "EUR")).toBe("12340");
     expect(decimalToMinor("0.05", "EUR")).toBe("5");

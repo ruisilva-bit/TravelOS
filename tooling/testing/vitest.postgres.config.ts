@@ -17,6 +17,14 @@ export default defineConfig({
         find: "@travelos/backend-core",
         replacement: source("packages/backend-core/src/index.ts"),
       },
+      {
+        find: "@travelos/contracts/admin",
+        replacement: source("packages/contracts/src/admin/index.ts"),
+      },
+      {
+        find: "@travelos/proposal-renderer",
+        replacement: source("packages/proposal-renderer/src/index.ts"),
+      },
       { find: "@travelos/config", replacement: source("packages/config/src/index.ts") },
       {
         find: "@travelos/observability",

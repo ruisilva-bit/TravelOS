@@ -61,6 +61,35 @@ const codes = new Set([
   "LEASE_LOST",
 ]);
 const services = new Set(["admin-api", "worker"]);
+const methods = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
+const safeName = /^[A-Za-z][A-Za-z0-9_]{0,63}$/u;
+// A route pattern such as /api/admin/quotes/:quoteId/lines/:lineId; never a concrete URL or query.
+const safeRoute = /^\/[A-Za-z0-9/:_.*-]{0,159}$/u;
+const safePaths = /^[A-Za-z0-9_.*,\s-]{1,200}$/u;
+
+const failures = new WeakMap<object, { errorName: string; failingPaths: string | null }>();
+
+/**
+ * Remembers why a request ended in a 5xx so the access log can say which class of error it was.
+ * Only the error class and, for schema errors, the failing key paths (never values) are kept.
+ */
+export const recordRequestFailure = (response: object, error: unknown): void => {
+  const name = (error as { readonly name?: unknown } | null)?.name;
+  const errorName = typeof name === "string" && safeName.test(name) ? name : "UnknownError";
+  let failingPaths: string | null = null;
+  const issues = (error as { readonly issues?: unknown } | null)?.issues;
+  if (errorName === "ZodError" && Array.isArray(issues)) {
+    const paths = new Set<string>();
+    for (const issue of issues.slice(0, 5)) {
+      const path = (issue as { readonly path?: unknown } | null)?.path;
+      if (!Array.isArray(path)) continue;
+      paths.add(path.map((part) => (typeof part === "string" ? part : "*")).join("."));
+    }
+    const joined = [...paths].join(",");
+    failingPaths = safePaths.test(joined) ? joined : null;
+  }
+  failures.set(response, { errorName, failingPaths });
+};
 
 export const createStructuredLogger = (
   service: string,
@@ -73,7 +102,11 @@ export const createStructuredLogger = (
     const context = currentCorrelationContext();
     const safe: Record<string, string | number | null> = {
       timestamp: new Date().toISOString(),
-      level: record["outcome"] === "FAILED" ? "error" : "info",
+      level:
+        record["outcome"] === "FAILED" ||
+        (typeof record["statusCode"] === "number" && record["statusCode"] >= 500)
+          ? "error"
+          : "info",
       service,
       correlationId: context.correlationId,
       traceparent: context.traceparent,
@@ -88,6 +121,16 @@ export const createStructuredLogger = (
     ] as const) {
       const value = record[key];
       if (typeof value === "string" && allowed.has(value)) safe[key] = value;
+    }
+    const method = record["method"];
+    if (typeof method === "string" && methods.has(method)) safe["method"] = method;
+    const route = record["route"];
+    if (typeof route === "string" && safeRoute.test(route)) safe["route"] = route;
+    const errorName = record["errorName"];
+    if (typeof errorName === "string" && safeName.test(errorName)) safe["errorName"] = errorName;
+    const failingPaths = record["failingPaths"];
+    if (typeof failingPaths === "string" && safePaths.test(failingPaths)) {
+      safe["failingPaths"] = failingPaths;
     }
     for (const key of [
       "durationMs",
@@ -109,6 +152,8 @@ export const createStructuredLogger = (
 };
 
 export interface CorrelatedRequest {
+  readonly method?: string;
+  readonly route?: { readonly path?: unknown } | undefined;
   readonly headers: Readonly<Record<string, string | string[] | undefined>>;
 }
 export interface CorrelatedResponse {
@@ -133,6 +178,13 @@ export const createRequestTelemetry = (service: "admin-api", write?: (line: stri
             action: "http_request",
             statusCode: response.statusCode,
             durationMs: Math.round(performance.now() - started),
+            ...(response.statusCode >= 500
+              ? {
+                  method: request.method,
+                  route: request.route?.path,
+                  ...failures.get(response),
+                }
+              : {}),
           }),
         ),
       );
