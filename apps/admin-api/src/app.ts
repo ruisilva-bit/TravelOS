@@ -71,6 +71,26 @@ export const createAdminApi = async (
     type: ["application/pdf", "image/jpeg", "image/png", "image/webp"],
     limit: "10mb",
   });
+  // A file over the 10 MB cap is refused by the raw parser before any route runs: answer it with the documented
+  // upload error instead of the framework's default page.
+  application.use(
+    (
+      error: unknown,
+      _request: unknown,
+      response: {
+        status(code: number): { json(body: unknown): void };
+        headersSent?: boolean;
+      },
+      next: (error?: unknown) => void,
+    ) => {
+      const type = (error as { type?: unknown } | null)?.type;
+      if (type === "entity.too.large" && response.headersSent !== true) {
+        response.status(413).json({ error: "INVALID_FILE", reason: "TOO_LARGE" });
+        return;
+      }
+      next(error);
+    },
+  );
   if (options.publicShare !== undefined) {
     registerPublicShareRoutes(
       application.getHttpAdapter().getInstance() as Parameters<typeof registerPublicShareRoutes>[0],

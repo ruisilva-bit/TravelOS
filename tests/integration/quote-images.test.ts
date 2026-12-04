@@ -1,7 +1,7 @@
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   InputValidationError,
@@ -517,5 +517,123 @@ describe.sequential("quote pictures and the proposal title over PostgreSQL", () 
     expect(fromTemplate.quote.proposalTitle).toBe("Título para o cliente");
     expect((await images.listImages(editorCookie, idOf(fromTemplate.quote)))!.images).toEqual([]);
     expect(titled.quote.proposalTitle).toBe("Título para o cliente");
+  });
+
+  /** A sent quote with one PROPOSAL cover; returns the pieces the tests below need. */
+  const sentWithCover = async (expiresAt: string | null = null) => {
+    const view = await newQuote(lead);
+    const quoteId = idOf(view.quote);
+    const priced = await quotes.addLine(editorCookie, quoteId, {
+      section: "BASE",
+      line: { category: "ACCOMMODATION", service: "Hotel Ligacao", pvpMinor: 50000n },
+    });
+    const created = await images.uploadImage(editorCookie, quoteId, {
+      mime: "image/png",
+      bytes: PNG_BYTES,
+    });
+    const cover = await images.updateImage(editorCookie, quoteId, asOpaqueId(created!.id), {
+      expectedLockVersion: 0n,
+      patch: { purpose: "PROPOSAL", isCover: true, caption: "Capa" },
+    });
+    const sent = await quotes.sendQuote(editorCookie, quoteId, {
+      expectedLockVersion: priced.quote.lockVersion,
+      expiresAt,
+    });
+    return { quoteId, cover, sent };
+  };
+
+  it("stops serving pictures when the link is revoked or expired", async () => {
+    const live = await sentWithCover();
+    await expect(
+      publicImages.readPublicImage(live.sent.token, live.cover.id),
+    ).resolves.toBeDefined();
+    await queryAsOwner(
+      `UPDATE "sales"."quote_share_link" SET "revokedAt" = now() WHERE "quoteId" = '${live.quoteId}'::uuid`,
+    );
+    await expect(
+      publicImages.readPublicImage(live.sent.token, live.cover.id),
+    ).rejects.toBeInstanceOf(QuoteNotFoundError);
+
+    const soon = await sentWithCover(new Date(Date.now() + 1_500).toISOString());
+    await expect(
+      publicImages.readPublicImage(soon.sent.token, soon.cover.id),
+    ).resolves.toBeDefined();
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    await expect(
+      publicImages.readPublicImage(soon.sent.token, soon.cover.id),
+    ).rejects.toBeInstanceOf(QuoteNotFoundError);
+
+    // The pictures of another quote are never served through this link.
+    const other = await sentWithCover();
+    await expect(
+      publicImages.readPublicImage(other.sent.token, live.cover.id),
+    ).rejects.toBeInstanceOf(QuoteNotFoundError);
+  });
+
+  it("takes the cover away when a picture leaves the proposal, and deletes with a compare-and-set", async () => {
+    const { quoteId, cover } = await sentWithCover();
+    const back = await images.updateImage(editorCookie, quoteId, asOpaqueId(cover.id), {
+      expectedLockVersion: cover.lockVersion,
+      patch: { purpose: "REFERENCE" },
+    });
+    expect(back).toMatchObject({ purpose: "REFERENCE", isCover: false });
+    await expect(
+      images.updateImage(editorCookie, quoteId, asOpaqueId(cover.id), {
+        expectedLockVersion: back.lockVersion,
+        patch: { purpose: "REFERENCE", isCover: true },
+      }),
+    ).rejects.toBeInstanceOf(InputValidationError);
+    // A client that saw an older state does not delete the newer one.
+    await expect(
+      images.deleteImage(editorCookie, quoteId, asOpaqueId(cover.id), cover.lockVersion),
+    ).rejects.toBeInstanceOf(QuoteStaleError);
+    const before = await countStoredFiles();
+    await images.deleteImage(editorCookie, quoteId, asOpaqueId(cover.id), back.lockVersion);
+    expect(await countStoredFiles()).toBe(before - 1);
+  });
+
+  it("duplicate counts and cleans up pictures it cannot copy, row and file", async () => {
+    const { quoteId } = await sentWithCover();
+    const broken = await images.uploadImage(editorCookie, quoteId, {
+      mime: "image/png",
+      bytes: PNG_BYTES,
+    });
+    await images.updateImage(editorCookie, quoteId, asOpaqueId(broken!.id), {
+      expectedLockVersion: 0n,
+      patch: { purpose: "PROPOSAL", caption: "FALHA-NA-COPIA" },
+    });
+    // From now on any update that sets this caption fails: the copy inserts the row, then cannot finish it.
+    await queryAsOwner(`
+      CREATE FUNCTION public.fail_copy_caption() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.caption = 'FALHA-NA-COPIA' AND NEW."quoteId" <> '${quoteId}'::uuid THEN
+          RAISE EXCEPTION 'synthetic copy failure';
+        END IF;
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER fail_copy_caption BEFORE UPDATE ON sales.quote_image
+        FOR EACH ROW EXECUTE FUNCTION public.fail_copy_caption();
+    `);
+    try {
+      const filesBefore = await countStoredFiles();
+      const logged: string[] = [];
+      const spy = vi.spyOn(console, "error").mockImplementation((line: unknown) => {
+        logged.push(String(line));
+      });
+      const copy = await quotes.duplicateQuote(editorCookie, quoteId, { leadId: null });
+      spy.mockRestore();
+      expect(copy.imagesSkipped).toBe(1);
+      const copied = (await images.listImages(editorCookie, idOf(copy.quote)))!.images;
+      expect(copied.map((image) => image.caption)).toEqual(["Capa"]);
+      // One new file for the cover; the failed copy left neither a row nor a file behind.
+      expect(await countStoredFiles()).toBe(filesBefore + 1);
+      expect(logged.some((line) => line.includes("IMAGE_COPY_FAILED"))).toBe(true);
+      expect(logged.join("")).not.toContain("FALHA-NA-COPIA");
+    } finally {
+      await queryAsOwner(`
+        DROP TRIGGER fail_copy_caption ON sales.quote_image;
+        DROP FUNCTION public.fail_copy_caption();
+      `);
+    }
   });
 });

@@ -27,10 +27,23 @@ type HttpHandler = (
   next: Next,
 ) => void;
 
+/**
+ * `GET /api/admin/quotes/:id/images/:id/content` is the one Admin response that may be cached by the browser
+ * (private): the bytes of a picture id never change. Its route sets the header itself; errors keep no-store.
+ */
+const QUOTE_IMAGE_CONTENT_PATH = /^\/api\/admin\/quotes\/[^/]+\/images\/[^/]+\/content$/u;
+export const isQuoteImageContentPath = (url: string | undefined): boolean =>
+  QUOTE_IMAGE_CONTENT_PATH.test((url ?? "").split(/[?#]/u, 1)[0] ?? "");
+
 /** Pins the Admin cache policy before any route, parser, or error handler can write headers. */
 export const createAdminCacheControlMiddleware = (): HttpHandler => (request, response, next) => {
   // The public share route (`/v/...`) owns its headers (`Cache-Control: no-store`).
   if (isPublicSharePath(request.originalUrl ?? request.url)) {
+    next();
+    return;
+  }
+  if (request.method === "GET" && isQuoteImageContentPath(request.originalUrl ?? request.url)) {
+    response.setHeader("Cache-Control", ADMIN_PRIVATE_NO_STORE);
     next();
     return;
   }

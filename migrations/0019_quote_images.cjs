@@ -312,8 +312,9 @@ exports.up = (pgm) => {
     CREATE TRIGGER gateway_push_quote_image_delete_trigger AFTER DELETE ON sales.quote_image
       FOR EACH ROW EXECUTE FUNCTION job_runtime.enqueue_gateway_quote_image_push();
 
-    -- Gateway: the pictures to publish, per share link. Only PROPOSAL pictures that the link's own frozen snapshot
-    -- names (same rule as read_quote_share_image); REFERENCE pictures are never returned.
+    -- Gateway: the pictures to publish, per share link. Only LIVE links (not revoked, not expired, quote not closed)
+    -- and only PROPOSAL pictures that the link's own frozen snapshot names (same rule as read_quote_share_image);
+    -- REFERENCE pictures are never returned. A revoked link therefore never needs a file to be deleted.
     CREATE FUNCTION job_runtime.read_gateway_quote_push_images(p_quote_id uuid)
       RETURNS TABLE ("tokenHash" bytea, "imageId" uuid, mime text, "sizeBytes" integer, "storagePath" text,
                      "encryptionIv" bytea, "authTag" bytea, sha256 text)
@@ -325,9 +326,14 @@ exports.up = (pgm) => {
           FROM sales.quote_share_link AS link
           JOIN sales.quote_version AS version
             ON version.id = link."versionId" AND version."agencyId" = link."agencyId"
+          JOIN sales.quote AS quote
+            ON quote.id = link."quoteId" AND quote."agencyId" = link."agencyId"
           JOIN sales.quote_image AS image
             ON image."quoteId" = link."quoteId" AND image."agencyId" = link."agencyId"
          WHERE link."quoteId" = p_quote_id
+           AND link."revokedAt" IS NULL
+           AND link."expiresAt" > pg_catalog.clock_timestamp()
+           AND quote."state" NOT IN ('DECLINED', 'ARCHIVED', 'EXPIRED')
            AND image.purpose = 'PROPOSAL'
            AND EXISTS (
              SELECT 1 FROM jsonb_path_query(version."canonicalPayload", '$.**.imageId') AS reference

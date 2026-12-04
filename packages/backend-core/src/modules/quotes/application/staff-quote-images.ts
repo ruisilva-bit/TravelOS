@@ -21,6 +21,7 @@ import {
 } from "../../documents/domain/document-file.js";
 import {
   QUOTE_IMAGES_MAX_PER_QUOTE,
+  isQuoteUuid,
   checkQuoteImageBytes,
   validateQuoteImagePatch,
   type QuoteImagePatch,
@@ -135,7 +136,16 @@ export interface StaffQuoteImageOperations {
     imageId: OpaqueId,
     input: { readonly expectedLockVersion: bigint; readonly patch: unknown },
   ): Promise<QuoteImageRecord>;
-  deleteImage(cookieHeader: unknown, quoteId: OpaqueId, imageId: OpaqueId): Promise<void>;
+  /**
+   * With `expectedLockVersion` the delete is a compare-and-set on that picture (a client that saw an older
+   * state gets the stale error); without it the stored version is used.
+   */
+  deleteImage(
+    cookieHeader: unknown,
+    quoteId: OpaqueId,
+    imageId: OpaqueId,
+    expectedLockVersion?: bigint,
+  ): Promise<void>;
 }
 
 export interface PublicQuoteImageOperations {
@@ -149,12 +159,7 @@ const requireStore = (fileStore: DocumentFileStore | null): DocumentFileStore =>
 };
 
 const requireUuid = (value: unknown): OpaqueId => {
-  if (
-    typeof value !== "string" ||
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(value)
-  ) {
-    throw new QuoteNotFoundError();
-  }
+  if (!isQuoteUuid(value)) throw new QuoteNotFoundError();
   return asOpaqueId(value.toLowerCase());
 };
 
@@ -289,7 +294,7 @@ export const createStaffQuoteImageOperations = (
       return updated.record;
     },
 
-    async deleteImage(cookieHeader, quoteId, imageId) {
+    async deleteImage(cookieHeader, quoteId, imageId, expectedLockVersion) {
       const authorization = await authorizeOperation(
         dependencies,
         cookieHeader,
@@ -305,7 +310,7 @@ export const createStaffQuoteImageOperations = (
         agencyId,
         key,
         image,
-        stored.record.lockVersion,
+        expectedLockVersion ?? stored.record.lockVersion,
         authorization,
       );
       if (outcome === "STALE") throw new QuoteStaleError();
@@ -327,9 +332,7 @@ export const createPublicQuoteImageOperations = (dependencies: {
     if (!isShareTokenShape(token)) throw new QuoteNotFoundError();
     const hash = hashPresentedShareToken(dependencies.shareTokens, token);
     if (hash === null) throw new QuoteNotFoundError();
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(imageId)) {
-      throw new QuoteNotFoundError();
-    }
+    if (!isQuoteUuid(imageId)) throw new QuoteNotFoundError();
     const shared = await dependencies.repository.readSharedImage(hash, imageId.toLowerCase());
     if (shared === null) throw new QuoteNotFoundError();
     const bytes = await requireStore(dependencies.fileStore).read(shared.file);

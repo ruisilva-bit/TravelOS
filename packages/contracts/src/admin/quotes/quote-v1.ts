@@ -376,6 +376,8 @@ export const AdminQuoteDetailV1ResponseSchema = z.object({
   excluded: z.array(z.string()),
   versions: z.array(AdminQuoteVersionV1ResponseSchema),
   today: ISO_DATE,
+  /** Only on the answer to "duplicate quote": how many proposal pictures could not be copied. */
+  imagesSkipped: z.number().int().min(0).optional(),
 });
 
 export const AdminQuoteListV1ResponseSchema = z.object({

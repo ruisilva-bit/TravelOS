@@ -1,8 +1,8 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   asOpaqueId,
@@ -1079,6 +1079,69 @@ describe.sequential("quote pictures on the website (0019)", () => {
         (await supabase.query(`SELECT 1 FROM published_files WHERE id = $1::uuid`, [cover.id]))
           .rowCount,
       ).toBe(0);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("a revoked link is still deleted when its picture file is gone, and a live page is pushed without the lost picture", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "travelos-gateway-images-"));
+    try {
+      const fileStore = createEncryptedFileStore({ directory, key: Buffer.alloc(32, 9) });
+      const images = createPostgresStaffQuoteImageOperations(adminPersistence, {
+        sessionResolver,
+        fileStore,
+      });
+      const local = createPostgresGatewayLocal(localPersistence, { quoteImageStore: fileStore });
+      const sendWithCover = async () => {
+        const leadId = await seedLead("Cliente Ficheiro Perdido");
+        const quote = await quotes.createQuote(editorCookie, asOpaqueId(leadId), {
+          destination: "Porto",
+          startDate: "2027-05-01",
+          endDate: "2027-05-03",
+        });
+        const quoteId = quote.id as OpaqueId;
+        const withLine = await quotes.addLine(editorCookie, quoteId, {
+          section: "BASE",
+          line: { category: "ACCOMMODATION", service: "Hotel Porto", pvpMinor: 90000n },
+        });
+        const created = await images.uploadImage(editorCookie, quoteId, {
+          mime: "image/png",
+          bytes: PNG_PICTURE,
+        });
+        const cover = await images.updateImage(editorCookie, quoteId, asOpaqueId(created!.id), {
+          expectedLockVersion: created!.lockVersion,
+          patch: { purpose: "PROPOSAL", isCover: true },
+        });
+        const sent = await quotes.sendQuote(editorCookie, quoteId, {
+          expectedLockVersion: withLine.quote.lockVersion,
+          expiresAt: null,
+        });
+        return { quoteId: quoteId as string, cover, token: sent.token };
+      };
+      const first = await sendWithCover();
+      await runGatewaySync({ remote, local }, nextNow());
+      expect(await remoteFileIds(first.token)).toEqual([first.cover.id]);
+
+      // The file is lost on the CT200. Revoking the link must still take the page off the website.
+      for (const name of await readdir(directory)) await rm(path.join(directory, name));
+      await queryAsOwner(
+        `UPDATE "sales"."quote_share_link" SET "revokedAt" = now() WHERE "quoteId" = '${first.quoteId}'::uuid`,
+      );
+      const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const afterRevoke = await runGatewaySync({ remote, local }, nextNow());
+      expect(afterRevoke).toMatchObject({ errors: 0, deadLetters: 0 });
+      expect(await remoteDocumentCount(first.token)).toBe(0);
+      expect(await remoteFileIds(first.token)).toEqual([]);
+
+      // A live page whose picture file is lost is pushed without that picture; the rest is not blocked.
+      const second = await sendWithCover();
+      for (const name of await readdir(directory)) await rm(path.join(directory, name));
+      const afterLoss = await runGatewaySync({ remote, local }, nextNow());
+      logged.mockRestore();
+      expect(afterLoss).toMatchObject({ errors: 0, deadLetters: 0 });
+      expect(await remoteDocumentCount(second.token)).toBe(1);
+      expect(await remoteFileIds(second.token)).toEqual([]);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

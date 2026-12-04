@@ -411,6 +411,8 @@ export interface QuoteView {
   readonly excluded: readonly string[];
   readonly versions: readonly QuoteVersionRecord[];
   readonly today: string;
+  /** Only on the answer to duplicateQuote: proposal pictures that could not be copied (0 when all were). */
+  readonly imagesSkipped?: number;
 }
 
 export interface SentQuote {
@@ -443,7 +445,7 @@ export interface StaffQuoteOperationsDependencies extends StaffAuthorizationDepe
     source: QuoteAggregate,
     created: QuoteAggregate,
     authorization: StaffAuthorizationOperationProof,
-  ) => Promise<QuoteAggregate>;
+  ) => Promise<{ readonly aggregate: QuoteAggregate; readonly skipped: number }>;
 }
 
 export interface StaffQuoteOperations {
@@ -951,11 +953,11 @@ export const createStaffQuoteOperations = (
       const created = await repository.insertQuoteCopy(agencyId, copy, authorization);
       // PROPOSAL pictures follow the copy (REFERENCE ones are internal prints of the source and stay there).
       // A picture that cannot be copied is skipped: the duplicate itself has already been made.
-      const aggregate =
+      const copied =
         dependencies.copyProposalImages === undefined
-          ? created
+          ? { aggregate: created, skipped: 0 }
           : await dependencies.copyProposalImages(agencyId, source, created, authorization);
-      return viewOf(aggregate, today);
+      return { ...viewOf(copied.aggregate, today), imagesSkipped: copied.skipped };
     },
 
     async createQuoteFromTemplate(cookieHeader, input) {

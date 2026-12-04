@@ -382,23 +382,41 @@ export const createPostgresGatewayLocal = (
         return { rows, images, payment };
       });
       if (images.length > 0 && quoteImageStore === null) throw new GatewayDocumentKeyError();
+      // Each picture is decrypted once per run, however many links name it. A file that is missing or damaged is
+      // skipped with an error code in the log (never a token, path or content): the rest of the push, and the
+      // delete of a revoked link, must not wait for it. The page then simply has no such picture.
+      const decrypted = new Map<string, RemoteFile | null>();
       const files = new Map<string, RemoteFile[]>();
       for (const image of images) {
-        // An integrity failure is a local failure: the push is retried, never sent with damaged bytes.
-        const bytes = await (quoteImageStore as DocumentFileStore).read({
-          storagePath: image.storagePath,
-          encryptionIv: image.encryptionIv,
-          authTag: image.authTag,
-          sha256: image.sha256,
-          sizeBytes: Number(image.sizeBytes),
-        });
+        let file = decrypted.get(image.imageId);
+        if (file === undefined) {
+          try {
+            const bytes = await (quoteImageStore as DocumentFileStore).read({
+              storagePath: image.storagePath,
+              encryptionIv: image.encryptionIv,
+              authTag: image.authTag,
+              sha256: image.sha256,
+              sizeBytes: Number(image.sizeBytes),
+            });
+            const extension =
+              image.mime === "image/png" ? "png" : image.mime === "image/webp" ? "webp" : "jpg";
+            file = {
+              id: image.imageId,
+              filename: `${image.imageId}.${extension}`,
+              mime: image.mime,
+              bytes,
+            };
+          } catch {
+            console.error(
+              JSON.stringify({ event: "gateway_quote_image_skipped", code: "IMAGE_UNREADABLE" }),
+            );
+            file = null;
+          }
+          decrypted.set(image.imageId, file);
+        }
+        if (file === null) continue;
         const key = hex(image.tokenHash);
-        const extension =
-          image.mime === "image/png" ? "png" : image.mime === "image/webp" ? "webp" : "jpg";
-        files.set(key, [
-          ...(files.get(key) ?? []),
-          { id: image.imageId, filename: `${image.imageId}.${extension}`, mime: image.mime, bytes },
-        ]);
+        files.set(key, [...(files.get(key) ?? []), file]);
       }
       return rows.map((row): QuotePushRow => {
         const tokenHash = Buffer.from(row.tokenHash).toString("hex");

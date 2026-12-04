@@ -48,7 +48,8 @@ export const createPostgresPublicQuoteImageOperations = (
 /**
  * Duplicate quote: copies the PROPOSAL pictures of the source (a new encrypted file and row each) onto the new
  * quote, lines remapped by section and position. REFERENCE pictures stay with the source. A picture that cannot
- * be copied is skipped; the quote itself is already made.
+ * be copied is cleaned up completely (its new row through the delete function, and its new file), counted in
+ * `skipped` and logged with an error code only; the quote itself is already made.
  */
 export const createQuoteImageCopier = (
   persistence: PostgresPersistence<Record<string, never>>,
@@ -57,46 +58,52 @@ export const createQuoteImageCopier = (
   const repository = createPostgresQuoteImageRepository(persistence);
   return async (agencyId, source, created, authorization) => {
     const proposal = (source.images ?? []).filter((image) => image.purpose === "PROPOSAL");
-    if (fileStore === null || proposal.length === 0) return created;
+    if (proposal.length === 0) return { aggregate: created, skipped: 0 };
+    if (fileStore === null) return { aggregate: created, skipped: proposal.length };
     const lineKey = (line: { section: string; position: number }): string =>
       `${line.section}:${String(line.position)}`;
     const sourceLine = new Map(source.lines.map((line) => [line.id as string, lineKey(line)]));
     const createdLine = new Map(created.lines.map((line) => [lineKey(line), line.id as string]));
+    const sourceQuote = asOpaqueId(source.quote.id);
+    const targetQuote = asOpaqueId(created.quote.id);
+    let skipped = 0;
     for (const image of proposal) {
-      const stored = await repository.readImage(
-        agencyId,
-        asOpaqueId(source.quote.id),
-        asOpaqueId(image.id),
-        authorization,
-      );
-      if (stored === null) continue;
       const newId = createUuidV7();
       let storagePath: string | null = null;
+      let rowInserted = false;
       try {
+        const stored = await repository.readImage(
+          agencyId,
+          sourceQuote,
+          asOpaqueId(image.id),
+          authorization,
+        );
+        if (stored === null) throw new Error("source missing");
         const bytes = await fileStore.read(stored.file);
         const file = await fileStore.put(newId, bytes);
         storagePath = file.storagePath;
         const outcome = await repository.insertImage(
           agencyId,
-          asOpaqueId(created.quote.id),
+          targetQuote,
           { id: newId, file, mime: image.mime, width: image.width, height: image.height },
           authorization,
         );
-        if (outcome !== "CREATED") throw new Error("copy refused");
+        if (outcome !== "CREATED") throw new Error("insert refused");
+        rowInserted = true;
         const lineId =
           image.lineId === null
             ? null
             : (createdLine.get(sourceLine.get(image.lineId) ?? "") ?? null);
         const copied = await repository.readImage(
           agencyId,
-          asOpaqueId(created.quote.id),
+          targetQuote,
           asOpaqueId(newId),
           authorization,
         );
         if (copied === null) throw new Error("copy missing");
         const updated = await repository.updateImage(
           agencyId,
-          asOpaqueId(created.quote.id),
+          targetQuote,
           asOpaqueId(newId),
           copied.record.lockVersion,
           {
@@ -108,16 +115,31 @@ export const createQuoteImageCopier = (
           },
           authorization,
         );
-        if (updated !== "UPDATED") throw new Error("copy not updated");
+        if (updated !== "UPDATED") throw new Error("update refused");
       } catch {
+        skipped += 1;
+        console.error(
+          JSON.stringify({ event: "quote_image_copy_skipped", code: "IMAGE_COPY_FAILED" }),
+        );
+        if (rowInserted) {
+          // The row goes first (through the delete function, with its current version), then the file.
+          const current = await repository
+            .readImage(agencyId, targetQuote, asOpaqueId(newId), authorization)
+            .catch(() => null);
+          await repository
+            .deleteImage(
+              agencyId,
+              targetQuote,
+              asOpaqueId(newId),
+              current?.record.lockVersion ?? 0n,
+              authorization,
+            )
+            .catch(() => undefined);
+        }
         if (storagePath !== null) await fileStore.remove(storagePath).catch(() => undefined);
       }
     }
-    const images = await repository.listImages(
-      agencyId,
-      asOpaqueId(created.quote.id),
-      authorization,
-    );
-    return { ...created, images: images ?? [] };
+    const images = await repository.listImages(agencyId, targetQuote, authorization);
+    return { aggregate: { ...created, images: images ?? [] }, skipped };
   };
 };

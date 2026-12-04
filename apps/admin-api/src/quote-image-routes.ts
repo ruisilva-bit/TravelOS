@@ -1,5 +1,6 @@
 import { QuoteImageRejectedError, type StaffQuoteImageOperations } from "@travelos/backend-core";
 import {
+  AdminQuoteImageDeleteQuerySchema,
   AdminQuoteImageListV1ResponseSchema,
   AdminQuoteImagePatchV1RequestSchema,
   AdminQuoteImageV1Schema,
@@ -12,6 +13,7 @@ import {
   noQuery,
   parseBody,
   readOnly,
+  reject,
   requireOrigin,
   serialize,
 } from "./quote-routes.js";
@@ -109,7 +111,9 @@ export const registerAdminQuoteImageRoutes = (
         return;
       }
       response.setHeader("Content-Type", image.mime);
-      response.setHeader("Cache-Control", "private");
+      // The one staff response that may be cached: the bytes of a picture id never change. The global no-store
+      // middleware exempts exactly this route (see isQuoteImageContentPath in http-security.ts).
+      response.setHeader("Cache-Control", "private, max-age=86400, immutable");
       response.setHeader("Content-Disposition", "inline");
       response.setHeader("X-Content-Type-Options", "nosniff");
       response.setHeader("Content-Length", String(image.bytes.length));
@@ -139,11 +143,23 @@ export const registerAdminQuoteImageRoutes = (
     "/api/admin/quotes/:quoteId/images/:imageId",
     handle(async (request, response) => {
       requireOrigin(request, options);
-      noQuery(request);
+      // Optional ?expectedLockVersion=<n>: when present the delete is a compare-and-set on that picture.
+      const query = request.query ?? {};
+      const keys = Object.keys(query);
+      let expected: bigint | undefined;
+      if (keys.length > 0) {
+        try {
+          expected = BigInt(parseBody(AdminQuoteImageDeleteQuerySchema, query).expectedLockVersion);
+        } catch {
+          // Anything that is not a lock version (the lock schema even throws on text that is not a number).
+          return reject(400);
+        }
+      }
       await operations.deleteImage(
         cookieOf(request),
         idParam(request, "quoteId"),
         idParam(request, "imageId"),
+        expected,
       );
       response.status(204).end();
     }),

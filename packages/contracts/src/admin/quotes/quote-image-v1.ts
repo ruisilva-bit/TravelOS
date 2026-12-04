@@ -45,5 +45,10 @@ export const AdminQuoteImagePatchV1RequestSchema = z
   })
   .strict();
 
+/** DELETE query: optional compare-and-set on the picture's lock version. */
+export const AdminQuoteImageDeleteQuerySchema = z
+  .object({ expectedLockVersion: AdminLockVersionSchema })
+  .strict();
+
 export type AdminQuoteImageV1 = z.infer<typeof AdminQuoteImageV1Schema>;
 export type AdminQuoteImagePatchV1Request = z.input<typeof AdminQuoteImagePatchV1RequestSchema>;

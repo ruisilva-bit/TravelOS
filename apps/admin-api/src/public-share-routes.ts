@@ -1,13 +1,15 @@
-import type {
-  PublicQuoteImageOperations,
-  PublicQuoteOperations,
-  PublicShareOperations,
+import {
+  QuoteNotFoundError,
+  type PublicQuoteImageOperations,
+  type PublicQuoteOperations,
+  type PublicShareOperations,
 } from "@travelos/backend-core";
 import { QuoteProposalV1Schema } from "@travelos/contracts/admin";
 
 import { renderProposalPage } from "./proposal-page-renderer.js";
 import { renderSharePage, SHARE_NOT_FOUND_HTML } from "./share-page-renderer.js";
 import {
+  createStaffInvitationRateLimiter,
   trustedStaffInvitationClientKey,
   type StaffInvitationRateLimiter,
 } from "./staff-invitation-rate-limit.js";
@@ -43,6 +45,11 @@ export interface PublicShareExpressApplication {
 export interface PublicShareRouteOptions {
   readonly operations: PublicShareOperations;
   readonly rateLimiter: StaffInvitationRateLimiter;
+  /**
+   * Own bucket for `/v/:token/images/:id` (a proposal page loads many pictures at once, so they must not use up
+   * the page bucket). Absent: 600 requests per minute per client.
+   */
+  readonly imageRateLimiter?: StaffInvitationRateLimiter;
   /** Token-only quote reads and acceptance; a `/v/:token` that is not a trip falls through to this. */
   readonly quoteOperations?: PublicQuoteOperations;
   /** Token-only reads of PROPOSAL pictures named by the link's snapshot, `/v/:token/images/:imageId`. */
@@ -166,14 +173,21 @@ export const registerPublicShareRoutes = (
   application: PublicShareExpressApplication,
   options: PublicShareRouteOptions,
 ): void => {
+  const imageRateLimiter =
+    options.imageRateLimiter ??
+    createStaffInvitationRateLimiter({ maxAttempts: 600, windowMs: 60_000 });
   application.use(SHARE_ROUTE_PREFIX, (request, response) => {
-    const decision = options.rateLimiter.begin(trustedStaffInvitationClientKey(request));
+    const rawPath = (request.originalUrl ?? request.url).split(/[?#]/u, 1)[0] ?? "";
+    const imageMatch = request.method === "GET" ? IMAGE_PATH.exec(rawPath) : null;
+    // Pictures have their own, larger bucket and never touch the page bucket below.
+    const decision = (imageMatch === null ? options.rateLimiter : imageRateLimiter).begin(
+      trustedStaffInvitationClientKey(request),
+    );
     if (!decision.allowed) {
       response.setHeader("Retry-After", String(decision.retryAfterSeconds));
       respond(response, 429, SHARE_NOT_FOUND_HTML);
       return;
     }
-    const rawPath = (request.originalUrl ?? request.url).split(/[?#]/u, 1)[0] ?? "";
 
     if (request.method === "POST") {
       const acceptMatch = ACCEPT_PATH.exec(rawPath);
@@ -185,7 +199,6 @@ export const registerPublicShareRoutes = (
       return;
     }
 
-    const imageMatch = request.method === "GET" ? IMAGE_PATH.exec(rawPath) : null;
     if (imageMatch !== null && imageMatch[1] !== undefined && imageMatch[2] !== undefined) {
       readImage(response, imageMatch[1], imageMatch[2], options);
       return;
@@ -222,13 +235,20 @@ const readImage = (
         ...PUBLIC_SHARE_HEADERS,
         "Content-Type": image.mime,
         "Content-Length": String(image.bytes.length),
-        "Cache-Control": "private, no-cache",
+        // The bytes of one picture id never change (a changed picture is a new id): the browser may keep them.
+        "Cache-Control": "private, max-age=86400, immutable",
       })) {
         response.setHeader(name, value);
       }
       response.status(200).end(image.bytes);
     })
-    .catch(() => respond(response, 404, SHARE_NOT_FOUND_HTML));
+    .catch((error: unknown) => {
+      // Token-free error code only: a plain refusal is the normal 404, anything else is worth a log line.
+      if (!(error instanceof QuoteNotFoundError)) {
+        console.error(JSON.stringify({ event: "public_quote_image_failed", code: "READ_FAILED" }));
+      }
+      respond(response, 404, SHARE_NOT_FOUND_HTML);
+    });
 };
 
 const readProposal = (

@@ -6,6 +6,8 @@
 
 import { asOptionalText, asInteger, fail } from "./quote-model.js";
 import {
+  QUOTE_UUID_PATTERN,
+  isQuoteUuid,
   QUOTE_IMAGE_MIMES,
   QUOTE_IMAGE_PURPOSES,
   type QuoteImageMime,
@@ -14,6 +16,8 @@ import {
 } from "./quote-image-record.js";
 
 export {
+  QUOTE_UUID_PATTERN,
+  isQuoteUuid,
   QUOTE_IMAGE_MIMES,
   QUOTE_IMAGE_PURPOSES,
   type QuoteImageMime,
@@ -188,13 +192,16 @@ export const validateQuoteImagePatch = (
       : record["lineId"] === null
         ? null
         : uuidText(record["lineId"], "lineId");
-  const isCover: boolean =
+  const requestedCover: boolean =
     record["isCover"] === undefined
       ? current.isCover
       : typeof record["isCover"] === "boolean"
         ? record["isCover"]
         : fail("isCover must be a boolean");
-  if (isCover && purpose !== "PROPOSAL") fail("Only a PROPOSAL picture can be the cover");
+  // A picture taken out of the proposal stops being its cover; asking for both at once is still an error.
+  const wantsCover = record["isCover"] === true;
+  if (wantsCover && purpose !== "PROPOSAL") fail("Only a PROPOSAL picture can be the cover");
+  const isCover = purpose === "PROPOSAL" && requestedCover;
   const caption =
     record["caption"] === undefined
       ? current.caption
@@ -206,10 +213,9 @@ export const validateQuoteImagePatch = (
   return { purpose, lineId, isCover, caption, position };
 };
 
-const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
-
 const uuidText = (value: unknown, label: string): string => {
-  if (typeof value !== "string" || !UUID_TEXT.test(value)) fail(`${label} must be an identifier`);
+  if (typeof value !== "string" || !QUOTE_UUID_PATTERN.test(value))
+    fail(`${label} must be an identifier`);
   return (value as string).toLowerCase();
 };
 
