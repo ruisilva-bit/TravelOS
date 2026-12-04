@@ -14,6 +14,8 @@ import {
   AdminQuoteListQuerySchema,
   AdminQuoteListV1ResponseSchema,
   AdminQuoteReorderV1RequestSchema,
+  AdminQuoteRoundingV1RequestSchema,
+  AdminQuoteShiftDatesV1RequestSchema,
   AdminQuoteRevokedV1ResponseSchema,
   AdminQuoteSendV1RequestSchema,
   AdminQuoteSentV1ResponseSchema,
@@ -343,6 +345,34 @@ export const registerAdminQuoteRoutes = (
       const view = await operations.applyTargetMargin(cookieOf(request), quoteId, {
         lineIds: body.lineIds === null ? null : body.lineIds.map((id) => asOpaqueId(id)),
         rounding: body.rounding,
+      });
+      send(response, 200, quoteView(view));
+    }),
+  );
+
+  application.put(
+    "/api/admin/quotes/:quoteId/rounding",
+    handle(async (request, response) => {
+      requireOrigin(request, options);
+      const quoteId = idParam(request, "quoteId");
+      const body = parseBody(AdminQuoteRoundingV1RequestSchema, request.body);
+      const view = await operations.setRounding(cookieOf(request), quoteId, {
+        expectedLockVersion: BigInt(body.expectedLockVersion),
+        rounding: body.rounding,
+      });
+      send(response, 200, quoteView(view));
+    }),
+  );
+
+  application.post(
+    "/api/admin/quotes/:quoteId/shift-dates",
+    handle(async (request, response) => {
+      requireOrigin(request, options);
+      const quoteId = idParam(request, "quoteId");
+      const body = parseBody(AdminQuoteShiftDatesV1RequestSchema, request.body);
+      const view = await operations.shiftDates(cookieOf(request), quoteId, {
+        expectedLockVersion: BigInt(body.expectedLockVersion),
+        days: body.days,
       });
       send(response, 200, quoteView(view));
     }),

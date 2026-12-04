@@ -93,6 +93,7 @@ const QUOTE_COLUMNS = sql`
   quote."pvpOverrideMinor"::text AS "pvpOverrideMinor",
   quote."targetMarginBp",
   quote."agencyNetShareBp",
+  quote."roundingUnit",
   quote."depositBp",
   quote."balanceDueDays",
   quote."heroImageUrl",
@@ -124,6 +125,7 @@ type QuoteRow = {
   readonly pvpOverrideMinor: string | null;
   readonly targetMarginBp: number;
   readonly agencyNetShareBp: number;
+  readonly roundingUnit: QuoteRecord["roundingUnit"];
   readonly depositBp: number;
   readonly balanceDueDays: number;
   readonly heroImageUrl: string | null;
@@ -155,6 +157,7 @@ const mapQuote = (row: QuoteRow): QuoteRecord => ({
   pvpOverrideMinor: money(row.pvpOverrideMinor),
   targetMarginBp: row.targetMarginBp,
   agencyNetShareBp: row.agencyNetShareBp,
+  roundingUnit: row.roundingUnit,
   depositBp: row.depositBp,
   balanceDueDays: row.balanceDueDays,
   heroImageUrl: row.heroImageUrl,
@@ -1045,6 +1048,32 @@ export const createPostgresQuoteRepository = (
           (
             await sql<{ result: string }>`
               SELECT sales.reset_quote_days(${agencyId}::uuid, ${quoteId}::uuid, ${expectedLockVersion.toString()}::bigint) AS "result"
+            `.execute(database)
+          ).rows,
+        ),
+      );
+    },
+
+    async setRounding(agencyId, quoteId, expectedLockVersion, rounding, authorization) {
+      return inTransaction(agencyId, authorization, PERMISSIONS.EDIT, async (database) =>
+        outcomeOf(
+          (
+            await sql<{ result: string }>`
+              SELECT sales.set_quote_rounding(${agencyId}::uuid, ${quoteId}::uuid, ${expectedLockVersion.toString()}::bigint,
+                ${rounding}::text) AS "result"
+            `.execute(database)
+          ).rows,
+        ),
+      );
+    },
+
+    async shiftDates(agencyId, quoteId, expectedLockVersion, days, authorization) {
+      return inTransaction(agencyId, authorization, PERMISSIONS.EDIT, async (database) =>
+        outcomeOf(
+          (
+            await sql<{ result: string }>`
+              SELECT sales.shift_quote_dates(${agencyId}::uuid, ${quoteId}::uuid, ${expectedLockVersion.toString()}::bigint,
+                ${days}::integer) AS "result"
             `.execute(database)
           ).rows,
         ),

@@ -265,6 +265,55 @@ describe.sequential("quotes schema, functions and privileges (0004)", () => {
     expect(await update(3)).toBe("NOT_DRAFT");
   });
 
+  it("remembers the rounding and shifts every date in one DRAFT-only, lock-checked step", async () => {
+    const quoteId = await seedQuote({ customerId: customerA, leadId: leadA });
+    const dated = await seedLine(quoteId, 0);
+    await queryAsOwner(
+      `UPDATE "sales"."quote_line" SET "startDate" = '2027-06-10', "endDate" = '2027-06-12' WHERE id = '${dated}'::uuid`,
+    );
+    const undated = await seedLine(quoteId, 1);
+    await queryAsOwner(
+      `UPDATE "sales"."quote" SET "startDate" = '2027-06-10', "endDate" = '2027-06-17' WHERE id = '${quoteId}'::uuid`,
+    );
+    const rounding = (version: number, unit: string) =>
+      callText(
+        `sales.set_quote_rounding(${agency}::uuid, '${quoteId}'::uuid, ${version}, '${unit}')`,
+      );
+    const shift = (version: number, days: number) =>
+      callText(`sales.shift_quote_dates(${agency}::uuid, '${quoteId}'::uuid, ${version}, ${days})`);
+    const unitOf = async () =>
+      (
+        await queryAsOwner<{ roundingUnit: string }>(
+          `SELECT "roundingUnit" FROM "sales"."quote" WHERE id = '${quoteId}'::uuid`,
+        )
+      )[0]?.roundingUnit;
+
+    expect(await unitOf()).toBe("EURO");
+    expect(await rounding(9, "CENT")).toBe("STALE");
+    expect(await rounding(0, "TEN_EUROS")).toBe("UPDATED");
+    expect(await unitOf()).toBe("TEN_EUROS");
+    expect(await queryErrorCode(() => rounding(1, "HUNDRED"))).toBe("22023");
+
+    expect(await shift(0, 5)).toBe("STALE");
+    expect(await shift(1, 5)).toBe("UPDATED");
+    const lines = await queryAsOwner<{ id: string; start: string | null; end: string | null }>(
+      `SELECT id, "startDate"::text AS start, "endDate"::text AS "end" FROM "sales"."quote_line" WHERE "quoteId" = '${quoteId}'::uuid`,
+    );
+    expect(lines.find((line) => line.id === dated)).toMatchObject({
+      start: "2027-06-15",
+      end: "2027-06-17",
+    });
+    expect(lines.find((line) => line.id === undated)).toMatchObject({ start: null, end: null });
+    const header = await queryAsOwner<{ start: string; end: string }>(
+      `SELECT "startDate"::text AS start, "endDate"::text AS "end" FROM "sales"."quote" WHERE id = '${quoteId}'::uuid`,
+    );
+    expect(header[0]).toEqual({ start: "2027-06-15", end: "2027-06-22" });
+    expect(await queryErrorCode(() => shift(2, 0))).toBe("22023");
+    await markSent(quoteId);
+    expect(await shift(3, -1)).toBe("NOT_DRAFT");
+    expect(await rounding(3, "CENT")).toBe("NOT_DRAFT");
+  });
+
   it("freezes lines once the quote leaves DRAFT and reorders atomically while DRAFT", async () => {
     const quoteId = await seedQuote({ customerId: customerA, leadId: leadA });
     const first = await seedLine(quoteId, 0);

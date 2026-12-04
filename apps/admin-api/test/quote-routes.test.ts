@@ -43,6 +43,7 @@ const quoteRecord = () => ({
   pvpOverrideMinor: 250_000n,
   targetMarginBp: 1500,
   agencyNetShareBp: 2000,
+  roundingUnit: "EURO" as const,
   depositBp: 3000,
   balanceDueDays: 45,
   heroImageUrl: null,
@@ -97,6 +98,8 @@ const makeOperations = (): { [Key in keyof StaffQuoteOperations]: ReturnType<typ
   applyTargetMargin: vi.fn(),
   upsertDay: vi.fn(),
   resetDays: vi.fn(),
+  setRounding: vi.fn(),
+  shiftDates: vi.fn(),
   sendQuote: vi.fn(),
   reviseQuote: vi.fn(),
   declineQuote: vi.fn(),
@@ -215,8 +218,10 @@ describe("Admin Quote routes", () => {
         "POST /api/admin/quotes/:quoteId/lines/:lineId/duplicate",
         "POST /api/admin/quotes/:quoteId/revise",
         "POST /api/admin/quotes/:quoteId/send",
+        "POST /api/admin/quotes/:quoteId/shift-dates",
         "PUT /api/admin/quotes/:quoteId/days/:dayIndex",
         "PUT /api/admin/quotes/:quoteId/line-order",
+        "PUT /api/admin/quotes/:quoteId/rounding",
       ].toSorted(),
     );
   });
@@ -486,6 +491,38 @@ describe("Admin Quote routes", () => {
         expectedLockVersion: 2n,
         order: [{ lineId: asOpaqueId(lineId), section: "OPTION" }],
       });
+    });
+
+    it("persists the rounding unit and shifts dates through their own routes", async () => {
+      const { operations, harness } = withOperations();
+      operations.setRounding.mockResolvedValue(quoteView());
+      operations.shiftDates.mockResolvedValue(quoteView());
+      const rounding = await harness.invoke("PUT /api/admin/quotes/:quoteId/rounding", {
+        body: { expectedLockVersion: "3", rounding: "TEN_EUROS" },
+      });
+      expect(rounding.statusCode).toBe(200);
+      expect(operations.setRounding).toHaveBeenCalledWith("session=opaque", asOpaqueId(quoteId), {
+        expectedLockVersion: 3n,
+        rounding: "TEN_EUROS",
+      });
+      const shifted = await harness.invoke("POST /api/admin/quotes/:quoteId/shift-dates", {
+        body: { expectedLockVersion: "3", days: -4 },
+      });
+      expect(shifted.statusCode).toBe(200);
+      expect(operations.shiftDates).toHaveBeenCalledWith("session=opaque", asOpaqueId(quoteId), {
+        expectedLockVersion: 3n,
+        days: -4,
+      });
+      for (const days of [0, 1.5, 4000]) {
+        const bad = await harness.invoke("POST /api/admin/quotes/:quoteId/shift-dates", {
+          body: { expectedLockVersion: "3", days },
+        });
+        expect(bad.statusCode).toBe(400);
+      }
+      const badRounding = await harness.invoke("PUT /api/admin/quotes/:quoteId/rounding", {
+        body: { expectedLockVersion: "3", rounding: "HUNDRED" },
+      });
+      expect(badRounding.statusCode).toBe(400);
     });
 
     it("applies the target margin with a rounding unit", async () => {

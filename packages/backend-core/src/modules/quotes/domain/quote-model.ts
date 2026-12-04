@@ -73,6 +73,8 @@ export interface QuoteRecord {
   readonly pvpOverrideMinor: bigint | null;
   readonly targetMarginBp: number;
   readonly agencyNetShareBp: number;
+  /** PVP rounding the person chose for this quote (remembered across sessions). */
+  readonly roundingUnit: "CENT" | "EURO" | "TEN_EUROS";
   readonly depositBp: number;
   readonly balanceDueDays: number;
   readonly heroImageUrl: string | null;

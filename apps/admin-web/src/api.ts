@@ -100,6 +100,8 @@ import {
   AdminQuoteHeaderPatchV1RequestSchema,
   AdminQuoteListV1ResponseSchema,
   AdminQuoteReorderV1RequestSchema,
+  AdminQuoteRoundingV1RequestSchema,
+  AdminQuoteShiftDatesV1RequestSchema,
   AdminQuoteRevokedV1ResponseSchema,
   AdminQuoteSendV1RequestSchema,
   AdminQuoteSentV1ResponseSchema,
@@ -114,6 +116,8 @@ import {
   type AdminQuoteHeaderPatchV1Request,
   type AdminQuoteListV1Response,
   type AdminQuoteReorderV1Request,
+  type AdminQuoteRoundingV1Request,
+  type AdminQuoteShiftDatesV1Request,
   type AdminQuoteSendV1Request,
   type AdminQuoteSentV1Response,
   type AdminQuoteUpdateLineV1Request,
@@ -1031,6 +1035,30 @@ export const reorderAdminQuoteLines = (
     "PUT",
     input,
     AdminQuoteReorderV1RequestSchema,
+    AdminQuoteDetailV1ResponseSchema,
+  );
+
+export const setAdminQuoteRounding = (
+  quoteId: string,
+  input: AdminQuoteRoundingV1Request,
+): Promise<AdminQuoteDetailV1Response> =>
+  sendJson(
+    quoteIdPath(quoteId, "/rounding"),
+    "PUT",
+    input,
+    AdminQuoteRoundingV1RequestSchema,
+    AdminQuoteDetailV1ResponseSchema,
+  );
+
+export const shiftAdminQuoteDates = (
+  quoteId: string,
+  input: AdminQuoteShiftDatesV1Request,
+): Promise<AdminQuoteDetailV1Response> =>
+  sendJson(
+    quoteIdPath(quoteId, "/shift-dates"),
+    "POST",
+    input,
+    AdminQuoteShiftDatesV1RequestSchema,
     AdminQuoteDetailV1ResponseSchema,
   );
 

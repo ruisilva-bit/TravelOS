@@ -273,6 +273,21 @@ export interface QuoteRepository {
     expectedLockVersion: bigint,
     authorization: StaffAuthorizationOperationProof,
   ): Promise<string>;
+  setRounding(
+    agencyId: OpaqueId,
+    quoteId: OpaqueId,
+    expectedLockVersion: bigint,
+    rounding: QuoteRoundingUnit,
+    authorization: StaffAuthorizationOperationProof,
+  ): Promise<string>;
+  /** Moves every line date and the quote dates by `days`, in one transaction (DRAFT only). */
+  shiftDates(
+    agencyId: OpaqueId,
+    quoteId: OpaqueId,
+    expectedLockVersion: bigint,
+    days: number,
+    authorization: StaffAuthorizationOperationProof,
+  ): Promise<string>;
   setState(
     agencyId: OpaqueId,
     quoteId: OpaqueId,
@@ -400,6 +415,16 @@ export interface StaffQuoteOperations {
     cookieHeader: unknown,
     quoteId: OpaqueId,
     expectedLockVersion: bigint,
+  ): Promise<QuoteView>;
+  setRounding(
+    cookieHeader: unknown,
+    quoteId: OpaqueId,
+    input: { readonly expectedLockVersion: bigint; readonly rounding: QuoteRoundingUnit },
+  ): Promise<QuoteView>;
+  shiftDates(
+    cookieHeader: unknown,
+    quoteId: OpaqueId,
+    input: { readonly expectedLockVersion: bigint; readonly days: number },
   ): Promise<QuoteView>;
   sendQuote(
     cookieHeader: unknown,
@@ -978,6 +1003,46 @@ export const createStaffQuoteOperations = (
         QUOTE_PERMISSION_REQUIREMENTS.EDIT,
       );
       assertQuoteWriteOutcome(await repository.resetDays(agencyId, key, expected, authorization));
+      return viewOf(
+        (await repository.readAggregate(agencyId, key, authorization)) ?? aggregate,
+        isoDay(nowMs(dependencies)),
+      );
+    },
+
+    async setRounding(cookieHeader, quoteId, input) {
+      const key = requireId(quoteId, "Quote");
+      const expected = requireLockVersion(input.expectedLockVersion);
+      const rounding = requireRounding(input.rounding);
+      const { agencyId, authorization, aggregate } = await loadAggregate(
+        dependencies,
+        cookieHeader,
+        key,
+        QUOTE_PERMISSION_REQUIREMENTS.EDIT,
+      );
+      assertQuoteWriteOutcome(
+        await repository.setRounding(agencyId, key, expected, rounding, authorization),
+      );
+      return viewOf(
+        (await repository.readAggregate(agencyId, key, authorization)) ?? aggregate,
+        isoDay(nowMs(dependencies)),
+      );
+    },
+
+    async shiftDates(cookieHeader, quoteId, input) {
+      const key = requireId(quoteId, "Quote");
+      const expected = requireLockVersion(input.expectedLockVersion);
+      if (!Number.isSafeInteger(input.days) || input.days === 0 || Math.abs(input.days) > 3650) {
+        invalid("Date shift must be a non-zero number of days between -3650 and 3650");
+      }
+      const { agencyId, authorization, aggregate } = await loadAggregate(
+        dependencies,
+        cookieHeader,
+        key,
+        QUOTE_PERMISSION_REQUIREMENTS.EDIT,
+      );
+      assertQuoteWriteOutcome(
+        await repository.shiftDates(agencyId, key, expected, input.days, authorization),
+      );
       return viewOf(
         (await repository.readAggregate(agencyId, key, authorization)) ?? aggregate,
         isoDay(nowMs(dependencies)),

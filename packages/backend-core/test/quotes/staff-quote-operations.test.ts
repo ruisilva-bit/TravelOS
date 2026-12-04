@@ -56,6 +56,7 @@ const quoteRecord = (overrides: Partial<QuoteRecord> = {}): QuoteRecord => ({
   pvpOverrideMinor: null,
   targetMarginBp: 1500,
   agencyNetShareBp: 2000,
+  roundingUnit: "EURO",
   depositBp: 3000,
   balanceDueDays: 45,
   heroImageUrl: null,
@@ -185,6 +186,8 @@ const makeRepository = (overrides: Partial<QuoteRepository> = {}) => {
     upsertDay: vi.fn(async () => "UPDATED"),
     deleteDay: vi.fn(async () => "DELETED"),
     resetDays: vi.fn(async () => "UPDATED"),
+    setRounding: vi.fn(async () => "UPDATED"),
+    shiftDates: vi.fn(async () => "UPDATED"),
     setState: vi.fn(async () => "UPDATED"),
     publish: vi.fn(async (_agency, _quote, _lock, plan) => {
       const prepared = plan.prepare(storedAggregate());
@@ -567,6 +570,37 @@ describe("line automations", () => {
       89_500n,
     ]);
     expect(updates.map((update) => update.expectedLockVersion)).toEqual([1n, 1n]);
+  });
+
+  it("remembers the rounding and shifts every date through the repository", async () => {
+    const { operations, repository } = makeOperations();
+    await operations.setRounding(cookie, quoteId, {
+      expectedLockVersion: 3n,
+      rounding: "TEN_EUROS",
+    });
+    expect(vi.mocked(repository.setRounding).mock.calls[0]?.[2]).toBe(3n);
+    expect(vi.mocked(repository.setRounding).mock.calls[0]?.[3]).toBe("TEN_EUROS");
+    await operations.shiftDates(cookie, quoteId, { expectedLockVersion: 3n, days: -4 });
+    expect(vi.mocked(repository.shiftDates).mock.calls[0]?.[2]).toBe(3n);
+    expect(vi.mocked(repository.shiftDates).mock.calls[0]?.[3]).toBe(-4);
+    for (const days of [0, 1.5, 4000]) {
+      await expect(
+        operations.shiftDates(cookie, quoteId, { expectedLockVersion: 3n, days }),
+      ).rejects.toBeInstanceOf(InputValidationError);
+    }
+    await expect(
+      operations.setRounding(cookie, quoteId, {
+        expectedLockVersion: 3n,
+        rounding: "HUNDRED" as never,
+      }),
+    ).rejects.toBeInstanceOf(InputValidationError);
+  });
+
+  it("maps a stale or non-draft shift to the public conflicts", async () => {
+    const { operations } = makeOperations({ shiftDates: vi.fn(async () => "STALE") });
+    await expect(
+      operations.shiftDates(cookie, quoteId, { expectedLockVersion: 1n, days: 2 }),
+    ).rejects.toMatchObject({ code: "OPTIMISTIC_CONFLICT" });
   });
 });
 

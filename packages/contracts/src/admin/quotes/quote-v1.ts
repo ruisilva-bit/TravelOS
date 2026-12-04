@@ -170,6 +170,23 @@ export const AdminQuoteExpectedVersionV1RequestSchema = z
   .object({ expectedLockVersion: AdminLockVersionSchema })
   .strict();
 
+export const AdminQuoteRoundingV1RequestSchema = z
+  .object({ expectedLockVersion: AdminLockVersionSchema, rounding: AdminQuoteRoundingSchema })
+  .strict();
+
+/** Moves every line date and the quote dates by `days` (negative moves them earlier). */
+export const AdminQuoteShiftDatesV1RequestSchema = z
+  .object({
+    expectedLockVersion: AdminLockVersionSchema,
+    days: z
+      .number()
+      .int()
+      .min(-3650)
+      .max(3650)
+      .refine((days) => days !== 0),
+  })
+  .strict();
+
 export const AdminQuoteSendV1RequestSchema = z
   .object({
     expectedLockVersion: AdminLockVersionSchema,
@@ -209,6 +226,7 @@ export const AdminQuoteV1ResponseSchema = z.object({
   pvpOverrideMinor: money.nullable(),
   targetMarginBp: z.number().int(),
   agencyNetShareBp: z.number().int(),
+  roundingUnit: z.enum(["CENT", "EURO", "TEN_EUROS"]),
   depositBp: z.number().int(),
   balanceDueDays: z.number().int(),
   heroImageUrl: z.string().nullable(),
@@ -358,6 +376,8 @@ export type AdminQuoteUpdateLineV1Request = z.input<typeof AdminQuoteUpdateLineV
 export type AdminQuoteReorderV1Request = z.input<typeof AdminQuoteReorderV1RequestSchema>;
 export type AdminQuoteApplyMarginV1Request = z.input<typeof AdminQuoteApplyMarginV1RequestSchema>;
 export type AdminQuoteDayV1Request = z.input<typeof AdminQuoteDayV1RequestSchema>;
+export type AdminQuoteShiftDatesV1Request = z.input<typeof AdminQuoteShiftDatesV1RequestSchema>;
+export type AdminQuoteRoundingV1Request = z.input<typeof AdminQuoteRoundingV1RequestSchema>;
 export type AdminQuoteSendV1Request = z.input<typeof AdminQuoteSendV1RequestSchema>;
 export type AdminQuoteExpectedVersionV1Request = z.input<
   typeof AdminQuoteExpectedVersionV1RequestSchema
