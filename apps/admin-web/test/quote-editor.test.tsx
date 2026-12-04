@@ -109,6 +109,17 @@ describe("quote editor sheets", () => {
     );
   });
 
+  it("does not send a fixed name for a new flight line, so the backend names it", async () => {
+    await open();
+    const base = screen.getByRole("region", { name: /Proposta/u });
+    fireEvent.change(within(base).getByLabelText("Categoria da nova linha"), {
+      target: { value: "FLIGHT" },
+    });
+    fireEvent.click(within(base).getByRole("button", { name: "+ Linha" }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]?.body).toEqual({ section: "BASE", category: "FLIGHT" });
+  });
+
   it("N and D act on the row whose handle has focus", async () => {
     await open();
     const handle = screen.getByRole("button", { name: "Mover linha Seguro de viagem" });

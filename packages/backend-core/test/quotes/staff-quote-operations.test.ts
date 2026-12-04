@@ -431,6 +431,44 @@ describe("line automations", () => {
     );
   });
 
+  it("names a new flight 'Voo' until its airports are known", async () => {
+    const { operations, repository } = makeOperations({
+      readAggregate: vi.fn(async () => storedAggregate({ lines: [] })),
+    });
+    await operations.addLine(cookie, quoteId, { section: "BASE", line: { category: "FLIGHT" } });
+    expect(repository.insertLine).toHaveBeenCalledWith(
+      agencyId,
+      quoteId,
+      "BASE",
+      expect.objectContaining({ service: "Voo" }),
+      expect.anything(),
+    );
+  });
+
+  describe("automatic flight name on update", () => {
+    const updateWith = async (existingService: string, submittedService: string) => {
+      const existing = lineRecord({ n: 7, category: "FLIGHT", service: existingService });
+      const { operations, repository } = makeOperations({
+        readAggregate: vi.fn(async () => storedAggregate({ lines: [existing] })),
+      });
+      await operations.updateLine(cookie, quoteId, existing.id, {
+        expectedLockVersion: 1n,
+        line: { category: "FLIGHT", service: submittedService, fromIata: "LIS", toIata: "FNC" },
+      });
+      return vi.mocked(repository.updateLine).mock.calls[0]?.[4];
+    };
+
+    it("refreshes the name when it is still the automatic one", async () => {
+      expect((await updateWith("Voo", "Voo"))?.service).toBe("Voo LIS–FNC");
+      expect((await updateWith("Voo LIS–OPO", "Voo LIS–OPO"))?.service).toBe("Voo LIS–FNC");
+    });
+
+    it("never overwrites a name the person typed", async () => {
+      expect((await updateWith("Voo", "Ida TAP"))?.service).toBe("Ida TAP");
+      expect((await updateWith("Ida TAP", "Ida TAP"))?.service).toBe("Ida TAP");
+    });
+  });
+
   it("copies the dates of the previous line in the same category", async () => {
     const earlier = lineRecord({
       n: 5,

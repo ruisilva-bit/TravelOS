@@ -565,12 +565,20 @@ const withLineDefaults = (
     record["endDate"] = previous?.endDate ?? aggregate.quote.endDate;
   }
   if (category === "FLIGHT" && (record["service"] === undefined || record["service"] === "")) {
-    const from = record["fromIata"];
-    const to = record["toIata"];
-    if (typeof from === "string" && typeof to === "string") record["service"] = `Voo ${from}–${to}`;
+    record["service"] = automaticFlightName(record["fromIata"], record["toIata"]);
   }
   return record;
 };
+
+/** "Voo LIS–FNC" once both airports are known, plain "Voo" before that. */
+const automaticFlightName = (from: unknown, to: unknown): string =>
+  typeof from === "string" && from !== "" && typeof to === "string" && to !== ""
+    ? `Voo ${from}–${to}`
+    : "Voo";
+
+/** True for a name the system chose ("Voo" or "Voo LIS–FNC"), never for one a person typed. */
+const isAutomaticFlightName = (service: string): boolean =>
+  /^Voo(?: [A-Z]{3}–[A-Z]{3})?$/u.test(service);
 
 /** Customer-visible BASE lines must exist before a version can be frozen. */
 const assertSendable = (aggregate: QuoteAggregate): void => {
@@ -773,13 +781,26 @@ export const createStaffQuoteOperations = (
       const key = requireId(quoteId, "Quote");
       const line = requireId(lineId, "Line");
       const expected = requireLockVersion(input.expectedLockVersion);
-      const draft = validateQuoteLineDraft(input.line);
+      const submitted = validateQuoteLineDraft(input.line);
       const { agencyId, authorization, aggregate } = await loadAggregate(
         dependencies,
         cookieHeader,
         key,
         QUOTE_PERMISSION_REQUIREMENTS.EDIT,
       );
+      // A flight keeps its automatic name in step with the airports, but never replaces a name someone typed.
+      const existing = aggregate.lines.find((entry) => entry.id === line);
+      const draft =
+        existing !== undefined &&
+        submitted.category === "FLIGHT" &&
+        existing.category === "FLIGHT" &&
+        isAutomaticFlightName(existing.service) &&
+        submitted.service === existing.service
+          ? {
+              ...submitted,
+              service: automaticFlightName(submitted.fromIata, submitted.toIata),
+            }
+          : submitted;
       assertQuoteWriteOutcome(
         await repository.updateLine(agencyId, key, line, expected, draft, authorization),
       );

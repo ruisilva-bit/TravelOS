@@ -118,8 +118,13 @@ const quoteLineShape = {
   location: nullableText(200).optional(),
 } as const;
 
+/** A new line may omit the service: the backend names a flight "Voo LIS–XXX" (or "Voo") itself. */
 export const AdminQuoteAddLineV1RequestSchema = z
-  .object({ section: AdminQuoteSectionSchema, ...quoteLineShape })
+  .object({
+    section: AdminQuoteSectionSchema,
+    ...quoteLineShape,
+    service: quoteLineShape.service.optional(),
+  })
   .strict();
 
 export const AdminQuoteUpdateLineV1RequestSchema = z

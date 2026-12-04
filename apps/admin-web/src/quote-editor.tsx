@@ -153,7 +153,12 @@ function QuoteEditorBody({
   const addLine = (section: QuoteSection, category: QuoteCategory): void => {
     const before = detail;
     void run(() =>
-      addAdminQuoteLine(id, { section, category, service: CATEGORY_NEW_SERVICE[category] }),
+      addAdminQuoteLine(id, {
+        section,
+        category,
+        // A flight is named by the backend ("Voo LIS–XXX") once its airports are known.
+        ...(category === "FLIGHT" ? {} : { service: CATEGORY_NEW_SERVICE[category] }),
+      }),
     ).then((after) => focusNew(before, after));
   };
 
