@@ -1,0 +1,107 @@
+/* Hotel search and free-photo dialogs. Tokens only. */
+.ds-dialog:has(.pl-body) {
+  width: min(100%, 44rem);
+}
+.ds-dialog:has(.pl-body--wide) {
+  width: min(100%, 56rem);
+}
+.pl-body {
+  display: grid;
+  gap: var(--space-3);
+  margin: var(--space-3) 0;
+}
+.pl-search {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: end;
+  gap: var(--space-3);
+}
+.pl-results,
+.pl-photos {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.pl-results {
+  display: grid;
+  max-height: 20rem;
+  overflow-y: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-medium);
+}
+.pl-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.pl-result:last-child {
+  border-bottom: 0;
+}
+.pl-result label {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  flex: 1;
+  min-height: var(--touch-target);
+  cursor: pointer;
+}
+.pl-result label input {
+  margin-top: var(--space-1);
+}
+.pl-result__text {
+  display: grid;
+  gap: var(--space-1);
+}
+.pl-result__meta {
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+.pl-stars {
+  color: var(--text-muted);
+  letter-spacing: 0.1em;
+}
+.pl-photos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+  gap: var(--space-3);
+  max-height: 24rem;
+  overflow-y: auto;
+}
+.pl-photo {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--font-size-sm);
+}
+.pl-photo label {
+  position: relative;
+  display: grid;
+  gap: var(--space-1);
+  cursor: pointer;
+}
+.pl-photo input {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  width: 1.25rem;
+  height: 1.25rem;
+}
+.pl-photo img {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: var(--radius-medium);
+  background: var(--surface-soft);
+}
+.pl-photo input:checked + img {
+  outline: 3px solid var(--action-primary);
+  outline-offset: -3px;
+}
+.pl-photo__credit {
+  color: var(--text-muted);
+}
+.qg-credit a {
+  color: inherit;
+}

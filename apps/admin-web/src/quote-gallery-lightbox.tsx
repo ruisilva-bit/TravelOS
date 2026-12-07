@@ -10,6 +10,29 @@ import type { ImagePatch, QuoteImage } from "./use-quote-images.js";
 const FOCUSABLE =
   'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+/** The credit line of an imported free picture: author, licence and where it comes from. */
+function ImageCredit({ image }: { readonly image: QuoteImage }) {
+  const credit = image.attribution;
+  if (credit === null) return null;
+  const licenceUrl = credit.licenceUrl?.startsWith("https://") === true ? credit.licenceUrl : null;
+  const sourceUrl = credit.sourceUrl?.startsWith("https://") === true ? credit.sourceUrl : null;
+  const link = (url: string | null, text: string) =>
+    url === null ? (
+      text
+    ) : (
+      <a href={url} target="_blank" rel="noopener noreferrer">
+        {text}
+      </a>
+    );
+  return (
+    <p className="pe-hint qg-credit">
+      {`Foto: ${credit.author ?? "autor desconhecido"} · `}
+      {link(licenceUrl, credit.licence)}
+      {sourceUrl === null ? null : <> · {link(sourceUrl, "Fonte")}</>}
+    </p>
+  );
+}
+
 function Details({
   image,
   lines,
@@ -48,6 +71,7 @@ function Details({
           )
         }
       />
+      <ImageCredit image={image} />
       {forProposal && sent ? <p className="pe-hint">Fica na próxima versão enviada.</p> : null}
       {forProposal ? (
         <>

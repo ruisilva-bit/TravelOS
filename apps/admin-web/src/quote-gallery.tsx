@@ -28,10 +28,13 @@ export function QuoteGallery({
   quoteId,
   detail,
   gallery,
+  onFindPhotos,
 }: {
   readonly quoteId: string;
   readonly detail: QuoteDetail;
   readonly gallery: QuoteImages;
+  /** Opens the free-photo search (Wikimedia Commons). */
+  readonly onFindPhotos: () => void;
 }) {
   const { images, uploads, error, upload } = gallery;
   const [open, setOpen] = useState(false);
@@ -146,6 +149,7 @@ export function QuoteGallery({
         <div className="qg-panel">
           <div className="qg-toolbar">
             <Button onClick={() => picker.current?.click()}>Adicionar imagens</Button>
+            <Button onClick={onFindPhotos}>Procurar fotos livres</Button>
             <input
               ref={picker}
               type="file"

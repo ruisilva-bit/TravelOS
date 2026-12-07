@@ -26,6 +26,7 @@ import {
   minorToDecimal,
 } from "../quote-format.js";
 import type { CatalogItem } from "./catalog-cells.js";
+import { HotelSearchDialog } from "../places/hotel-search-dialog.js";
 import { CatalogItemDialog } from "./catalog-item-dialog.js";
 import { TemplatesTab } from "./templates-tab.js";
 
@@ -50,6 +51,7 @@ function CatalogTab({
   const [state, setState] = useState<Load>({ kind: "loading" });
   const [editing, setEditing] = useState<CatalogItem | "new" | null>(null);
   const [archiving, setArchiving] = useState<CatalogItem | null>(null);
+  const [findingHotel, setFindingHotel] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
@@ -117,9 +119,12 @@ function CatalogTab({
           ))}
         </Select>
         {canEdit ? (
-          <Button variant="primary" onClick={() => setEditing("new")}>
-            Novo item
-          </Button>
+          <>
+            <Button variant="primary" onClick={() => setEditing("new")}>
+              Novo item
+            </Button>
+            <Button onClick={() => setFindingHotel(true)}>Procurar hotel</Button>
+          </>
         ) : null}
       </div>
       {!canEdit ? <StateMessage role="status">Só pode consultar o catálogo.</StateMessage> : null}
@@ -213,6 +218,17 @@ function CatalogTab({
           }}
         />
       )}
+      {findingHotel ? (
+        <HotelSearchDialog
+          mode="catalog"
+          onClose={() => setFindingHotel(false)}
+          onAuthenticationRequired={onAuthenticationRequired}
+          onCatalogAdded={(place) => {
+            notify(`«${place.name}» adicionado ao catálogo.`, "success");
+            reload();
+          }}
+        />
+      ) : null}
       <Dialog
         open={archiving !== null}
         tone="danger"

@@ -59,6 +59,7 @@ export interface QuoteGridProps {
     item: CatalogItem,
   ) => Promise<string | null>;
   readonly onSaveToCatalog: (line: QuoteLine) => void;
+  readonly onSearchHotel: (line: QuoteLine) => void;
   readonly onDuplicate: (line: QuoteLine) => Promise<string | null>;
   readonly onDelete: (line: QuoteLine) => Promise<void>;
   readonly onReorder: (order: OrderEntry[]) => void;
@@ -83,6 +84,7 @@ export function QuoteGrid({
   onPasteLines,
   onCreateFromCatalog,
   onSaveToCatalog,
+  onSearchHotel,
   onDuplicate,
   onDelete,
   onReorder,
@@ -302,6 +304,7 @@ export function QuoteGrid({
                   onDelete={() => setDeleting(line)}
                   onPickCatalog={(item) => pickCatalog(line, item)}
                   onSaveToCatalog={() => onSaveToCatalog(line)}
+                  onSearchHotel={() => onSearchHotel(line)}
                   onDragStart={(event) => {
                     event.dataTransfer.setData("text/plain", line.id);
                     event.dataTransfer.effectAllowed = "move";

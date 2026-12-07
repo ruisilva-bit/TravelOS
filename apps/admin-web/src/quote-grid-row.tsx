@@ -49,6 +49,7 @@ export interface QuoteGridRowProps {
   readonly onDelete: () => void;
   readonly onPickCatalog: (item: CatalogItem) => void;
   readonly onSaveToCatalog: () => void;
+  readonly onSearchHotel: () => void;
   readonly onDragStart: (event: DragEvent<HTMLElement>) => void;
   readonly onDragEnd: () => void;
   readonly onDragOver: (event: DragEvent<HTMLTableRowElement>) => void;
@@ -76,6 +77,7 @@ export function QuoteGridRow({
   onDelete,
   onPickCatalog,
   onSaveToCatalog,
+  onSearchHotel,
   onDragStart,
   onDragEnd,
   onDragOver,
@@ -345,6 +347,16 @@ export function QuoteGridRow({
               onSelect: onToggleDetails,
             },
             { key: "catalog", label: "Guardar no catálogo", onSelect: onSaveToCatalog },
+            ...(line.category === "ACCOMMODATION"
+              ? [
+                  {
+                    key: "hotel",
+                    label: "Procurar hotel",
+                    onSelect: onSearchHotel,
+                    disabled: !editable,
+                  },
+                ]
+              : []),
             {
               key: "delete",
               label: "Apagar",

@@ -31,6 +31,7 @@ import { QuoteStateBanner } from "./quote-banners.js";
 import { QuoteDuplicateDialog, QuoteTemplateDialog } from "./quote-reuse-dialogs.js";
 import { QuoteShiftDialog } from "./quote-shift-dialog.js";
 import { QuoteGallery } from "./quote-gallery.js";
+import { QuotePlaceDialogs, photoQueryOf, useQuotePlaceTools } from "./quote-place-tools.js";
 import { QuoteGrid } from "./quote-grid.js";
 import type { FocusRequest } from "./quote-grid.js";
 import { QuoteSendDialog } from "./quote-send-dialog.js";
@@ -56,6 +57,7 @@ function QuoteEditorBody({
   const { notify } = useToast();
   const actions = useQuoteActions(editor, quoteId);
   const gallery = useQuoteImages(quoteId, onAuthenticationRequired);
+  const places = useQuotePlaceTools();
   const [sending, setSending] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
   const [reuse, setReuse] = useState<Reuse>(null);
@@ -237,7 +239,12 @@ function QuoteEditorBody({
         onPatchHeader={patchHeader}
         onStartDate={changeStartDate}
       />
-      <QuoteGallery quoteId={id} detail={detail} gallery={gallery} />
+      <QuoteGallery
+        quoteId={id}
+        detail={detail}
+        gallery={gallery}
+        onFindPhotos={() => places.findPhotos(photoQueryOf(detail))}
+      />
       <Tabs
         label="Áreas do orçamento"
         tabs={[
@@ -258,6 +265,7 @@ function QuoteEditorBody({
                     onPasteLines={addLines}
                     onCreateFromCatalog={(section, item) => addFromCatalog(section, item.id)}
                     onSaveToCatalog={saveToCatalog}
+                    onSearchHotel={places.searchHotel}
                     onDuplicate={duplicate}
                     onDelete={remove}
                     onReorder={reorder}
@@ -312,6 +320,13 @@ function QuoteEditorBody({
             ),
           },
         ]}
+      />
+      <QuotePlaceDialogs
+        tools={places}
+        detail={detail}
+        gallery={gallery}
+        onPatchLine={patchLine}
+        onAuthenticationRequired={onAuthenticationRequired}
       />
       {reuse === "duplicate" ? (
         <QuoteDuplicateDialog
