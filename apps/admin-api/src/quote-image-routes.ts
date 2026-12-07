@@ -154,7 +154,7 @@ export const registerAdminQuoteImageRoutes = (
       }
       response.setHeader("Content-Type", image.mime);
       // The one staff response that may be cached: the bytes of a picture id never change. The global no-store
-      // middleware exempts exactly this route (see isQuoteImageContentPath in http-security.ts).
+      // middleware exempts exactly this route (see isPrivateCacheablePath in http-security.ts).
       response.setHeader("Cache-Control", "private, max-age=86400, immutable");
       response.setHeader("Content-Disposition", "inline");
       response.setHeader("X-Content-Type-Options", "nosniff");

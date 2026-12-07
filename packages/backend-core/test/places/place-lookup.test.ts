@@ -149,6 +149,7 @@ const makeOperations = (options: {
   readonly http?: PlaceHttpClient;
   readonly permissions?: readonly StaffPermissionId[];
   readonly clock?: ReturnType<typeof fakeClock>;
+  readonly cacheMaxEntries?: number;
 }) => {
   const clock = options.clock ?? fakeClock();
   const getJson = vi.fn(async () => [nominatimHotel, nominatimShop, nominatimGuestHouse]);
@@ -160,6 +161,7 @@ const makeOperations = (options: {
     sessionResolver: { resolveStaffSession: vi.fn(async () => session) },
     clock: clock.clock,
     nowEpochMs: () => Date.now(),
+    ...(options.cacheMaxEntries === undefined ? {} : { cacheMaxEntries: options.cacheMaxEntries }),
   });
   return { operations, http, getJson, clock: clock.clock, sleeps: clock.sleeps };
 };
@@ -319,6 +321,20 @@ describe("place operations", () => {
     await operations.searchPlaces(cookie, { q: "Évora Hotel" });
     await operations.searchPlaces(cookie, { q: "evora hotel" });
     expect(getJson).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops the oldest cached answer when the cache is full", async () => {
+    const { operations, getJson } = makeOperations({ cacheMaxEntries: 2 });
+    await operations.searchPlaces(cookie, { q: "Porto" });
+    await operations.searchPlaces(cookie, { q: "Braga" });
+    await operations.searchPlaces(cookie, { q: "Faro" });
+    expect(getJson).toHaveBeenCalledTimes(3);
+    // Porto was the oldest entry and is gone; Braga and Faro are still cached.
+    await operations.searchPlaces(cookie, { q: "Braga" });
+    await operations.searchPlaces(cookie, { q: "Faro" });
+    expect(getJson).toHaveBeenCalledTimes(3);
+    await operations.searchPlaces(cookie, { q: "Porto" });
+    expect(getJson).toHaveBeenCalledTimes(4);
   });
 
   it("paces Nominatim to one request per second across callers", async () => {

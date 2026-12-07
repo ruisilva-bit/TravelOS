@@ -61,7 +61,7 @@ export const registerAdminPlaceRoutes = (
       try {
         const thumb = await operations.readPhotoThumb(cookieOf(request), query);
         response.setHeader("Content-Type", thumb.mime);
-        // Exempted from the global no-store rule (see isQuoteImageContentPath in http-security.ts).
+        // Exempted from the global no-store rule (see isPrivateCacheablePath in http-security.ts).
         response.setHeader("Cache-Control", "private, max-age=86400");
         response.setHeader("Content-Disposition", "inline");
         response.setHeader("X-Content-Type-Options", "nosniff");

@@ -21,7 +21,7 @@ import {
 import { createAdminApi } from "../src/app.js";
 import { createAdminStaffSessionResolver } from "../src/staff-session-resolver.js";
 import { registerAdminRoutes, type AdminExpressApplication } from "../src/admin-routes.js";
-import { isQuoteImageContentPath } from "../src/http-security.js";
+import { isPrivateCacheablePath } from "../src/http-security.js";
 import { PUBLIC_SHARE_HEADERS } from "../src/public-share-routes.js";
 import { createStaffInvitationRateLimiter } from "../src/staff-invitation-rate-limit.js";
 
@@ -202,19 +202,19 @@ describe("staff quote image routes", () => {
   });
 
   it("exempts exactly the /content path from the no-store middleware", () => {
-    expect(isQuoteImageContentPath(`/api/admin/quotes/${quoteId}/images/${imageId}/content`)).toBe(
+    expect(isPrivateCacheablePath(`/api/admin/quotes/${quoteId}/images/${imageId}/content`)).toBe(
       true,
     );
-    expect(isQuoteImageContentPath(`/api/admin/quotes/${quoteId}/images/${imageId}`)).toBe(false);
-    expect(isQuoteImageContentPath(`/api/admin/quotes/${quoteId}/images`)).toBe(false);
-    expect(
-      isQuoteImageContentPath(`/api/admin/quotes/${quoteId}/images/${imageId}/content/x`),
-    ).toBe(false);
+    expect(isPrivateCacheablePath(`/api/admin/quotes/${quoteId}/images/${imageId}`)).toBe(false);
+    expect(isPrivateCacheablePath(`/api/admin/quotes/${quoteId}/images`)).toBe(false);
+    expect(isPrivateCacheablePath(`/api/admin/quotes/${quoteId}/images/${imageId}/content/x`)).toBe(
+      false,
+    );
     // The place-photo thumbnail route is the only other cached admin response.
-    expect(isQuoteImageContentPath("/api/admin/places/photos/thumb?fileTitle=File%3AX.jpg")).toBe(
+    expect(isPrivateCacheablePath("/api/admin/places/photos/thumb?fileTitle=File%3AX.jpg")).toBe(
       true,
     );
-    expect(isQuoteImageContentPath("/api/admin/places/photos")).toBe(false);
+    expect(isPrivateCacheablePath("/api/admin/places/photos")).toBe(false);
   });
 });
 

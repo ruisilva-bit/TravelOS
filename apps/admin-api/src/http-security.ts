@@ -34,7 +34,10 @@ type HttpHandler = (
 const QUOTE_IMAGE_CONTENT_PATH = /^\/api\/admin\/quotes\/[^/]+\/images\/[^/]+\/content$/u;
 /** The free-photo thumbnails of the place search: cached by the browser for a day (private). */
 const PLACE_THUMB_PATH = /^\/api\/admin\/places\/photos\/thumb$/u;
-export const isQuoteImageContentPath = (url: string | undefined): boolean => {
+/**
+ * True for the two privately cacheable GET routes: the quote image content route and the place photo thumbnail route.
+ */
+export const isPrivateCacheablePath = (url: string | undefined): boolean => {
   const path = (url ?? "").split(/[?#]/u, 1)[0] ?? "";
   return QUOTE_IMAGE_CONTENT_PATH.test(path) || PLACE_THUMB_PATH.test(path);
 };
@@ -46,7 +49,7 @@ export const createAdminCacheControlMiddleware = (): HttpHandler => (request, re
     next();
     return;
   }
-  if (request.method === "GET" && isQuoteImageContentPath(request.originalUrl ?? request.url)) {
+  if (request.method === "GET" && isPrivateCacheablePath(request.originalUrl ?? request.url)) {
     response.setHeader("Cache-Control", ADMIN_PRIVATE_NO_STORE);
     next();
     return;

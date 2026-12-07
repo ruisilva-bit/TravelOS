@@ -45,8 +45,8 @@ export const PLACE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 export const PLACE_CACHE_MAX_ENTRIES = 500;
 export const PLACE_LOOKUP_TIMEOUT_MS = 8_000;
 export const PHOTO_THUMB_WIDTH = 640;
-/** A 640 px thumbnail is far below this; anything larger is refused while it streams. */
-export const PHOTO_THUMB_MAX_BYTES = 1024 * 1024;
+/** A 640 px thumbnail is far below this; anything larger is refused while it streams (so the cache stays ~50 MB). */
+export const PHOTO_THUMB_MAX_BYTES = 256 * 1024;
 export const PHOTO_THUMB_CACHE_MAX_ENTRIES = 200;
 
 /** A picture the staff browser may show: bytes already checked, served from this server. */

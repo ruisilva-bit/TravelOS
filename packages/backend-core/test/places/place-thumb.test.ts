@@ -98,7 +98,7 @@ describe("photo thumbnails served by this server", () => {
     expect(getJson).toHaveBeenCalledTimes(1);
     expect(getBytes).toHaveBeenCalledTimes(1);
     expect(getBytes.mock.calls[0]?.[0]).toMatch(/^https:\/\/upload\.wikimedia\.org\//u);
-    expect(getBytes.mock.calls[0]?.[1]).toBeLessThanOrEqual(1024 * 1024);
+    expect(getBytes.mock.calls[0]?.[1]).toBeLessThanOrEqual(256 * 1024);
     expect(String(getJson.mock.calls[0]?.[0])).toContain("iiurlwidth=640");
   });
 
@@ -124,6 +124,20 @@ describe("photo thumbnails served by this server", () => {
       elsewhere.readPhotoThumb(cookie, { fileTitle: "File:Foto.jpg" }),
     ).rejects.toBeInstanceOf(CommonsImportRefusedError);
     expect(getBytes).not.toHaveBeenCalled();
+  });
+
+  it("answers LOOKUP_UNAVAILABLE for a thumbnail over 256 KB", async () => {
+    const oversized = new Uint8Array(256 * 1024 + 1);
+    oversized.set(PNG);
+    const operations = build({
+      http: {
+        getJson: async () => page("File:Foto.jpg"),
+        getBytes: async () => oversized,
+      },
+    });
+    await expect(
+      operations.readPhotoThumb(cookie, { fileTitle: "File:Foto.jpg" }),
+    ).rejects.toBeInstanceOf(PlaceLookupUnavailableError);
   });
 
   it("answers LOOKUP_UNAVAILABLE for bytes that are not a picture and for a failed download", async () => {
