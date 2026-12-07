@@ -31,11 +31,23 @@ const FlightV1Schema = z
   })
   .strict();
 
+/** Credits of an imported free picture (Wikimedia Commons): shown as "Créditos das imagens". */
+const ImageCreditV1Schema = z
+  .object({
+    author: z.string().max(200).nullable(),
+    licence: z.string().min(1).max(80),
+    licenceUrl: HTTPS_URL.nullable(),
+    sourceUrl: HTTPS_URL.nullable(),
+  })
+  .strict();
+
 /** A picture the customer may see, named by id: the bytes are served by the token route or the website. */
 const ProposalImageRefV1Schema = z
   .object({
     imageId: z.uuid(),
     caption: z.string().max(200).nullable(),
+    // Optional: only an imported free picture has credits; older snapshots have none.
+    attribution: ImageCreditV1Schema.optional(),
   })
   .strict();
 
@@ -139,6 +151,8 @@ const proposalFields = {
   options: z.array(OptionV1Schema).max(100),
   included: z.array(IncludedGroupV1Schema).max(20),
   excluded: z.array(z.string().min(1).max(200)).max(50),
+  // Optional: present only when a picture shown in the proposal has credits.
+  imageCredits: z.array(ImageCreditV1Schema).max(60).optional(),
 };
 
 const checkDates = (

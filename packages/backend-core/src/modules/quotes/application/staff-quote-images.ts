@@ -19,7 +19,13 @@ import {
   type DocumentFileStore,
   type StoredDocumentFile,
 } from "../../documents/domain/document-file.js";
+import type { CommonsImageSource } from "../../places/application/place-lookup-operations.js";
 import {
+  CommonsImportRefusedError,
+  normalizeCommonsFileTitle,
+} from "../../places/domain/place-lookup.js";
+import {
+  QUOTE_IMAGE_MAX_BYTES,
   QUOTE_IMAGES_MAX_PER_QUOTE,
   isQuoteUuid,
   checkQuoteImageBytes,
@@ -29,6 +35,7 @@ import {
   type QuoteImageRejection,
 } from "../domain/quote-image.js";
 import { QuoteNotFoundError, QuoteRuleError, QuoteStaleError } from "../domain/quote-model.js";
+import type { QuoteImageAttribution } from "../domain/quote-image-record.js";
 import { QUOTE_PERMISSION_REQUIREMENTS } from "./staff-quote-operations.js";
 
 /** An upload refused before anything is stored: the reason is the API answer. */
@@ -80,6 +87,14 @@ export interface QuoteImageRepository {
     image: NewQuoteImage,
     authorization: StaffAuthorizationOperationProof,
   ): Promise<QuoteImageInsertOutcome>;
+  /** Outcome text: UPDATED or NOT_FOUND. Written once, right after an imported picture is stored. */
+  setAttribution(
+    agencyId: OpaqueId,
+    quoteId: OpaqueId,
+    imageId: OpaqueId,
+    attribution: QuoteImageAttribution,
+    authorization: StaffAuthorizationOperationProof,
+  ): Promise<string>;
   /** Outcome text of the CAS function: UPDATED, NOT_FOUND, STALE, INVALID or LINE_NOT_FOUND. */
   updateImage(
     agencyId: OpaqueId,
@@ -106,6 +121,8 @@ export interface StaffQuoteImageOperationsDependencies extends StaffAuthorizatio
   /** Null when the document key is missing: uploads and reads answer DOCUMENTS_UNAVAILABLE. */
   readonly fileStore: DocumentFileStore | null;
   readonly newId: () => string;
+  /** Wikimedia Commons: the free picture behind a title (resolved server side, never from a client URL). */
+  readonly commons: CommonsImageSource;
 }
 
 export interface DecodedQuoteImage {
@@ -124,6 +141,16 @@ export interface StaffQuoteImageOperations {
     cookieHeader: unknown,
     quoteId: OpaqueId,
     input: { readonly mime: string | null; readonly bytes: Uint8Array },
+  ): Promise<QuoteImageRecord | null>;
+  /**
+   * Imports a free Commons picture as a PROPOSAL picture with its credits. Null when the quote does not exist.
+   * Throws CommonsImportRefusedError (unknown or not free), QuoteImageRejectedError (bytes not an image of the
+   * declared type) or QuoteRuleError(TOO_MANY_IMAGES).
+   */
+  importFromCommons(
+    cookieHeader: unknown,
+    quoteId: OpaqueId,
+    fileTitle: unknown,
   ): Promise<QuoteImageRecord | null>;
   readImage(
     cookieHeader: unknown,
@@ -226,6 +253,95 @@ export const createStaffQuoteImageOperations = (
         "TOO_MANY_IMAGES",
         `Um orçamento pode ter no máximo ${QUOTE_IMAGES_MAX_PER_QUOTE} imagens`,
       );
+    },
+
+    async importFromCommons(cookieHeader, quoteId, fileTitle) {
+      const authorization = await authorizeOperation(
+        dependencies,
+        cookieHeader,
+        null,
+        QUOTE_PERMISSION_REQUIREMENTS.EDIT,
+      );
+      const key = requireUuid(quoteId);
+      const agencyId = agencyOf(authorization);
+      const title = normalizeCommonsFileTitle(fileTitle);
+      const file = await dependencies.commons.resolve(title);
+      if (file === null) throw new CommonsImportRefusedError();
+      const bytes = await dependencies.commons.download(file.downloadUrl, QUOTE_IMAGE_MAX_BYTES);
+      // The bytes must be the image the file says it is (magic bytes), or nothing is stored.
+      const checked = checkQuoteImageBytes(bytes, file.mime);
+      if (!checked.ok) throw new QuoteImageRejectedError(checked.reason);
+      const store = requireStore(dependencies.fileStore);
+      const id = dependencies.newId();
+      const stored = await store.put(id, bytes);
+      let rowInserted = false;
+      try {
+        const outcome = await repository.insertImage(
+          agencyId,
+          key,
+          { id, file: stored, mime: checked.mime, width: checked.width, height: checked.height },
+          authorization,
+        );
+        if (outcome === "NOT_FOUND") {
+          await store.remove(stored.storagePath);
+          return null;
+        }
+        if (outcome !== "CREATED") {
+          throw new QuoteRuleError(
+            "TOO_MANY_IMAGES",
+            `Um orçamento pode ter no máximo ${QUOTE_IMAGES_MAX_PER_QUOTE} imagens`,
+          );
+        }
+        rowInserted = true;
+        const imageKey = asOpaqueId(id);
+        const credited = await repository.setAttribution(
+          agencyId,
+          key,
+          imageKey,
+          file.attribution,
+          authorization,
+        );
+        if (credited !== "UPDATED") throw new Error(`Unexpected attribution outcome: ${credited}`);
+        const created = await repository.readImage(agencyId, key, imageKey, authorization);
+        if (created === null) throw new Error("Imported quote image is missing");
+        // A picture imported from the picker goes to the proposal; staff place it afterwards.
+        const promoted = await repository.updateImage(
+          agencyId,
+          key,
+          imageKey,
+          created.record.lockVersion,
+          {
+            purpose: "PROPOSAL",
+            lineId: null,
+            isCover: false,
+            caption: null,
+            position: created.record.position,
+          },
+          authorization,
+        );
+        if (promoted !== "UPDATED") throw new Error(`Unexpected update outcome: ${promoted}`);
+        const updated = await repository.readImage(agencyId, key, imageKey, authorization);
+        if (updated === null) throw new Error("Imported quote image is missing");
+        return updated.record;
+      } catch (error) {
+        // Nothing half-imported stays: the row goes first (with its current version), then the file.
+        if (rowInserted) {
+          const current = await repository
+            .readImage(agencyId, key, asOpaqueId(id), authorization)
+            .catch(() => null);
+          await repository
+            .deleteImage(
+              agencyId,
+              key,
+              asOpaqueId(id),
+              current?.record.lockVersion ?? 0n,
+              authorization,
+            )
+            .catch(() => undefined);
+        }
+        await store.remove(stored.storagePath).catch(() => undefined);
+        throw error;
+      }
     },
 
     async readImage(cookieHeader, quoteId, imageId) {

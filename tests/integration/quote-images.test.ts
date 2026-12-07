@@ -96,6 +96,11 @@ const seedPrimaryPerson = async (customerId: string): Promise<void> => {
 
 const sessions: StaffSessionRegistry = new Map();
 const sessionResolver = registrySessionResolver(sessions);
+/** Commons is never reached from these tests (no network): the import source refuses every title. */
+const noCommons = {
+  resolve: async () => null,
+  download: async () => new Uint8Array(),
+};
 const shareTokens = createShareTokenCrypto();
 const idOf = (value: { readonly id: string | OpaqueId }): OpaqueId => asOpaqueId(String(value.id));
 
@@ -177,7 +182,11 @@ describe.sequential("quote pictures and the proposal title over PostgreSQL", () 
       copyProposalImages: createQuoteImageCopier(persistence, fileStore),
     });
     publicQuotes = createPostgresPublicQuoteOperations(persistence, shareTokens);
-    images = createPostgresStaffQuoteImageOperations(persistence, { sessionResolver, fileStore });
+    images = createPostgresStaffQuoteImageOperations(persistence, {
+      sessionResolver,
+      fileStore,
+      commons: noCommons,
+    });
     publicImages = createPostgresPublicQuoteImageOperations(persistence, { fileStore });
     const customer = await seedCustomer("Joana Imagens");
     await seedPrimaryPerson(customer);
@@ -635,5 +644,49 @@ describe.sequential("quote pictures and the proposal title over PostgreSQL", () 
         DROP FUNCTION public.fail_copy_caption();
       `);
     }
+  });
+
+  it("imports a free Commons picture as a PROPOSAL picture and lists its credits", async () => {
+    const attribution = {
+      author: "Ana Fotógrafa",
+      licence: "CC BY-SA 4.0",
+      licenceUrl: "https://creativecommons.org/licenses/by-sa/4.0",
+      sourceUrl: "https://commons.wikimedia.org/wiki/File:Castelo.png",
+    };
+    const fileStore = createEncryptedFileStore({
+      directory: imageDirectory,
+      key: Buffer.alloc(32, 7),
+    });
+    const importer = createPostgresStaffQuoteImageOperations(persistence, {
+      sessionResolver,
+      fileStore,
+      commons: {
+        resolve: async (fileTitle: string) => ({
+          fileTitle,
+          downloadUrl: "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Castelo.png",
+          mime: "image/png" as const,
+          width: 1,
+          height: 1,
+          attribution,
+        }),
+        download: async () => PNG_BYTES,
+      },
+    });
+    const view = await newQuote(lead);
+    const quoteId = idOf(view.quote);
+    const imported = await importer.importFromCommons(editorCookie, quoteId, "File:Castelo.png");
+    expect(imported).toMatchObject({ purpose: "PROPOSAL", attribution, isCover: false });
+    const listed = await images.listImages(editorCookie, quoteId);
+    expect(listed?.images.find((image) => image.id === imported?.id)).toMatchObject({
+      purpose: "PROPOSAL",
+      attribution,
+    });
+
+    // Duplicating the quote keeps the credits: the copy shows the same author and licence.
+    const copy = await quotes.duplicateQuote(editorCookie, quoteId, { leadId: null });
+    const copied = (await images.listImages(editorCookie, idOf(copy.quote)))!.images;
+    expect(copied).toHaveLength(1);
+    expect(copied[0]).toMatchObject({ purpose: "PROPOSAL", attribution });
+    expect(copied[0]!.id).not.toBe(imported!.id);
   });
 });

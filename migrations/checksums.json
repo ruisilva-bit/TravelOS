@@ -77,6 +77,10 @@
     {
       "file": "0019_quote_images.cjs",
       "sha256": "560b1f24afc901eaf754708331f867bba1a7ce9701ad318d89adf88dfb9f6d81"
+    },
+    {
+      "file": "0020_place_lookup.cjs",
+      "sha256": "2c71f98d4b4b3727f14066f72516137f2b40e528dd2c2bb127441cb931c8e8a3"
     }
   ]
 }

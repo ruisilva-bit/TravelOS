@@ -492,6 +492,7 @@ export class MockQuoteApi {
       isCover: false,
       caption: null,
       position: n - 1,
+      attribution: null,
       lockVersion: "1",
       createdAt: "2026-11-28T09:00:00.000Z",
       updatedAt: "2026-11-28T09:00:00.000Z",

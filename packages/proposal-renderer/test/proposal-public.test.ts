@@ -230,3 +230,33 @@ describe("print stylesheet", () => {
     expect(printBlock(renderProposalPage(view()))).toMatchSnapshot();
   });
 });
+
+describe("image credits", () => {
+  const credited = {
+    ...sampleProposal(),
+    imageCredits: [
+      {
+        author: "Ana <Silva>",
+        licence: "CC BY-SA 4.0",
+        licenceUrl: "https://creativecommons.org/licenses/by-sa/4.0",
+        sourceUrl: "https://commons.wikimedia.org/wiki/File:Castelo.jpg",
+      },
+      { author: null, licence: "CC0", licenceUrl: null, sourceUrl: null },
+    ],
+  };
+
+  it("lists the credits at the end, escaped, with the licence and source linked", () => {
+    const html = renderProposalBody(view({ payload: credited }));
+    expect(html).toContain("Créditos das imagens");
+    expect(html).toContain("Ana &lt;Silva&gt;");
+    expect(html).toContain('href="https://commons.wikimedia.org/wiki/File:Castelo.jpg"');
+    expect(html).toContain('href="https://creativecommons.org/licenses/by-sa/4.0"');
+    expect(html).toContain("Autor desconhecido");
+    expect(html).not.toContain("<Silva>");
+  });
+
+  it("shows nothing when no picture has credits", () => {
+    const html = renderProposalBody(view());
+    expect(html).not.toContain("Créditos das imagens");
+  });
+});

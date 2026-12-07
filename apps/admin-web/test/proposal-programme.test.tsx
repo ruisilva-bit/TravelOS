@@ -9,7 +9,7 @@ import { MockQuoteApi, QUOTE_ID } from "./quote-fixtures.js";
 const quotePath = `/api/admin/quotes/${QUOTE_ID}`;
 const open = async (api = new MockQuoteApi(), section?: string): Promise<MockQuoteApi> => {
   await openEditor(api, "Proposta ao cliente");
-  if (section !== undefined) fireEvent.click(screen.getByRole("button", { name: section }));
+  if (section !== undefined) fireEvent.click(await screen.findByRole("button", { name: section }));
   return api;
 };
 const dayWrites = (api: MockQuoteApi) => api.writes().filter((call) => call.path.includes("/days"));
@@ -22,7 +22,7 @@ afterEach(() => {
 describe("programme: every day editable at once", () => {
   it("shows a title and text field for each day and saves an edit by itself", async () => {
     const api = await open(new MockQuoteApi(), "Programa");
-    expect(screen.getByLabelText("Título do dia 1")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Título do dia 1")).toBeInTheDocument();
     expect(screen.getByLabelText("Título do dia 8")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Título do dia 2"), {
       target: { value: "Passeio na costa" },
@@ -45,7 +45,7 @@ describe("programme: every day editable at once", () => {
 
   it("saves at once when focus leaves the field and never saves an empty title", async () => {
     const api = await open(new MockQuoteApi(), "Programa");
-    const title = screen.getByLabelText("Título do dia 1");
+    const title = await screen.findByLabelText("Título do dia 1");
     fireEvent.change(title, { target: { value: "  " } });
     fireEvent.blur(title);
     expect(screen.getByText("Indique um título.")).toBeInTheDocument();
@@ -57,7 +57,7 @@ describe("programme: every day editable at once", () => {
 
   it("moves a service to another day with the menu", async () => {
     const api = await open(new MockQuoteApi(), "Programa");
-    const day1 = screen.getByRole("list", { name: "Serviços do dia 1" });
+    const day1 = await screen.findByRole("list", { name: "Serviços do dia 1" });
     fireEvent.click(within(day1).getByLabelText("Mover Voo Lisboa – Funchal para outro dia"));
     fireEvent.click(await screen.findByRole("menuitem", { name: /dia 3 /u }));
     await waitFor(() =>
@@ -70,12 +70,12 @@ describe("programme: every day editable at once", () => {
 
   it("moves a service by dragging it onto another day", async () => {
     const api = await open(new MockQuoteApi(), "Programa");
-    const chip = within(screen.getByRole("list", { name: "Serviços do dia 1" }))
+    const chip = within(await screen.findByRole("list", { name: "Serviços do dia 1" }))
       .getByText("Voo Lisboa – Funchal")
       .closest("li") as HTMLElement;
     const data = { setData: vi.fn(), types: [] as string[] };
     fireEvent.dragStart(chip, { dataTransfer: data });
-    const target = screen.getByLabelText("Dia 4");
+    const target = await screen.findByLabelText("Dia 4");
     fireEvent.dragOver(target, { dataTransfer: data });
     fireEvent.drop(target, { dataTransfer: data });
     await waitFor(() =>
@@ -90,7 +90,7 @@ describe("programme: every day editable at once", () => {
     instance.dayOverrides.set(0, { title: "Meu dia 1", description: null });
     instance.dayOverrides.set(2, { title: "Meu dia 3", description: "Texto" });
     const api = await open(instance, "Programa");
-    fireEvent.click(screen.getByLabelText("Repor sugestão do dia 1"));
+    fireEvent.click(await screen.findByLabelText("Repor sugestão do dia 1"));
     await waitFor(() => expect(dayWrites(api)).toHaveLength(1));
     expect(dayWrites(api)[0]).toMatchObject({ method: "DELETE" });
     expect(dayWrites(api)[0]?.path).toContain(`${quotePath}/days/0?expectedLockVersion=`);
@@ -100,15 +100,17 @@ describe("programme: every day editable at once", () => {
 
   it("saves a pending day edit when the editor is left", async () => {
     const api = await open(new MockQuoteApi(), "Programa");
-    fireEvent.change(screen.getByLabelText("Título do dia 2"), { target: { value: "Rápido" } });
-    fireEvent.click(screen.getByRole("button", { name: "Condições" }));
+    fireEvent.change(await screen.findByLabelText("Título do dia 2"), {
+      target: { value: "Rápido" },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Condições" }));
     await waitFor(() => expect(dayWrites(api)).toHaveLength(1));
     expect(dayWrites(api)[0]?.body).toMatchObject({ title: "Rápido" });
   });
 
   it("resets every day after confirming", async () => {
     const api = await open(new MockQuoteApi(), "Programa");
-    fireEvent.click(screen.getByRole("button", { name: "Repor sugestões" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Repor sugestões" }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Repor sugestões" }));
     await waitFor(() => expect(dayWrites(api)).toHaveLength(1));
@@ -119,7 +121,7 @@ describe("programme: every day editable at once", () => {
 describe("proposal cover and PDF", () => {
   it("saves the proposal title, and clears it when emptied", async () => {
     const api = await open();
-    const field = screen.getByLabelText("Título na proposta");
+    const field = await screen.findByLabelText("Título na proposta");
     expect(field).toHaveAttribute("placeholder", api.quote["title"] as string);
     fireEvent.change(field, { target: { value: "Madeira em família" } });
     fireEvent.blur(field);
@@ -136,14 +138,16 @@ describe("proposal cover and PDF", () => {
     instance.addImage({ purpose: "PROPOSAL", caption: "Vista do hotel" });
     instance.addImage({ purpose: "REFERENCE", caption: "Print interno" });
     const api = await open(instance);
-    const cover = screen.getByLabelText("Imagem de capa (da galeria)");
+    const cover = await screen.findByLabelText("Imagem de capa (da galeria)");
     expect(within(cover).queryByText("Print interno")).toBeNull();
     fireEvent.change(cover, { target: { value: instance.images[0]?.["id"] } });
-    fireEvent.click(screen.getByRole("button", { name: "Usar imagem escolhida: Imagem de capa" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Usar imagem escolhida: Imagem de capa" }),
+    );
     await waitFor(() => expect(api.images[0]?.["isCover"]).toBe(true));
     expect(await screen.findByRole("list", { name: "Imagem de capa" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Imagens" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Imagens" }));
     const lineSelect = (
       await screen.findAllByLabelText(/Imagens da galeria: .* \(da galeria\)/u)
     )[0];
@@ -169,7 +173,7 @@ describe("proposal cover and PDF", () => {
     };
     const opener = vi.fn(() => win);
     vi.stubGlobal("open", opener);
-    fireEvent.click(screen.getByRole("button", { name: "Guardar PDF" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Guardar PDF" }));
     expect(opener).toHaveBeenCalledWith(`${quotePath}/preview`, "_blank");
     expect(print).not.toHaveBeenCalled();
     onLoad();
@@ -182,7 +186,7 @@ describe("proposal cover and PDF", () => {
       "open",
       vi.fn(() => null),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Guardar PDF" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Guardar PDF" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("bloqueou a janela");
   });
 });

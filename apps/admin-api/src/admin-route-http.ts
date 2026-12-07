@@ -43,6 +43,7 @@ import {
   CatalogItemNotFoundError,
   CatalogItemStaleError,
   type StaffCatalogOperations,
+  type StaffPlaceOperations,
   QuoteStaleError,
   QuoteRuleError,
 } from "@travelos/backend-core";
@@ -98,6 +99,7 @@ export interface AdminRouteOptions {
   readonly quoteOperations?: StaffQuoteOperations;
   readonly quoteImageOperations?: StaffQuoteImageOperations;
   readonly catalogOperations?: StaffCatalogOperations;
+  readonly placeOperations?: StaffPlaceOperations;
   readonly pipelineOperations?: StaffPipelineOperations;
   readonly agencyProfileOperations?: StaffAgencyProfileOperations;
   readonly gatewayStatusOperations?: StaffGatewayStatusOperations;

@@ -420,7 +420,13 @@ type ProposalShape =
   | { readonly [key: string]: ProposalShape };
 /** An object that may also be null (the cover picture of a quote without one). */
 const nullable = (shape: ProposalShape): ProposalShape => ({ [NULLABLE]: shape });
-const IMAGE_REF_SHAPE: ProposalShape = { imageId: true, caption: true };
+const CREDIT_SHAPE: ProposalShape = {
+  author: true,
+  licence: true,
+  licenceUrl: true,
+  sourceUrl: true,
+};
+const IMAGE_REF_SHAPE: ProposalShape = { imageId: true, caption: true, attribution: CREDIT_SHAPE };
 const MONEY_SHAPE: ProposalShape = { minorUnits: true, currency: true, scale: true };
 export const QUOTE_PROPOSAL_SHAPE: ProposalShape = {
   schemaVersion: true,
@@ -488,6 +494,7 @@ export const QUOTE_PROPOSAL_SHAPE: ProposalShape = {
   options: [{ service: true, description: true, pvp: MONEY_SHAPE }],
   included: [{ label: true, items: [true] }],
   excluded: [true],
+  imageCredits: [CREDIT_SHAPE],
 };
 
 const matchesShape = (value: unknown, shape: ProposalShape): boolean => {

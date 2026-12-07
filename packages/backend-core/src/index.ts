@@ -505,3 +505,5 @@ export {
 } from "./modules/quotes/domain/quote-trip-plan.js";
 export * from "./modules/documents/domain/document-file.js";
 export * from "./modules/documents/application/staff-documents.js";
+export * from "./modules/places/domain/place-lookup.js";
+export * from "./modules/places/application/place-lookup-operations.js";

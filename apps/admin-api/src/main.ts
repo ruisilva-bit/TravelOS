@@ -13,6 +13,8 @@ import {
   createStaffGatewayStatusOperations,
   createStaffRequestFormOperations,
   createStaffInvitationOperations,
+  createCommonsImageSource,
+  createStaffPlaceOperations,
   type TripSnapshotV1,
 } from "@travelos/backend-core";
 import { createStructuredLogger } from "@travelos/observability";
@@ -56,6 +58,11 @@ import { FormDraftV1Schema, TripSnapshotV1Schema } from "@travelos/contracts/adm
 import { createAdminApi, type CreateAdminApiOptions } from "./app.js";
 import { createAdminStaffSessionResolver } from "./staff-session-resolver.js";
 import { createStaffInvitationRateLimiter } from "./staff-invitation-rate-limit.js";
+import {
+  createFetchPlaceHttpClient,
+  placeLookupClock,
+  placeLookupUserAgent,
+} from "./place-http-client.js";
 
 const readRequiredArgument = (name: string): string => {
   const prefix = `${name}=`;
@@ -211,6 +218,23 @@ const createAdminAuthOptions = async (
       sessionResolver,
       nowEpochMs: Date.now,
     });
+    // Hotel and place lookups (OpenStreetMap, Wikimedia Commons): no database, staff permission checked first.
+    const placeHttp = createFetchPlaceHttpClient();
+    const placeUserAgent = placeLookupUserAgent();
+    const placeOperations = createStaffPlaceOperations({
+      authorizationRepository: staffAccessRepository,
+      sessionResolver,
+      nowEpochMs: Date.now,
+      clock: placeLookupClock,
+      http: placeHttp,
+      userAgent: placeUserAgent,
+    });
+    // The Commons import (quote pictures) uses the same client and pacing rules as the picture search.
+    const commonsImageSource = createCommonsImageSource({
+      http: placeHttp,
+      userAgent: placeUserAgent,
+      clock: placeLookupClock,
+    });
     const publicQuoteOperations = createPostgresPublicQuoteOperations(
       persistence,
       shareTokenCrypto,
@@ -244,6 +268,7 @@ const createAdminAuthOptions = async (
       sessionResolver,
       nowEpochMs: Date.now,
       fileStore: quoteImageStore,
+      commons: commonsImageSource,
     });
     const publicQuoteImageOperations = createPostgresPublicQuoteImageOperations(persistence, {
       fileStore: quoteImageStore,
@@ -316,6 +341,7 @@ const createAdminAuthOptions = async (
           quoteOperations,
           quoteImageOperations,
           catalogOperations,
+          placeOperations,
           pipelineOperations,
           staffInvitationOperations,
           staffInvitationRateLimiter,

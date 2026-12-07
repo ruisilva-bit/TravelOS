@@ -12,6 +12,14 @@ export type QuoteImageMime = (typeof QUOTE_IMAGE_MIMES)[number];
 export const QUOTE_IMAGE_PURPOSES = ["REFERENCE", "PROPOSAL"] as const;
 export type QuoteImagePurpose = (typeof QUOTE_IMAGE_PURPOSES)[number];
 
+/** Credits of a picture imported from Wikimedia Commons (free licences only). */
+export interface QuoteImageAttribution {
+  readonly author: string | null;
+  readonly licence: string;
+  readonly licenceUrl: string | null;
+  readonly sourceUrl: string | null;
+}
+
 /** Metadata of a stored picture, as the API returns it (no key material, no storage path). */
 export interface QuoteImageRecord {
   readonly id: string;
@@ -25,6 +33,8 @@ export interface QuoteImageRecord {
   readonly isCover: boolean;
   readonly caption: string | null;
   readonly position: number;
+  /** Credits of an imported free picture; null for every other picture. */
+  readonly attribution: QuoteImageAttribution | null;
   readonly lockVersion: bigint;
   readonly createdAt: string;
   readonly updatedAt: string;

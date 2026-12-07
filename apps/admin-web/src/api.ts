@@ -163,6 +163,10 @@ import {
   AdminCatalogListV1ResponseSchema,
   AdminCatalogSuppliersV1ResponseSchema,
   AdminCatalogUpdateV1RequestSchema,
+  AdminPlacePhotoSearchV1ResponseSchema,
+  AdminPlaceSearchV1ResponseSchema,
+  AdminCommonsImportV1RequestSchema,
+  AdminCatalogFromPlaceV1RequestSchema,
   AdminQuoteAddLineFromCatalogV1RequestSchema,
   AdminQuoteDuplicateV1RequestSchema,
   AdminQuoteFromTemplateV1RequestSchema,
@@ -181,6 +185,9 @@ import {
   type AdminCatalogUpdateV1Request,
   type AdminCatalogItemV1Response,
   type AdminCatalogListV1Response,
+  type AdminPlacePhotoSearchV1Response,
+  type AdminPlaceSearchV1Response,
+  type AdminCatalogFromPlaceV1Request,
 } from "@travelos/contracts/admin";
 
 export type AdminApiErrorCode =
@@ -1288,6 +1295,47 @@ export const listAdminCatalogSuppliers = (q?: string): Promise<{ readonly items:
   const query = q === undefined || q === "" ? "" : `?${new URLSearchParams({ q }).toString()}`;
   return getJson(`/api/admin/catalog/suppliers${query}`, AdminCatalogSuppliersV1ResponseSchema);
 };
+
+/** Hotel and place search (OpenStreetMap). Free-text only; upstream failures answer 502 LOOKUP_UNAVAILABLE. */
+export const searchAdminPlaces = (input: {
+  readonly q: string;
+  readonly kind?: "hotel" | "place";
+}): Promise<AdminPlaceSearchV1Response> => {
+  const query = new URLSearchParams({ q: input.q, kind: input.kind ?? "place" });
+  return getJson(`/api/admin/places/search?${query.toString()}`, AdminPlaceSearchV1ResponseSchema);
+};
+
+/** Free photos (Wikimedia Commons) for a place name. Only free licences; attribution comes with each one. */
+export const searchAdminPlacePhotos = (q: string): Promise<AdminPlacePhotoSearchV1Response> =>
+  getJson(
+    `/api/admin/places/photos?${new URLSearchParams({ q }).toString()}`,
+    AdminPlacePhotoSearchV1ResponseSchema,
+  );
+
+/** Imports a free Commons picture into a quote as a PROPOSAL picture, with its credits. */
+export const importAdminCommonsImage = (
+  quoteId: string,
+  fileTitle: string,
+): Promise<AdminQuoteImageV1> =>
+  sendJson(
+    `/api/admin/quotes/${encodeURIComponent(quoteId)}/images/from-commons`,
+    "POST",
+    { fileTitle },
+    AdminCommonsImportV1RequestSchema,
+    AdminQuoteImageV1Schema,
+  );
+
+/** Catalog item (accommodation) from a place found by the search. */
+export const createAdminCatalogItemFromPlace = (
+  input: AdminCatalogFromPlaceV1Request,
+): Promise<AdminCatalogItemV1Response> =>
+  sendJson(
+    "/api/admin/catalog/from-place",
+    "POST",
+    input,
+    AdminCatalogFromPlaceV1RequestSchema,
+    AdminCatalogItemV1ResponseSchema,
+  );
 
 export const createAdminCatalogItem = (
   input: AdminCatalogCreateV1Request,

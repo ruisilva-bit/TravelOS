@@ -7,6 +7,7 @@ import {
 } from "../../trip-operations/application/staff-trip-operations.js";
 import { InputValidationError } from "../../trip-operations/application/trip-slice.js";
 import type { QuoteLineCategory } from "../../quotes/domain/quote-calculations.js";
+import { catalogDraftFromPlace, type CatalogPlaceInput } from "../../places/domain/place-lookup.js";
 import { QuoteLineNotFoundError, QuoteNotFoundError } from "../../quotes/domain/quote-model.js";
 import type { QuoteRepository } from "../../quotes/application/staff-quote-operations.js";
 import {
@@ -82,6 +83,8 @@ export interface StaffCatalogOperations {
   listItems(cookieHeader: unknown, query: CatalogListQuery): Promise<readonly CatalogItemRecord[]>;
   listSuppliers(cookieHeader: unknown, search: string | null): Promise<readonly string[]>;
   createItem(cookieHeader: unknown, input: unknown): Promise<CatalogItemRecord>;
+  /** An accommodation catalog item from a place found by the lookup (see catalogDraftFromPlace). */
+  createItemFromPlace(cookieHeader: unknown, place: CatalogPlaceInput): Promise<CatalogItemRecord>;
   updateItem(
     cookieHeader: unknown,
     itemId: OpaqueId,
@@ -223,6 +226,19 @@ export const createStaffCatalogOperations = (
 
     async createItem(cookieHeader, input) {
       const draft = validateCatalogItemDraft(input);
+      const authorization = await authorizeOperation(
+        dependencies,
+        cookieHeader,
+        null,
+        CATALOG_PERMISSION_REQUIREMENTS.EDIT,
+      );
+      const agencyId = asOpaqueId(authorization.session.agencyId);
+      const itemId = await repository.createItem(agencyId, draft, authorization);
+      return readBack(agencyId, itemId, authorization);
+    },
+
+    async createItemFromPlace(cookieHeader, place) {
+      const draft = validateCatalogItemDraft(catalogDraftFromPlace(place));
       const authorization = await authorizeOperation(
         dependencies,
         cookieHeader,

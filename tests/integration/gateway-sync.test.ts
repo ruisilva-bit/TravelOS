@@ -62,6 +62,11 @@ const FORM_SLUG = "pedido-viagem";
 const SUBMITTED_AT = "2026-11-30T09:00:00.000Z";
 const sessions: StaffSessionRegistry = new Map();
 const sessionResolver = registrySessionResolver(sessions);
+/** Commons is never reached from these tests (no network): the import source refuses every title. */
+const noCommons = {
+  resolve: async () => null,
+  download: async () => new Uint8Array(),
+};
 
 let owner: Client;
 let supabase: Client;
@@ -999,6 +1004,7 @@ describe.sequential("quote pictures on the website (0019)", () => {
       const images = createPostgresStaffQuoteImageOperations(adminPersistence, {
         sessionResolver,
         fileStore,
+        commons: noCommons,
       });
       const leadId = await seedLead("Cliente Imagens");
       const quote = await quotes.createQuote(editorCookie, asOpaqueId(leadId), {
@@ -1091,6 +1097,7 @@ describe.sequential("quote pictures on the website (0019)", () => {
       const images = createPostgresStaffQuoteImageOperations(adminPersistence, {
         sessionResolver,
         fileStore,
+        commons: noCommons,
       });
       const local = createPostgresGatewayLocal(localPersistence, { quoteImageStore: fileStore });
       const sendWithCover = async () => {

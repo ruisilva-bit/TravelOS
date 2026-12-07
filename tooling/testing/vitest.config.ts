@@ -56,6 +56,7 @@ export default defineConfig({
       "tests/supabase/functions/**/*.test.ts",
     ],
     exclude: ["**/dist/**", "**/node_modules/**"],
+    setupFiles: ["apps/admin-web/test/setup-async-timeout.ts"],
     restoreMocks: true,
     testTimeout: 10_000,
   },

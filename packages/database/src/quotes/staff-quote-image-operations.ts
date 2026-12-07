@@ -17,7 +17,7 @@ import { createPostgresQuoteImageRepository } from "./quote-image-repository.js"
 
 export type PostgresStaffQuoteImageOptions = Pick<
   StaffQuoteImageOperationsDependencies,
-  "sessionResolver" | "nowEpochMs" | "fileStore"
+  "sessionResolver" | "nowEpochMs" | "fileStore" | "commons"
 >;
 
 /** Authorized quote-picture use cases over the PostgreSQL adapter (files go through the encrypted store). */
@@ -32,6 +32,7 @@ export const createPostgresStaffQuoteImageOperations = (
     ...(options.nowEpochMs === undefined ? {} : { nowEpochMs: options.nowEpochMs }),
     fileStore: options.fileStore,
     newId: () => createUuidV7(),
+    commons: options.commons,
   });
 
 /** Token-only reads of a PROPOSAL picture; no staff session is involved. */
@@ -116,6 +117,17 @@ export const createQuoteImageCopier = (
           authorization,
         );
         if (updated !== "UPDATED") throw new Error("update refused");
+        // The credits of an imported free picture travel with the copy.
+        if (image.attribution !== null) {
+          const credited = await repository.setAttribution(
+            agencyId,
+            targetQuote,
+            asOpaqueId(newId),
+            image.attribution,
+            authorization,
+          );
+          if (credited !== "UPDATED") throw new Error("attribution refused");
+        }
       } catch {
         skipped += 1;
         console.error(

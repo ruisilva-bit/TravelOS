@@ -6,6 +6,16 @@ import { AdminOpaqueIdSchema } from "../money.js";
 /** Pictures of a quote. REFERENCE is internal (never leaves the agency); PROPOSAL may go into the proposal. */
 export const AdminQuoteImagePurposeSchema = z.enum(["REFERENCE", "PROPOSAL"]);
 
+/** Credits of an imported free picture (Wikimedia Commons); null for every other picture. */
+export const AdminQuoteImageAttributionV1Schema = z
+  .object({
+    author: z.string().max(200).nullable(),
+    licence: z.string().min(1).max(80),
+    licenceUrl: z.string().max(1000).nullable(),
+    sourceUrl: z.string().max(1000).nullable(),
+  })
+  .strict();
+
 export const AdminQuoteImageV1Schema = z
   .object({
     id: AdminOpaqueIdSchema,
@@ -23,6 +33,7 @@ export const AdminQuoteImageV1Schema = z
     isCover: z.boolean(),
     caption: z.string().max(200).nullable(),
     position: z.number().int().min(0),
+    attribution: AdminQuoteImageAttributionV1Schema.nullable(),
     lockVersion: AdminLockVersionSchema,
     createdAt: z.string(),
     updatedAt: z.string(),

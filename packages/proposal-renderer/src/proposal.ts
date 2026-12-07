@@ -65,6 +65,24 @@ const renderGallery = (
   return items.length === 0 ? "" : `<div class="gal">${items.join("")}</div>`;
 };
 
+/** "Créditos das imagens": one line per credited picture (author · licence), linked to the source and the licence. */
+const renderCredits = (credits: QuoteProposalV1["imageCredits"]): string => {
+  if (credits === undefined || credits.length === 0) return "";
+  const items = credits.map((credit) => {
+    const author = e(credit.author ?? "Autor desconhecido");
+    const byline =
+      credit.sourceUrl === null
+        ? author
+        : `<a href="${e(credit.sourceUrl)}" rel="noopener noreferrer">${author}</a>`;
+    const licence =
+      credit.licenceUrl === null
+        ? e(credit.licence)
+        : `<a href="${e(credit.licenceUrl)}" rel="noopener noreferrer">${e(credit.licence)}</a>`;
+    return `<li>${byline} · ${licence}</li>`;
+  });
+  return `<section class="sec" id="creditos">${sectionHead("Créditos das imagens", "Imagens com licença livre")}<ul class="cred">${items.join("")}</ul></section>`;
+};
+
 /** Customer-facing sentences shared by the LAN page and the public page, so both say exactly the same. */
 export const PROPOSAL_TEXT = {
   superseded: "Esta proposta foi atualizada. Peça o link mais recente à agência.",
@@ -443,6 +461,7 @@ export const renderProposalBody = (view: ProposalPageView): string => {
 <section class="sec" id="resumo">${sectionHead("Resumo e preço", "O essencial, num relance")}<div class="price"><div class="total"><p class="eyebrow">Preço total</p><p class="big">${e(formatMoney(totals.pvpFinal))}</p><p>Preço total para ${e(plural(total, "viajante", "viajantes"))}.</p></div><div class="card"><dl class="kv"><dt>Por pessoa</dt><dd>${e(formatMoney(totals.perPerson))}</dd><dt>Sinal<span class="sub">Para confirmar a reserva</span></dt><dd>${e(formatMoney(totals.deposit))}</dd><dt>Saldo${totals.balanceDueDate === null ? "" : `<span class="sub">Até ${e(formatLongDate(totals.balanceDueDate))}</span>`}</dt><dd>${e(formatMoney(totals.balance))}</dd></dl></div></div></section>
 ${flights}${stays}${days}${services}${options}
 <section class="sec" id="informacoes">${sectionHead("Informações", "O que está e não está incluído")}${inex}${conditions}</section>
+${renderCredits(payload.imageCredits)}
 ${status.canAccept ? renderAccept(view) : ""}${view.mode === "public" && status.canAccept ? renderChanges() : ""}${view.mode === "public" && status.accepted ? renderNextSteps(view) : ""}
 <p class="hint">Para guardar em PDF use Imprimir &gt; Guardar como PDF.</p>
 </main>

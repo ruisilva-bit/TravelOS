@@ -27,6 +27,37 @@ describe("gateway push allowlist against the strict QuoteProposalV1 contract", (
     }
   });
 
+  it("accepts the credits of imported free pictures (imageCredits and per-picture attribution)", () => {
+    const credit = {
+      author: "Maria Silva",
+      licence: "CC BY-SA 4.0",
+      licenceUrl: "https://creativecommons.org/licenses/by-sa/4.0/",
+      sourceUrl: "https://commons.wikimedia.org/wiki/File:Funchal.jpg",
+    };
+    const proposal = JSON.parse(JSON.stringify(sampleProposal({ withImages: true }))) as Json;
+    const ref = {
+      imageId: "0192f0a0-0000-7000-8000-000000000001",
+      caption: null,
+      attribution: credit,
+    };
+    proposal["quote"]["coverImage"] = ref;
+    proposal["accommodations"][0]["images"] = [ref];
+    proposal["imageCredits"] = [credit];
+    expect(QuoteProposalV1Schema.safeParse(proposal).success).toBe(true);
+    expect(PublicQuotePayloadV1Schema.safeParse(proposal).success).toBe(true);
+    expect(isCustomerProposalShape(proposal)).toBe(true);
+    expect(() => planQuotePush([row(proposal)], 0)).not.toThrow();
+
+    // An unknown key inside a credit is still refused by both the contract and the push allowlist.
+    const poisoned = JSON.parse(JSON.stringify(proposal)) as Json;
+    poisoned["imageCredits"][0]["uploaderEmail"] = "x";
+    expect(PublicQuotePayloadV1Schema.safeParse(poisoned).success).toBe(false);
+    expect(isCustomerProposalShape(poisoned)).toBe(false);
+    const poisonedRef = JSON.parse(JSON.stringify(proposal)) as Json;
+    poisonedRef["quote"]["coverImage"]["attribution"]["internal"] = "x";
+    expect(isCustomerProposalShape(poisonedRef)).toBe(false);
+  });
+
   it("refuses a poisoned key at any nesting level", () => {
     const proposal = JSON.parse(JSON.stringify(sampleProposal({ withImages: true }))) as Json;
     const poisons: ((p: Json) => void)[] = [

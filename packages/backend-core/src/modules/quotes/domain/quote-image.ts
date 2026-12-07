@@ -12,6 +12,7 @@ import {
   QUOTE_IMAGE_PURPOSES,
   type QuoteImageMime,
   type QuoteImagePurpose,
+  type QuoteImageAttribution,
   type QuoteImageRecord,
 } from "./quote-image-record.js";
 
@@ -20,6 +21,7 @@ export {
   isQuoteUuid,
   QUOTE_IMAGE_MIMES,
   QUOTE_IMAGE_PURPOSES,
+  type QuoteImageAttribution,
   type QuoteImageMime,
   type QuoteImagePurpose,
   type QuoteImageRecord,
@@ -219,13 +221,18 @@ const uuidText = (value: unknown, label: string): string => {
   return (value as string).toLowerCase();
 };
 
-/** A picture of a sent snapshot, as the snapshot names it: the id and the caption only. */
+/**
+ * A picture of a sent snapshot, as the snapshot names it: the id, the caption and, for an imported free picture,
+ * its credits (the key is absent otherwise, so snapshots without credits keep their shape).
+ */
 export interface ProposalImageRef {
   readonly imageId: string;
   readonly caption: string | null;
+  readonly attribution?: QuoteImageAttribution;
 }
 
 export const proposalImageRef = (image: QuoteImageRecord): ProposalImageRef => ({
   imageId: image.id,
   caption: image.caption,
+  ...(image.attribution === null ? {} : { attribution: image.attribution }),
 });

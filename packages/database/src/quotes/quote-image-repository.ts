@@ -10,6 +10,7 @@ import {
   type StoredQuoteImage,
   type StoredDocumentFile,
   type QuoteImageInsertOutcome,
+  type QuoteImageAttribution,
 } from "@travelos/backend-core";
 import { sql, type Kysely } from "kysely";
 
@@ -39,6 +40,7 @@ export const QUOTE_IMAGE_SELECT = `
   image."isCover",
   image.caption,
   image."position",
+  image.attribution,
   image."lockVersion"::text AS "lockVersion",
   image."createdAt",
   image."updatedAt",
@@ -60,6 +62,7 @@ export type QuoteImageRow = {
   readonly isCover: boolean;
   readonly caption: string | null;
   readonly position: number;
+  readonly attribution: QuoteImageAttribution | null;
   readonly lockVersion: string;
   readonly createdAt: Date;
   readonly updatedAt: Date;
@@ -67,6 +70,21 @@ export type QuoteImageRow = {
   readonly encryptionIv: Buffer;
   readonly authTag: Buffer;
   readonly sha256: string;
+};
+
+/** The stored credits, read back only in their own shape (anything else reads as no credits). */
+const parseAttribution = (value: unknown): QuoteImageAttribution | null => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const text = (field: unknown): string | null => (typeof field === "string" ? field : null);
+  const licence = text(record["licence"]);
+  if (licence === null) return null;
+  return {
+    author: text(record["author"]),
+    licence,
+    licenceUrl: text(record["licenceUrl"]),
+    sourceUrl: text(record["sourceUrl"]),
+  };
 };
 
 /** Metadata only: the storage fields never reach the record. */
@@ -82,6 +100,7 @@ export const mapQuoteImage = (row: QuoteImageRow): QuoteImageRecord => ({
   isCover: row.isCover,
   caption: row.caption,
   position: row.position,
+  attribution: parseAttribution(row.attribution),
   lockVersion: BigInt(row.lockVersion),
   createdAt: row.createdAt.toISOString(),
   updatedAt: row.updatedAt.toISOString(),
@@ -199,6 +218,20 @@ export const createPostgresQuoteImageRepository = (
         }
         return outcome;
       });
+    },
+
+    async setAttribution(agencyId, quoteId, imageId, attribution, authorization) {
+      return inTransaction(agencyId, authorization, PERMISSIONS.EDIT, async (database) =>
+        outcomeOf(
+          (
+            await sql<{ result: string }>`
+              SELECT sales.set_quote_image_attribution(
+                ${agencyId}::uuid, ${quoteId}::uuid, ${imageId}::uuid, ${JSON.stringify(attribution)}::jsonb
+              ) AS "result"
+            `.execute(database)
+          ).rows,
+        ),
+      );
     },
 
     async updateImage(

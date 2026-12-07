@@ -54,7 +54,9 @@ describe("gallery: adding pictures", () => {
       },
     });
     expect(html).toBe(true);
-    const row = screen.getByLabelText("Serviço da nova linha").closest("tr") as HTMLElement;
+    const row = (await screen.findByLabelText("Serviço da nova linha")).closest(
+      "tr",
+    ) as HTMLElement;
     fireEvent.paste(row, {
       clipboardData: {
         ...(clipboardWith([pngFile()]) as object),
@@ -83,8 +85,8 @@ describe("gallery: adding pictures", () => {
   it("uploads the files picked with Adicionar imagens", async () => {
     const api = new MockQuoteApi();
     await openGallery(api);
-    fireEvent.click(screen.getByRole("button", { name: "Adicionar imagens" }));
-    fireEvent.change(screen.getByLabelText("Escolher imagens"), {
+    fireEvent.click(await screen.findByRole("button", { name: "Adicionar imagens" }));
+    fireEvent.change(await screen.findByLabelText("Escolher imagens"), {
       target: { files: [pngFile("a.png"), pngFile("b.webp", "image/webp")] },
     });
     await waitFor(() => expect(uploads(api)).toHaveLength(2));
@@ -179,7 +181,9 @@ describe("gallery: using pictures", () => {
     const api = withImages(3);
     await openGallery(api);
     const first = await screen.findByLabelText("Ver imagem 1 em grande");
-    const last = screen.getByLabelText("Ver imagem 3 em grande").closest("li") as HTMLElement;
+    const last = (await screen.findByLabelText("Ver imagem 3 em grande")).closest(
+      "li",
+    ) as HTMLElement;
     const data = { setData: vi.fn(), types: [] as string[] };
     fireEvent.dragStart(first, { dataTransfer: data });
     fireEvent.dragOver(last, { dataTransfer: data });

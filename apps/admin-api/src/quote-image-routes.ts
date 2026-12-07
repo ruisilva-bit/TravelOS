@@ -1,5 +1,11 @@
-import { QuoteImageRejectedError, type StaffQuoteImageOperations } from "@travelos/backend-core";
 import {
+  CommonsImportRefusedError,
+  PlaceLookupUnavailableError,
+  QuoteImageRejectedError,
+  type StaffQuoteImageOperations,
+} from "@travelos/backend-core";
+import {
+  AdminCommonsImportV1RequestSchema,
   AdminQuoteImageDeleteQuerySchema,
   AdminQuoteImageListV1ResponseSchema,
   AdminQuoteImagePatchV1RequestSchema,
@@ -79,6 +85,42 @@ export const registerAdminQuoteImageRoutes = (
           bytes: request.body,
         });
       } catch (error) {
+        if (error instanceof QuoteImageRejectedError) {
+          send(response, error.reason === "TOO_LARGE" ? 413 : 415, {
+            error: "INVALID_FILE",
+            reason: error.reason,
+          });
+          return;
+        }
+        throw error;
+      }
+      if (created === null) {
+        response.status(404).end();
+        return;
+      }
+      send(response, 201, AdminQuoteImageV1Schema.parse(serialize(created)));
+    }),
+  );
+
+  application.post(
+    "/api/admin/quotes/:quoteId/images/from-commons",
+    handle(async (request, response) => {
+      requireOrigin(request, options);
+      const quoteId = idParam(request, "quoteId");
+      const body = parseBody(AdminCommonsImportV1RequestSchema, request.body);
+      let created;
+      try {
+        created = await operations.importFromCommons(cookieOf(request), quoteId, body.fileTitle);
+      } catch (error) {
+        // Upstream text never reaches the client: a fixed code for each refusal.
+        if (error instanceof CommonsImportRefusedError) {
+          send(response, 422, { error: "COMMONS_NOT_IMPORTABLE" });
+          return;
+        }
+        if (error instanceof PlaceLookupUnavailableError) {
+          send(response, 502, { error: "LOOKUP_UNAVAILABLE" });
+          return;
+        }
         if (error instanceof QuoteImageRejectedError) {
           send(response, error.reason === "TOO_LARGE" ? 413 : 415, {
             error: "INVALID_FILE",

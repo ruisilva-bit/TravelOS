@@ -1,6 +1,7 @@
 import type { StaffCatalogOperations } from "@travelos/backend-core";
 import { asOpaqueId } from "@travelos/backend-core";
 import {
+  AdminCatalogFromPlaceV1RequestSchema,
   AdminCatalogArchiveV1RequestSchema,
   AdminCatalogCreateV1RequestSchema,
   AdminCatalogItemV1ResponseSchema,
@@ -76,6 +77,17 @@ export const registerAdminCatalogRoutes = (
       requireOrigin(request, options);
       const body = parseBody(AdminCatalogCreateV1RequestSchema, request.body);
       const item = await operations.createItem(cookieOf(request), catalogInput(body));
+      send(response, 201, itemView(item));
+    }),
+  );
+
+  application.post(
+    "/api/admin/catalog/from-place",
+    handle(async (request, response) => {
+      requireOrigin(request, options);
+      const body = parseBody(AdminCatalogFromPlaceV1RequestSchema, request.body);
+      // osmId is checked for its shape only; the item keeps the name, the address and the links.
+      const item = await operations.createItemFromPlace(cookieOf(request), body);
       send(response, 201, itemView(item));
     }),
   );

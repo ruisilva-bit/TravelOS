@@ -14,6 +14,7 @@ import {
 import type { QuoteLineRecord, QuoteRecord } from "./quote-model.js";
 import type { AgencyContactProfile } from "../../agency-profile/domain/agency-profile.js";
 import { proposalImageRef, type ProposalImageRef, type QuoteImageRecord } from "./quote-image.js";
+import type { QuoteImageAttribution } from "./quote-image-record.js";
 
 export interface CustomerMoneyV1 {
   readonly minorUnits: string;
@@ -96,6 +97,8 @@ export interface QuoteProposalV1 {
   }[];
   readonly included: readonly { readonly label: string; readonly items: readonly string[] }[];
   readonly excluded: readonly string[];
+  /** Credits of the imported free pictures shown in this proposal (absent when there are none). */
+  readonly imageCredits?: readonly QuoteImageAttribution[];
 }
 
 /** A day as shown to the customer: the generated suggestion merged with stored overrides. */
@@ -111,6 +114,20 @@ const moneyV1 = (amountMinor: bigint, currency: string): CustomerMoneyV1 => ({
   currency,
   scale: currency === "JPY" ? 0 : 2,
 });
+
+/** The distinct credits of the given pictures, in their order (one entry per author, licence and source). */
+const creditsOf = (images: readonly QuoteImageRecord[]): QuoteImageAttribution[] => {
+  const seen = new Set<string>();
+  const credits: QuoteImageAttribution[] = [];
+  for (const image of images) {
+    if (image.attribution === null) continue;
+    const key = JSON.stringify(image.attribution);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    credits.push(image.attribution);
+  }
+  return credits;
+};
 
 export const toCalcHeader = (quote: QuoteRecord): QuoteCalcHeader => ({
   startDate: quote.startDate,
@@ -209,6 +226,11 @@ export const buildQuoteProposalV1 = (input: {
     .filter((image) => image.purpose === "PROPOSAL")
     .sort((left, right) => left.position - right.position);
   const coverImage = proposalImages.find((image) => image.isCover) ?? null;
+  // The pictures this proposal shows: the cover and the pictures of visible lines.
+  const shownImages = proposalImages.filter(
+    (image) => image.isCover || (image.lineId !== null && visibleIds.has(image.lineId)),
+  );
+  const credits = creditsOf(shownImages);
   const imagesOfLine = (lineId: string): ProposalImageRef[] =>
     proposalImages
       .filter((image) => image.lineId === lineId && visibleIds.has(lineId) && !image.isCover)
@@ -297,6 +319,7 @@ export const buildQuoteProposalV1 = (input: {
       items: group.lineIds.map((id) => linesById.get(id as never)?.service ?? ""),
     })),
     excluded: [...quote.excludedItems],
+    ...(credits.length === 0 ? {} : { imageCredits: credits }),
   };
 };
 

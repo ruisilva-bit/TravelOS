@@ -26,6 +26,7 @@ import type {
   StaffQuoteOperations,
   StaffQuoteImageOperations,
   StaffCatalogOperations,
+  StaffPlaceOperations,
   StaffPipelineOperations,
 } from "@travelos/backend-core";
 import type { StaffLeadOperations } from "@travelos/backend-core";
@@ -91,6 +92,7 @@ export interface AdminAuthBridgeOptions {
   readonly quoteOperations?: StaffQuoteOperations;
   readonly quoteImageOperations?: StaffQuoteImageOperations;
   readonly catalogOperations?: StaffCatalogOperations;
+  readonly placeOperations?: StaffPlaceOperations;
   readonly pipelineOperations?: StaffPipelineOperations;
   readonly agencyProfileOperations?: StaffAgencyProfileOperations;
   readonly readyMessageOperations?: StaffReadyMessageOperations;
@@ -327,6 +329,9 @@ export const registerAdminAuthBridge = (
       ...(options.catalogOperations === undefined
         ? {}
         : { catalogOperations: options.catalogOperations }),
+      ...(options.placeOperations === undefined
+        ? {}
+        : { placeOperations: options.placeOperations }),
       ...(options.pipelineOperations === undefined
         ? {}
         : { pipelineOperations: options.pipelineOperations }),
