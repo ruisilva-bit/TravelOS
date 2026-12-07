@@ -1111,6 +1111,20 @@ export const upsertAdminQuoteDay = (
     AdminQuoteDetailV1ResponseSchema,
   );
 
+/** Puts one day back to its generated suggestion. */
+export const resetAdminQuoteDay = (
+  quoteId: string,
+  dayIndex: number,
+  expectedLockVersion: string,
+): Promise<AdminQuoteDetailV1Response> => {
+  const query = new URLSearchParams({ expectedLockVersion });
+  return getJson(
+    `${quoteIdPath(quoteId, `/days/${String(dayIndex)}`)}?${query.toString()}`,
+    AdminQuoteDetailV1ResponseSchema,
+    "DELETE",
+  );
+};
+
 export const resetAdminQuoteDays = (
   quoteId: string,
   expectedLockVersion: string,

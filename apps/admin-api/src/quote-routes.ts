@@ -406,6 +406,22 @@ export const registerAdminQuoteRoutes = (
   );
 
   remove(
+    "/api/admin/quotes/:quoteId/days/:dayIndex",
+    handle(async (request, response) => {
+      requireOrigin(request, options);
+      const quoteId = idParam(request, "quoteId");
+      const dayIndex = Number(request.params?.["dayIndex"]);
+      if (!Number.isSafeInteger(dayIndex) || dayIndex < 0) reject(400);
+      const query = parseBody(AdminQuoteDeleteLineQuerySchema, request.query);
+      const view = await operations.deleteDay(cookieOf(request), quoteId, {
+        expectedLockVersion: BigInt(query.expectedLockVersion),
+        dayIndex,
+      });
+      send(response, 200, quoteView(view));
+    }),
+  );
+
+  remove(
     "/api/admin/quotes/:quoteId/days",
     handle(async (request, response) => {
       requireOrigin(request, options);

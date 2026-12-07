@@ -72,18 +72,15 @@ function DayEditor({
     dirty.current = false;
     save(current, t.trim(), d.trim() === "" ? null : d.trim());
   };
+  const flushRef = useRef(flush);
+  flushRef.current = flush;
   const edit = (next: () => void): void => {
     next();
     dirty.current = true;
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = setTimeout(flush, DAY_AUTOSAVE_MS);
   };
-  useEffect(
-    () => () => {
-      if (timer.current !== null) clearTimeout(timer.current);
-    },
-    [],
-  );
+  useEffect(() => () => flushRef.current(), []);
 
   return (
     <li
@@ -195,7 +192,8 @@ export function ProposalDays({
     <div className="pe-form">
       <p className="pe-hint">
         O programa é gerado das datas das linhas. Edite o título e o texto de qualquer dia (grava
-        sozinho) e arraste os serviços para outro dia, ou use «Mover para outro dia».
+        sozinho) e mude um serviço de dia arrastando-o ou com «Mover…»: as datas desse serviço mudam
+        também.
       </p>
       {detail.days.length === 0 ? (
         <p className="pe-hint">Defina as datas da viagem para gerar o programa.</p>

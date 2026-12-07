@@ -159,6 +159,7 @@ test.describe("Gallery, programme and print (1440)", () => {
       lineId: "019b0301-0000-7000-8000-000000000102",
     });
     api.addImage({ caption: "Print do transfer" });
+    for (let n = 0; n < 8; n += 1) api.addImage({ caption: `Print ${String(n + 5)}` });
     await install(page, api);
     await page.goto(`${origin}/#/orcamentos/${QUOTE_ID}`);
     await page.getByRole("button", { name: /Imagens e prints/u }).click();
@@ -167,11 +168,11 @@ test.describe("Gallery, programme and print (1440)", () => {
     await shot(page, "qd-gallery");
     await page.getByRole("button", { name: "Ver imagem 2 em grande" }).click();
     await page.keyboard.press("ArrowRight");
-    await expect(page.getByRole("dialog", { name: "Imagem 3 de 4" })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Imagem 3 de 12" })).toBeVisible();
     await page.waitForTimeout(300);
     await shot(page, "qd-lightbox");
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog", { name: /Imagem 3 de 4/u })).toHaveCount(0);
+    await expect(page.getByRole("dialog", { name: /Imagem 3 de 12/u })).toHaveCount(0);
   });
 
   test("programme with every day editable", async ({ page }) => {

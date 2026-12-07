@@ -27,33 +27,45 @@ afterEach(() => {
 });
 
 describe("gallery: adding pictures", () => {
-  it("uploads a picture pasted with Ctrl+V and shows it in the gallery", async () => {
+  it("uploads a picture pasted with Ctrl+V, says so, and does not open the panel", async () => {
     const api = new MockQuoteApi();
     await openEditor(api);
     const accepted = fireEvent.paste(document, { clipboardData: clipboardWith([pngFile()]) });
     expect(accepted).toBe(false);
     await waitFor(() => expect(uploads(api)).toHaveLength(1));
-    expect(await screen.findByRole("button", { name: "Imagens e prints (1)" })).toBeInTheDocument();
+    const toggle = await screen.findByRole("button", { name: "Imagens e prints (1)" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("Imagem colada.")).toBeInTheDocument();
+    fireEvent.click(toggle);
     expect(await screen.findByText("Print de referência (interno)")).toBeInTheDocument();
   });
 
-  it("leaves a text paste alone, so the grid still creates lines from it", async () => {
+  it("leaves a paste with text alone, even when it also carries a picture", async () => {
     const api = new MockQuoteApi();
     await openEditor(api);
-    const prevented = !fireEvent.paste(document, { clipboardData: clipboardWith([], "a\tb") });
-    expect(prevented).toBe(false);
-    expect(uploads(api)).toHaveLength(0);
+    const onDocument = fireEvent.paste(document, {
+      clipboardData: clipboardWith([pngFile()], "a\tb"),
+    });
+    expect(onDocument).toBe(true);
+    const html = fireEvent.paste(document, {
+      clipboardData: {
+        ...(clipboardWith([pngFile()]) as object),
+        getData: (type: string) => (type === "text/html" ? "<img>" : ""),
+      },
+    });
+    expect(html).toBe(true);
     const row = screen.getByLabelText("Serviço da nova linha").closest("tr") as HTMLElement;
     fireEvent.paste(row, {
       clipboardData: {
+        ...(clipboardWith([pngFile()]) as object),
         getData: () =>
           "Hotel Vila Baleira\tMadeira Hotels\t400\t450\t520\nTransfer privado\tTransfers Exemplo\t30\t\t45",
-        items: [{ kind: "string", type: "text/plain" }],
       },
     });
     await waitFor(() =>
       expect(api.writes().filter((call) => call.path === `${quotePath}/lines`)).toHaveLength(2),
     );
+    expect(uploads(api)).toHaveLength(0);
   });
 
   it("uploads dropped files and ignores drags that carry no files", async () => {
@@ -104,48 +116,55 @@ describe("gallery: adding pictures", () => {
   });
 });
 
+const menu = async (n: number, item: string): Promise<void> => {
+  fireEvent.click(await screen.findByLabelText(`Mais ações: imagem ${String(n)}`));
+  fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+};
+
 describe("gallery: using pictures", () => {
-  it("marks a picture for the proposal, as cover and on a line", async () => {
+  it("marks a picture for the proposal and makes it the cover from the menu", async () => {
     const api = withImages(1);
     await openGallery(api);
     fireEvent.click(await screen.findByLabelText("Usar na proposta: imagem 1"));
     await waitFor(() => expect(api.images[0]?.["purpose"]).toBe("PROPOSAL"));
     expect(await screen.findByText("Na proposta")).toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText("Capa: imagem 1"));
+    await menu(1, "Usar como capa");
     await waitFor(() => expect(api.images[0]?.["isCover"]).toBe(true));
-    fireEvent.change(screen.getByLabelText("Associar imagem 1 a uma linha"), {
+    expect(await screen.findByText("Capa")).toBeInTheDocument();
+  });
+
+  it("edits the caption and the line in the large view", async () => {
+    const api = withImages(1, { purpose: "PROPOSAL" });
+    await openGallery(api);
+    await menu(1, "Legenda…");
+    const view = await screen.findByRole("dialog", { name: "Imagem 1 de 1" });
+    const field = within(view).getByLabelText("Legenda");
+    fireEvent.change(field, { target: { value: "Receção" } });
+    fireEvent.blur(field);
+    await waitFor(() => expect(api.images[0]?.["caption"]).toBe("Receção"));
+    fireEvent.change(within(view).getByLabelText("Linha"), {
       target: { value: "019b0301-0000-7000-8000-000000000102" },
     });
     await waitFor(() =>
       expect(api.images[0]?.["lineId"]).toBe("019b0301-0000-7000-8000-000000000102"),
     );
-    expect(
-      api.writes().filter((c) => c.method === "PATCH" && c.path.includes("/images/")),
-    ).toHaveLength(3);
-  });
-
-  it("saves a caption when focus leaves the field", async () => {
-    const api = withImages(1);
-    await openGallery(api);
-    const field = await screen.findByLabelText("Legenda de imagem 1");
-    fireEvent.change(field, { target: { value: "Receção" } });
-    fireEvent.blur(field);
-    await waitFor(() => expect(api.images[0]?.["caption"]).toBe("Receção"));
   });
 
   it("says a picture marked after sending stays for the next sent version", async () => {
     const api = withImages(1);
     api.quote["state"] = "SENT";
     await openGallery(api);
+    fireEvent.click(await screen.findByLabelText("Ver imagem 1 em grande"));
+    const view = await screen.findByRole("dialog", { name: "Imagem 1 de 1" });
     expect(screen.queryByText("Fica na próxima versão enviada.")).not.toBeInTheDocument();
-    fireEvent.click(await screen.findByLabelText("Usar na proposta: imagem 1"));
+    fireEvent.click(within(view).getByLabelText("Usar na proposta"));
     expect(await screen.findByText("Fica na próxima versão enviada.")).toBeInTheDocument();
   });
 
   it("deletes only after confirming", async () => {
     const api = withImages(2);
     await openGallery(api);
-    fireEvent.click(await screen.findByLabelText("Apagar imagem 1"));
+    await menu(1, "Apagar");
     const dialog = await screen.findByRole("dialog");
     expect(api.writes().some((c) => c.method === "DELETE")).toBe(false);
     fireEvent.click(within(dialog).getByRole("button", { name: "Apagar imagem" }));
@@ -156,20 +175,16 @@ describe("gallery: using pictures", () => {
     expect(await screen.findByRole("button", { name: "Imagens e prints (1)" })).toBeInTheDocument();
   });
 
-  it("reorders by dragging one picture onto another", async () => {
+  it("reorders by dragging a thumbnail onto another", async () => {
     const api = withImages(3);
     await openGallery(api);
-    const items = (await screen.findAllByLabelText(/^Legenda de imagem/u)).map(
-      (field) => field.closest("li") as HTMLElement,
-    );
-    const first = items[0] as HTMLElement;
-    const last = items[2] as HTMLElement;
+    const first = await screen.findByLabelText("Ver imagem 1 em grande");
+    const last = screen.getByLabelText("Ver imagem 3 em grande").closest("li") as HTMLElement;
     const data = { setData: vi.fn(), types: [] as string[] };
     fireEvent.dragStart(first, { dataTransfer: data });
     fireEvent.dragOver(last, { dataTransfer: data });
     fireEvent.drop(last, { dataTransfer: data });
     await waitFor(() => expect(api.images.map((image) => image["position"])).toEqual([2, 0, 1]));
-    expect(api.images.map((image) => image["id"]).slice(-1)).toHaveLength(1);
   });
 });
 
@@ -191,6 +206,31 @@ describe("gallery: large view", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: /Imagem 1 de 3/u })).toBeNull(),
     );
+  });
+
+  it("takes focus in, keeps Tab inside, ignores arrows on buttons and returns focus on close", async () => {
+    const api = withImages(3);
+    await openGallery(api);
+    const thumb = await screen.findByLabelText("Ver imagem 2 em grande");
+    thumb.focus();
+    fireEvent.click(thumb);
+    const view = await screen.findByRole("dialog", { name: "Imagem 2 de 3" });
+    expect(view).toHaveFocus();
+    const close = within(view).getByRole("button", { name: "Fechar" });
+    close.focus();
+    fireEvent.keyDown(close, { key: "ArrowRight" });
+    expect(screen.getByRole("dialog", { name: "Imagem 2 de 3" })).toBeInTheDocument();
+    const focusable = Array.from(
+      view.querySelectorAll<HTMLElement>("button:not([disabled]), input, select"),
+    );
+    focusable.at(-1)?.focus();
+    fireEvent.keyDown(focusable.at(-1) as HTMLElement, { key: "Tab" });
+    expect(focusable[0]).toHaveFocus();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: /Imagem 2 de 3/u })).toBeNull(),
+    );
+    expect(thumb).toHaveFocus();
   });
 });
 

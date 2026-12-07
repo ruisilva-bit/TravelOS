@@ -1,7 +1,7 @@
 import { Button, SectionNav, StateMessage } from "@travelos/design-system";
 import { useState } from "react";
 
-import { resetAdminQuoteDays, upsertAdminQuoteDay } from "./api.js";
+import { resetAdminQuoteDay, resetAdminQuoteDays, upsertAdminQuoteDay } from "./api.js";
 import { ProposalCover } from "./proposal-cover.js";
 import { ProposalDays } from "./proposal-days.js";
 import { ProposalIncluded } from "./proposal-excluded.js";
@@ -43,24 +43,6 @@ export function ProposalEditor({
   const [section, setSection] = useState<SectionId>("capa");
   const id = detail.quote.id;
 
-  /** Only the server can reset a day, and it resets all: reset, then put back the other edited days. */
-  const resetOneDay = async (dayIndex: number): Promise<void> => {
-    const before = detail.days;
-    const reset = await run((current) => resetAdminQuoteDays(id, current.quote.lockVersion));
-    if (reset === null) return;
-    for (const day of before) {
-      const suggested = reset.days.find((entry) => entry.dayIndex === day.dayIndex);
-      if (day.dayIndex === dayIndex || suggested === undefined) continue;
-      if (suggested.title === day.title && suggested.description === day.description) continue;
-      await run((current) =>
-        upsertAdminQuoteDay(id, day.dayIndex, {
-          expectedLockVersion: current.quote.lockVersion,
-          title: day.title,
-          description: day.description,
-        }),
-      );
-    }
-  };
   return (
     <div className="pe-layout">
       <div className="pe-edit">
@@ -111,7 +93,11 @@ export function ProposalEditor({
                 onReset={() =>
                   void run((current) => resetAdminQuoteDays(id, current.quote.lockVersion))
                 }
-                onResetDay={(day) => void resetOneDay(day.dayIndex)}
+                onResetDay={(day) =>
+                  void run((current) =>
+                    resetAdminQuoteDay(id, day.dayIndex, current.quote.lockVersion),
+                  )
+                }
                 onMoveLine={(line, from, to) =>
                   onPatchLine(line, moveLineToDay(line, from.date, to.date))
                 }

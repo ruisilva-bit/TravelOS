@@ -644,6 +644,11 @@ describe.sequential("quotes schema, functions and privileges (0004)", () => {
         `sales.reset_quote_days(${agency}::uuid, '${quoteId}'::uuid, ${await lockOf(quoteId)})`,
       ),
     ).toBe("NOT_DRAFT");
+    expect(
+      await callText(
+        `sales.delete_quote_day(${agency}::uuid, '${quoteId}'::uuid, ${await lockOf(quoteId)}, 0)`,
+      ),
+    ).toBe("NOT_DRAFT");
   });
 
   it("expires SENT quotes past their validity through the worker function", async () => {

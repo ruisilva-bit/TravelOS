@@ -502,6 +502,12 @@ export interface StaffQuoteOperations {
       readonly day: unknown;
     },
   ): Promise<QuoteView>;
+  /** Puts one day back to its generated suggestion. */
+  deleteDay(
+    cookieHeader: unknown,
+    quoteId: OpaqueId,
+    input: { readonly expectedLockVersion: bigint; readonly dayIndex: number },
+  ): Promise<QuoteView>;
   resetDays(
     cookieHeader: unknown,
     quoteId: OpaqueId,
@@ -1386,6 +1392,26 @@ export const createStaffQuoteOperations = (
           { dayIndex: input.dayIndex, title: day.title, description: day.description },
           authorization,
         ),
+      );
+      return viewOf(
+        (await repository.readAggregate(agencyId, key, authorization)) ?? aggregate,
+        isoDay(nowMs(dependencies)),
+      );
+    },
+
+    async deleteDay(cookieHeader, quoteId, input) {
+      const key = requireId(quoteId, "Quote");
+      const expected = requireLockVersion(input.expectedLockVersion);
+      if (!Number.isSafeInteger(input.dayIndex) || input.dayIndex < 0)
+        invalid("Day index is invalid");
+      const { agencyId, authorization, aggregate } = await loadAggregate(
+        dependencies,
+        cookieHeader,
+        key,
+        QUOTE_PERMISSION_REQUIREMENTS.EDIT,
+      );
+      assertQuoteWriteOutcome(
+        await repository.deleteDay(agencyId, key, expected, input.dayIndex, authorization),
       );
       return viewOf(
         (await repository.readAggregate(agencyId, key, authorization)) ?? aggregate,

@@ -356,3 +356,14 @@
 .pe-day__chips li > button {
   white-space: nowrap;
 }
+
+.pg-add {
+  display: flex;
+  align-items: end;
+  gap: var(--space-2);
+}
+
+.pg-add > :first-child {
+  flex: 1;
+  min-width: 0;
+}

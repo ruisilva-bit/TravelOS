@@ -52,6 +52,7 @@ export function useQuoteImages(quoteId: string, onAuthenticationRequired: () => 
   const ref = useRef<readonly QuoteImage[]>([]);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const counter = useRef(0);
+  const inflight = useRef(0);
 
   const commit = useCallback((next: readonly QuoteImage[]): void => {
     ref.current = next;
@@ -89,7 +90,7 @@ export function useQuoteImages(quoteId: string, onAuthenticationRequired: () => 
     (files: readonly (Blob & { name?: string })[]): void => {
       setError(null);
       const problems: string[] = [];
-      let room = IMAGE_MAX_COUNT - ref.current.length;
+      let room = IMAGE_MAX_COUNT - ref.current.length - inflight.current;
       for (const file of files) {
         const problem = fileProblem(file);
         const name = file.name === undefined || file.name === "" ? "Imagem colada" : file.name;
@@ -102,15 +103,18 @@ export function useQuoteImages(quoteId: string, onAuthenticationRequired: () => 
           break;
         }
         room -= 1;
+        inflight.current += 1;
         counter.current += 1;
         const key = counter.current;
         setUploads((list) => [...list, { key, name, status: "uploading" }]);
         void serial(async () => {
           try {
             const created = await uploadAdminQuoteImage(quoteId, file);
+            inflight.current -= 1;
             commit([...ref.current, created]);
             setUploads((list) => list.filter((item) => item.key !== key));
           } catch (failure) {
+            inflight.current = Math.max(0, inflight.current - 1);
             const message = uploadMessage(failure, name);
             setUploads((list) =>
               list.map((item) =>

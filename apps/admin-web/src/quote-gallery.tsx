@@ -39,41 +39,55 @@ export function QuoteGallery({
   const [deleting, setDeleting] = useState<QuoteImage | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [fileDrag, setFileDrag] = useState(false);
+  const [status, setStatus] = useState("");
   const picker = useRef<HTMLInputElement>(null);
   const uploadRef = useRef(upload);
   uploadRef.current = upload;
 
   useLayoutEffect(() => {
     const onPaste = (event: ClipboardEvent): void => {
-      const files = imageFilesOf(event.clipboardData);
+      const data = event.clipboardData;
+      const files = imageFilesOf(data);
       if (files.length === 0) return;
+      // Text on the clipboard (a copied cell, a copied web picture with its markup): the normal paste wins.
+      const text = `${data?.getData("text/plain") ?? ""}${data?.getData("text/html") ?? ""}`;
+      if (text.trim() !== "") return;
       event.preventDefault();
-      setOpen(true);
+      setStatus(files.length === 1 ? "Imagem colada." : `${String(files.length)} imagens coladas.`);
       uploadRef.current(files);
     };
     const hasFiles = (event: DragEvent): boolean =>
       Array.from(event.dataTransfer?.types ?? []).includes("Files");
+    let depth = 0;
+    const onEnter = (event: DragEvent): void => {
+      if (hasFiles(event)) depth += 1;
+    };
     const onOver = (event: DragEvent): void => {
       if (!hasFiles(event)) return;
       event.preventDefault();
       setFileDrag(true);
     };
     const onLeave = (event: DragEvent): void => {
-      if (event.relatedTarget === null) setFileDrag(false);
+      if (!hasFiles(event)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0 || event.relatedTarget === null) setFileDrag(false);
     };
     const onDrop = (event: DragEvent): void => {
       if (!hasFiles(event)) return;
       event.preventDefault();
+      depth = 0;
       setFileDrag(false);
       setOpen(true);
       uploadRef.current(Array.from(event.dataTransfer?.files ?? []));
     };
     document.addEventListener("paste", onPaste);
+    document.addEventListener("dragenter", onEnter);
     document.addEventListener("dragover", onOver);
     document.addEventListener("dragleave", onLeave);
     document.addEventListener("drop", onDrop);
     return () => {
       document.removeEventListener("paste", onPaste);
+      document.removeEventListener("dragenter", onEnter);
       document.removeEventListener("dragover", onOver);
       document.removeEventListener("dragleave", onLeave);
       document.removeEventListener("drop", onDrop);
@@ -102,6 +116,32 @@ export function QuoteGallery({
         {`Imagens e prints (${String(images.length)})`}
       </button>
       {fileDrag ? <div className="qg-drop">Largue as imagens aqui</div> : null}
+      <p className="qg-status" role="status" aria-live="polite">
+        {status}
+      </p>
+      {error === null ? null : (
+        <p className="qg-error" role="alert">
+          {error}
+        </p>
+      )}
+      {uploads.length > 0 ? (
+        <ul className="qg-uploads" aria-label="Envios em curso">
+          {uploads.map((item) => (
+            <li key={item.key} className={item.status === "failed" ? "qg-upload--failed" : ""}>
+              {item.status === "uploading" ? (
+                <span role="status">{`A enviar ${item.name}…`}</span>
+              ) : (
+                <span role="alert">{item.message}</span>
+              )}
+              {item.status === "failed" ? (
+                <Button variant="ghost" onClick={() => gallery.dismissUpload(item.key)}>
+                  Fechar
+                </Button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {open ? (
         <div className="qg-panel">
           <div className="qg-toolbar">
@@ -124,29 +164,6 @@ export function QuoteGallery({
               «Usar na proposta».
             </p>
           </div>
-          {error === null ? null : (
-            <p className="qg-error" role="alert">
-              {error}
-            </p>
-          )}
-          {uploads.length > 0 ? (
-            <ul className="qg-uploads" aria-label="Envios em curso">
-              {uploads.map((item) => (
-                <li key={item.key} className={item.status === "failed" ? "qg-upload--failed" : ""}>
-                  {item.status === "uploading" ? (
-                    <span role="status">{`A enviar ${item.name}…`}</span>
-                  ) : (
-                    <span role="alert">{item.message}</span>
-                  )}
-                  {item.status === "failed" ? (
-                    <Button variant="ghost" onClick={() => gallery.dismissUpload(item.key)}>
-                      Fechar
-                    </Button>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          ) : null}
           {images.length === 0 && uploads.length === 0 ? (
             <p className="pe-hint">Ainda não há imagens neste orçamento.</p>
           ) : (
@@ -157,8 +174,6 @@ export function QuoteGallery({
                   quoteId={quoteId}
                   image={image}
                   index={index}
-                  lines={detail.lines}
-                  sent={sent}
                   dragging={dragId === image.id}
                   onOpen={() => setViewing(index)}
                   onPatch={(change) => void gallery.patch(image.id, change)}
@@ -179,10 +194,13 @@ export function QuoteGallery({
         <GalleryLightbox
           quoteId={quoteId}
           images={images}
+          lines={detail.lines}
+          sent={sent}
           index={viewing}
           paused={deleting !== null}
           onIndex={setViewing}
           onClose={() => setViewing(null)}
+          onPatch={(id, change) => void gallery.patch(id, change)}
           onAskDelete={setDeleting}
         />
       )}

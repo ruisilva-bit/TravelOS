@@ -13,8 +13,8 @@ body{background:#fff;font-size:10.5pt;line-height:1.45;-webkit-print-color-adjus
 .hero img{display:block;max-width:100%}
 .hero .in{padding:2.4rem 1.2rem 1.6rem}
 .facts{margin:.8rem 0 0;box-shadow:none;break-inside:avoid}
-section.sec{padding-top:1.2rem;break-before:page;break-inside:auto}
-section.sec#resumo{break-before:auto}
+section.sec{padding-top:1.2rem;break-before:auto;break-inside:auto}
+section#programa,section#informacoes{break-before:page}
 .sec-head{break-after:avoid}
 .card,.total,.timeline li,.flight,.stay,.svc .card,.opt,.inex>div,.cond,.gal figure{break-inside:avoid;box-shadow:none}
 .stay .ph,.svc img,.gal img{max-width:100%;max-height:9cm}

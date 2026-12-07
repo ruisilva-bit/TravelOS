@@ -99,6 +99,7 @@ const makeOperations = (): { [Key in keyof StaffQuoteOperations]: ReturnType<typ
   applyTargetMargin: vi.fn(),
   upsertDay: vi.fn(),
   resetDays: vi.fn(),
+  deleteDay: vi.fn(),
   setRounding: vi.fn(),
   shiftDates: vi.fn(),
   sendQuote: vi.fn(),
@@ -208,6 +209,7 @@ describe("Admin Quote routes", () => {
     expect([...harness.handlers.keys()].filter((key) => key.includes("quote")).toSorted()).toEqual(
       [
         "DELETE /api/admin/quotes/:quoteId/days",
+        "DELETE /api/admin/quotes/:quoteId/days/:dayIndex",
         "DELETE /api/admin/quotes/:quoteId/lines/:lineId",
         "GET /api/admin/leads/:leadId/quotes",
         "GET /api/admin/quotes",
@@ -468,6 +470,32 @@ describe("Admin Quote routes", () => {
       });
       expect(response.statusCode).toBe(409);
       expect(response.body).toEqual({ error: "NOT_DRAFT" });
+    });
+
+    it("resets one day with the lock version, and refuses a missing one or a bad index", async () => {
+      const { operations, harness } = withOperations();
+      const route = "DELETE /api/admin/quotes/:quoteId/days/:dayIndex";
+      expect((await harness.invoke(route, { params: { quoteId, dayIndex: "2" } })).statusCode).toBe(
+        400,
+      );
+      expect(
+        (
+          await harness.invoke(route, {
+            params: { quoteId, dayIndex: "-1" },
+            query: { expectedLockVersion: "4" },
+          })
+        ).statusCode,
+      ).toBe(400);
+      operations.deleteDay.mockResolvedValue(quoteView());
+      const ok = await harness.invoke(route, {
+        params: { quoteId, dayIndex: "2" },
+        query: { expectedLockVersion: "4" },
+      });
+      expect(ok.statusCode).toBe(200);
+      expect(operations.deleteDay).toHaveBeenCalledWith("session=opaque", asOpaqueId(quoteId), {
+        expectedLockVersion: 4n,
+        dayIndex: 2,
+      });
     });
 
     it("requires expectedLockVersion on line deletion", async () => {

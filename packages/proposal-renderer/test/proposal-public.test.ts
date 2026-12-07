@@ -207,12 +207,15 @@ describe("print stylesheet", () => {
     return start < 0 ? "" : style.slice(start);
   };
 
-  it("is an A4 document: no chrome, a page break per section, pictures that fit", () => {
+  it("is an A4 document: no chrome, page breaks only before Programa and Informações, pictures that fit", () => {
     const html = renderProposalPage(view({ state: "SENT" }));
     const css = printBlock(html);
     expect(css).toContain("@page{size:A4;");
     expect(css).toMatch(/\.top,[^{]*\.accept form[^{]*\{display:none!important\}/u);
-    expect(css).toContain("section.sec{padding-top:1.2rem;break-before:page");
+    expect(css).toContain("section.sec{padding-top:1.2rem;break-before:auto");
+    expect(css).toContain("section#programa,section#informacoes{break-before:page}");
+    expect(css).not.toMatch(/section\.sec\{[^}]*break-before:page/u);
+    expect(css).toMatch(/\.card,[^{]*\.timeline li[^{]*\{break-inside:avoid/u);
     expect(css).toContain("max-height:9cm");
     expect(css).not.toContain("http");
   });

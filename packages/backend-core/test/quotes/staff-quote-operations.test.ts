@@ -603,6 +603,18 @@ describe("line automations", () => {
     ).rejects.toBeInstanceOf(InputValidationError);
   });
 
+  it("resets one day, and maps a stale lock or a non-draft quote to the public conflicts", async () => {
+    const ok = makeOperations();
+    await ok.operations.deleteDay(cookie, quoteId, { expectedLockVersion: 3n, dayIndex: 1 });
+    await expect(
+      ok.operations.deleteDay(cookie, quoteId, { expectedLockVersion: 3n, dayIndex: -1 }),
+    ).rejects.toBeInstanceOf(InputValidationError);
+    const stale = makeOperations({ deleteDay: vi.fn(async () => "STALE") });
+    await expect(
+      stale.operations.deleteDay(cookie, quoteId, { expectedLockVersion: 1n, dayIndex: 0 }),
+    ).rejects.toMatchObject({ code: "OPTIMISTIC_CONFLICT" });
+  });
+
   it("maps a stale or non-draft shift to the public conflicts", async () => {
     const { operations } = makeOperations({ shiftDates: vi.fn(async () => "STALE") });
     await expect(

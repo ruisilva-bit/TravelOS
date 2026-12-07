@@ -407,6 +407,11 @@ export class MockQuoteApi {
       });
       return [200, this.bump()];
     }
+    const oneDay = new RegExp(`^${quotePath}/days/(\\d+)$`, "u").exec(path);
+    if (method === "DELETE" && oneDay !== null) {
+      this.dayOverrides.delete(Number(oneDay[1]));
+      return [200, this.bump()];
+    }
     if (method === "DELETE" && path === `${quotePath}/days`) {
       this.dayOverrides.clear();
       return [200, this.bump()];

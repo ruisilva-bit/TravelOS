@@ -1,4 +1,5 @@
 import { Button, Select } from "@travelos/design-system";
+import { useState } from "react";
 
 import { useImageBlobUrl } from "./quote-image-blob.js";
 import type { QuoteImage } from "./use-quote-images.js";
@@ -54,7 +55,9 @@ export function ProposalGalleryPicker({
   readonly onRemove: (image: QuoteImage) => void;
 }) {
   const chosen = new Set(selected.map((image) => image.id));
+  const [choice, setChoice] = useState("");
   const options = gallery.filter((image) => image.purpose === "PROPOSAL" && !chosen.has(image.id));
+  const picked = options.find((entry) => entry.id === choice);
   return (
     <div className="pg">
       {selected.length > 0 ? (
@@ -71,25 +74,35 @@ export function ProposalGalleryPicker({
         </ul>
       ) : null}
       {disabled ? null : (
-        <Select
-          label={`${label} (da galeria)`}
-          value=""
-          onChange={(event) => {
-            const image = options.find((entry) => entry.id === event.target.value);
-            if (image !== undefined) onPick(image);
-          }}
-        >
-          <option value="">
-            {options.length === 0
-              ? "Sem imagens marcadas «Usar na proposta»"
-              : "Escolher da galeria…"}
-          </option>
-          {options.map((image) => (
-            <option key={image.id} value={image.id}>
-              {image.caption ?? `Imagem ${String(gallery.indexOf(image) + 1)}`}
+        <div className="pg-add">
+          <Select
+            label={`${label} (da galeria)`}
+            value={choice}
+            onChange={(event) => setChoice(event.target.value)}
+          >
+            <option value="">
+              {options.length === 0
+                ? "Sem imagens marcadas «Usar na proposta»"
+                : "Escolher da galeria…"}
             </option>
-          ))}
-        </Select>
+            {options.map((image) => (
+              <option key={image.id} value={image.id}>
+                {image.caption ?? `Imagem ${String(gallery.indexOf(image) + 1)}`}
+              </option>
+            ))}
+          </Select>
+          <Button
+            disabled={picked === undefined}
+            aria-label={`Usar imagem escolhida: ${label}`}
+            onClick={() => {
+              if (picked === undefined) return;
+              setChoice("");
+              onPick(picked);
+            }}
+          >
+            Usar
+          </Button>
+        </div>
       )}
     </div>
   );
