@@ -14,6 +14,7 @@ import {
   createStaffRequestFormOperations,
   createStaffInvitationOperations,
   createCommonsImageSource,
+  createCommonsPacer,
   createStaffPlaceOperations,
   type TripSnapshotV1,
 } from "@travelos/backend-core";
@@ -221,6 +222,7 @@ const createAdminAuthOptions = async (
     // Hotel and place lookups (OpenStreetMap, Wikimedia Commons): no database, staff permission checked first.
     const placeHttp = createFetchPlaceHttpClient();
     const placeUserAgent = placeLookupUserAgent();
+    const commonsPace = createCommonsPacer(placeLookupClock);
     const placeOperations = createStaffPlaceOperations({
       authorizationRepository: staffAccessRepository,
       sessionResolver,
@@ -228,12 +230,14 @@ const createAdminAuthOptions = async (
       clock: placeLookupClock,
       http: placeHttp,
       userAgent: placeUserAgent,
+      commonsPace,
     });
     // The Commons import (quote pictures) uses the same client and pacing rules as the picture search.
     const commonsImageSource = createCommonsImageSource({
       http: placeHttp,
       userAgent: placeUserAgent,
       clock: placeLookupClock,
+      commonsPace,
     });
     const publicQuoteOperations = createPostgresPublicQuoteOperations(
       persistence,

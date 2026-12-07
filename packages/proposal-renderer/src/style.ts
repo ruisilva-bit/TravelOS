@@ -35,6 +35,8 @@ p{margin:0}a{color:inherit}
 @media(min-width:48rem){.brand{max-width:none}.facts{grid-template-columns:repeat(4,1fr);margin-inline:1.5rem}}
 section.sec{padding:3.2rem 0 0}
 .sec-head{margin-bottom:1.3rem}
+.cred{list-style:none;margin:0;padding:0;display:grid;gap:.35rem;font-size:.88rem;color:var(--mute)}
+.cred a{color:var(--ink3)}
 .sec-head h2{font-size:clamp(1.6rem,5vw,2.3rem);margin-top:.35rem}
 .card{background:var(--paper);border:1px solid var(--line);border-radius:var(--r);padding:1.3rem;box-shadow:0 10px 30px -22px rgba(14,28,47,.45)}
 .price{display:grid;gap:1rem}

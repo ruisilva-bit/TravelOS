@@ -4,7 +4,7 @@ import type { FormEvent } from "react";
 
 import type { AdminPlacePhotoV1 } from "@travelos/contracts/admin";
 
-import { importAdminCommonsImage, searchAdminPlacePhotos } from "../api.js";
+import { importAdminCommonsImage, placePhotoThumbPath, searchAdminPlacePhotos } from "../api.js";
 import { isAuthenticationRequired } from "../crm-shared.js";
 import {
   MIN_QUERY_LENGTH,
@@ -172,7 +172,11 @@ export function CommonsPhotosDialog({
                       checked={picked.includes(photo.fileTitle)}
                       onChange={() => toggle(photo.fileTitle)}
                     />
-                    <img src={photo.thumbUrl} alt={photo.fileTitle} loading="lazy" />
+                    <img
+                      src={placePhotoThumbPath(photo.fileTitle)}
+                      alt={photo.fileTitle}
+                      loading="lazy"
+                    />
                     <span className="pl-photo__credit">
                       {photo.author ?? "Autor desconhecido"} · {photo.licence}
                     </span>

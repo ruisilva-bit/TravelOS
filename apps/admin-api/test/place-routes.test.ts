@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  CommonsImportRefusedError,
   PlaceLookupUnavailableError,
   StaffAuthorizationError,
   type StaffPlaceOperations,
@@ -164,5 +165,48 @@ describe("place search routes", () => {
     const failed = await down.invoke("/api/admin/places/photos", { q: "Castelo" });
     expect(failed.statusCode).toBe(502);
     expect(failed.body).toEqual({ error: "LOOKUP_UNAVAILABLE" });
+  });
+});
+
+describe("photo thumbnail route", () => {
+  it("streams the checked bytes with a private one-day cache header", async () => {
+    const bytes = Uint8Array.from([137, 80, 78, 71]);
+    const readPhotoThumb = vi.fn(async () => ({ bytes, mime: "image/png" as const }));
+    const { invoke } = harness({ readPhotoThumb });
+    const response = await invoke("/api/admin/places/photos/thumb", {
+      fileTitle: "File:Castelo.jpg",
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/png");
+    expect(response.headers.get("cache-control")).toBe("private, max-age=86400");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(readPhotoThumb).toHaveBeenCalledWith(expect.anything(), {
+      fileTitle: "File:Castelo.jpg",
+    });
+  });
+
+  it("answers 404 for a title that is not free, 502 without upstream text, 400 for a bad query", async () => {
+    const refused = harness({
+      readPhotoThumb: vi.fn(async () => {
+        throw new CommonsImportRefusedError();
+      }),
+    });
+    expect(
+      (await refused.invoke("/api/admin/places/photos/thumb", { fileTitle: "File:X.jpg" }))
+        .statusCode,
+    ).toBe(404);
+    const down = harness({
+      readPhotoThumb: vi.fn(async () => {
+        throw new PlaceLookupUnavailableError();
+      }),
+    });
+    const unavailable = await down.invoke("/api/admin/places/photos/thumb", {
+      fileTitle: "File:X.jpg",
+    });
+    expect(unavailable.statusCode).toBe(502);
+    expect(unavailable.body).toEqual({ error: "LOOKUP_UNAVAILABLE" });
+    expect(
+      (await down.invoke("/api/admin/places/photos/thumb", { fileTitle: "x" })).statusCode,
+    ).toBe(400);
   });
 });

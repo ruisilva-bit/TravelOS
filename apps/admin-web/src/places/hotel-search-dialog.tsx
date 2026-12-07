@@ -226,6 +226,7 @@ export function HotelSearchDialog({
             })}
           </ul>
         )}
+        <p className="pl-attribution">© colaboradores do OpenStreetMap</p>
         {catalogMode || chosen === null ? null : (
           <Button
             loading={busy}

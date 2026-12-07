@@ -42,6 +42,10 @@ export const AdminPlacePhotoSearchV1QuerySchema = z
   .object({ q: z.string().trim().min(3).max(120) })
   .strict();
 
+export const AdminPlacePhotoThumbV1QuerySchema = z
+  .object({ fileTitle: COMMONS_FILE_TITLE })
+  .strict();
+
 export const AdminPlacePhotoV1Schema = z
   .object({
     fileTitle: COMMONS_FILE_TITLE,

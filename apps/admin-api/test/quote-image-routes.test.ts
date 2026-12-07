@@ -210,6 +210,11 @@ describe("staff quote image routes", () => {
     expect(
       isQuoteImageContentPath(`/api/admin/quotes/${quoteId}/images/${imageId}/content/x`),
     ).toBe(false);
+    // The place-photo thumbnail route is the only other cached admin response.
+    expect(isQuoteImageContentPath("/api/admin/places/photos/thumb?fileTitle=File%3AX.jpg")).toBe(
+      true,
+    );
+    expect(isQuoteImageContentPath("/api/admin/places/photos")).toBe(false);
   });
 });
 

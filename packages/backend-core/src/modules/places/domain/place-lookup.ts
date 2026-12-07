@@ -176,6 +176,22 @@ const cityOf = (address: Record<string, unknown>): string | null =>
   text(address["village"], 120) ??
   text(address["municipality"], 120);
 
+const within = (value: string | null, maximum: number): boolean =>
+  value === null || value.length <= maximum;
+
+/** The last check of a place before it leaves the domain: one odd record is dropped, never passed on. */
+const validPlaceOrNull = (place: PlaceHit): PlaceHit | null =>
+  place.name.length >= 1 &&
+  place.name.length <= 200 &&
+  place.category.length <= 120 &&
+  within(place.address, 300) &&
+  within(place.city, 120) &&
+  within(place.website, 1000) &&
+  place.mapUrl.length <= 1000 &&
+  (place.stars === null || (Number.isInteger(place.stars) && place.stars >= 1 && place.stars <= 7))
+    ? place
+    : null;
+
 /** One Nominatim result as a place, or null when it has no name or no usable coordinates. */
 export const placeFromNominatim = (raw: unknown): PlaceHit | null => {
   if (!isNonEmptyObject(raw)) return null;
@@ -203,10 +219,10 @@ export const placeFromNominatim = (raw: unknown): PlaceHit | null => {
       : null;
   const osmId = `${osmType}/${idText}`;
 
-  return {
+  return validPlaceOrNull({
     osmId,
     name,
-    category: `${String(raw["class"] ?? "")}=${String(raw["type"] ?? "")}`,
+    category: `${String(raw["class"] ?? "")}=${String(raw["type"] ?? "")}`.slice(0, 120),
     stars: starsValue,
     address: formattedAddress(address),
     city: cityOf(address),
@@ -215,7 +231,7 @@ export const placeFromNominatim = (raw: unknown): PlaceHit | null => {
     lon,
     website: httpsUrlOrNull(extratags["website"] ?? extratags["contact:website"]),
     mapUrl: `https://www.openstreetmap.org/${osmId}`,
-  };
+  });
 };
 
 /** Nominatim answer to places. kind=hotel keeps only lodging; the list is capped at 8. */
@@ -235,6 +251,9 @@ export const placesFromNominatim = (raw: unknown, kind: PlaceKind, limit: number
   return places;
 };
 
+const isPlausibleFileTitle = (title: string): boolean =>
+  title.length >= 6 && title.length <= 240 && title === title.trim() && !hasControlCharacter(title);
+
 interface CommonsPage {
   readonly index: number;
   readonly title: string;
@@ -250,6 +269,8 @@ export const commonsPagesFrom = (raw: unknown): CommonsPage[] => {
   const result: CommonsPage[] = [];
   for (const page of pages) {
     if (!isNonEmptyObject(page) || typeof page["title"] !== "string") continue;
+    // A title the strict contract could not carry (too long or padded) drops the file, not the whole search.
+    if (!isPlausibleFileTitle(page["title"])) continue;
     const imageinfo = Array.isArray(page["imageinfo"]) ? page["imageinfo"][0] : undefined;
     if (!isNonEmptyObject(imageinfo)) continue;
     const metadata = isNonEmptyObject(imageinfo["extmetadata"]) ? imageinfo["extmetadata"] : {};
@@ -303,7 +324,7 @@ export const photoFromCommons = (page: CommonsPage): PlacePhoto | null => {
   const height = page.info["height"];
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height)) return null;
   if ((width as number) < 1 || (height as number) < 1) return null;
-  return {
+  return validPhotoOrNull({
     fileTitle: page.title,
     thumbUrl,
     fullUrl,
@@ -314,8 +335,20 @@ export const photoFromCommons = (page: CommonsPage): PlacePhoto | null => {
     licence: attribution.licence,
     licenceUrl: attribution.licenceUrl,
     sourceUrl: attribution.sourceUrl,
-  };
+  });
 };
+
+const validPhotoOrNull = (photo: PlacePhoto): PlacePhoto | null =>
+  isPlausibleFileTitle(photo.fileTitle) &&
+  photo.licence.length >= 1 &&
+  photo.licence.length <= 80 &&
+  within(photo.author, 200) &&
+  photo.thumbUrl.length <= 1000 &&
+  photo.fullUrl.length <= 1000 &&
+  within(photo.licenceUrl, 1000) &&
+  within(photo.sourceUrl, 1000)
+    ? photo
+    : null;
 
 export const photosFromCommons = (raw: unknown, limit: number): PlacePhoto[] =>
   commonsPagesFrom(raw)

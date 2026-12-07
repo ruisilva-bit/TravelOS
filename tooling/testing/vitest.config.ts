@@ -49,15 +49,33 @@ export default defineConfig({
     ],
   },
   test: {
-    environment: "node",
-    include: [
-      "apps/**/test/**/*.test.{ts,tsx}",
-      "packages/**/test/**/*.test.{ts,tsx}",
-      "tests/supabase/functions/**/*.test.ts",
-    ],
     exclude: ["**/dist/**", "**/node_modules/**"],
-    setupFiles: ["apps/admin-web/test/setup-async-timeout.ts"],
     restoreMocks: true,
     testTimeout: 10_000,
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "node",
+          environment: "node",
+          include: [
+            "apps/**/test/**/*.test.{ts,tsx}",
+            "packages/**/test/**/*.test.{ts,tsx}",
+            "tests/supabase/functions/**/*.test.ts",
+          ],
+          exclude: ["**/dist/**", "**/node_modules/**", "apps/admin-web/**"],
+        },
+      },
+      {
+        // admin-web has its own project: its React tests wait for renders with a longer Testing Library limit.
+        extends: true,
+        test: {
+          name: "admin-web",
+          environment: "node",
+          include: ["apps/admin-web/test/**/*.test.{ts,tsx}"],
+          setupFiles: ["apps/admin-web/test/setup-async-timeout.ts"],
+        },
+      },
+    ],
   },
 });

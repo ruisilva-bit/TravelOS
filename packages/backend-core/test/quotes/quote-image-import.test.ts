@@ -218,9 +218,22 @@ describe("importing a Commons picture", () => {
     expect(files.store.put).not.toHaveBeenCalled();
   });
 
-  it("refuses bytes that are not the declared image type (magic bytes)", async () => {
+  it("takes the stored type from the downloaded bytes, not from the declared one", async () => {
+    // A thumbnail of a JPEG or WebP original can come back as a PNG: the bytes decide.
     const jpegDeclared = { ...file, mime: "image/jpeg" as const };
-    const { operations, memory } = build({ commons: { resolve: async () => jpegDeclared } });
+    const { operations } = build({ commons: { resolve: async () => jpegDeclared } });
+    const record = await operations.importFromCommons(
+      "cookie",
+      asOpaqueId(quoteId),
+      "File:Castelo.png",
+    );
+    expect(record?.mime).toBe("image/png");
+  });
+
+  it("refuses bytes that are not a supported picture (magic bytes), and stores nothing", async () => {
+    const { operations, memory } = build({
+      commons: { download: async () => new TextEncoder().encode("<html>not a picture</html>") },
+    });
     await expect(
       operations.importFromCommons("cookie", asOpaqueId(quoteId), "File:Castelo.png"),
     ).rejects.toBeInstanceOf(QuoteImageRejectedError);

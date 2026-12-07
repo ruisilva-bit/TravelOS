@@ -8,6 +8,7 @@ import {
   type StaffAuthorizationDependencies,
 } from "../../trip-operations/application/staff-trip-operations.js";
 import { QUOTE_PERMISSION_REQUIREMENTS } from "../../quotes/application/staff-quote-operations.js";
+import { sniffQuoteImageMime } from "../../quotes/domain/quote-image.js";
 import {
   PHOTO_SEARCH_LIMIT,
   PLACE_SEARCH_LIMIT,
@@ -15,7 +16,9 @@ import {
   commonsImageFileFrom,
   isAllowedPhotoHost,
   isNonEmptyObject,
+  normalizeCommonsFileTitle,
   normalizePlaceQuery,
+  CommonsImportRefusedError,
   parsePlaceKind,
   photosFromCommons,
   placeQueryKey,
@@ -41,6 +44,16 @@ export const COMMONS_MIN_INTERVAL_MS = 200;
 export const PLACE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 export const PLACE_CACHE_MAX_ENTRIES = 500;
 export const PLACE_LOOKUP_TIMEOUT_MS = 8_000;
+export const PHOTO_THUMB_WIDTH = 640;
+/** A 640 px thumbnail is far below this; anything larger is refused while it streams. */
+export const PHOTO_THUMB_MAX_BYTES = 1024 * 1024;
+export const PHOTO_THUMB_CACHE_MAX_ENTRIES = 200;
+
+/** A picture the staff browser may show: bytes already checked, served from this server. */
+export interface PhotoThumb {
+  readonly bytes: Uint8Array;
+  readonly mime: "image/jpeg" | "image/png" | "image/webp";
+}
 
 /** The only outbound call the lookups make: a GET that returns parsed JSON. Implemented with fetch in admin-api. */
 export interface PlaceHttpClient {
@@ -62,6 +75,8 @@ export interface StaffPlaceOperationsDependencies extends StaffAuthorizationDepe
   readonly clock: PlaceLookupClock;
   readonly cacheTtlMs?: number;
   readonly cacheMaxEntries?: number;
+  /** One pacer for every request to commons.wikimedia.org / upload.wikimedia.org (see createCommonsPacer). */
+  readonly commonsPace?: () => Promise<void>;
 }
 
 export interface StaffPlaceOperations {
@@ -73,6 +88,14 @@ export interface StaffPlaceOperations {
     cookieHeader: unknown,
     input: { readonly q: unknown },
   ): Promise<readonly PlacePhoto[]>;
+  /**
+   * The thumbnail of a free Commons file, fetched here so the browser never calls a third party. Throws
+   * CommonsImportRefusedError for an unknown or not free title.
+   */
+  readPhotoThumb(
+    cookieHeader: unknown,
+    input: { readonly fileTitle: unknown },
+  ): Promise<PhotoThumb>;
 }
 
 /** Serial pacing: each call reserves the next slot before it waits, so concurrent callers queue in order. */
@@ -85,6 +108,10 @@ const createPacer = (minIntervalMs: number, clock: PlaceLookupClock): (() => Pro
     if (wait > 0) await clock.sleep(wait);
   };
 };
+
+/** The one pacer shared by the Commons search, the import and the thumbnails (they hit the same servers). */
+export const createCommonsPacer = (clock: PlaceLookupClock): (() => Promise<void>) =>
+  createPacer(COMMONS_MIN_INTERVAL_MS, clock);
 
 const createCache = <T>(ttlMs: number, maxEntries: number, clock: PlaceLookupClock) => {
   const entries = new Map<string, { readonly value: T; readonly expiresAt: number }>();
@@ -116,13 +143,14 @@ const buildUrl = (origin: string, path: string, params: Readonly<Record<string, 
     .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
     .join("&")}`;
 
-/** The Commons import source with the same pacing as the picture search (one clock for the process). */
+/** The Commons import source; pass the same `commonsPace` as the search so they share one rhythm. */
 export const createCommonsImageSource = (dependencies: {
   readonly http: PlaceHttpClient;
   readonly userAgent: string;
   readonly clock: PlaceLookupClock;
+  readonly commonsPace?: () => Promise<void>;
 }): CommonsImageSource => {
-  const pace = createPacer(COMMONS_MIN_INTERVAL_MS, dependencies.clock);
+  const pace = dependencies.commonsPace ?? createCommonsPacer(dependencies.clock);
   return {
     async resolve(fileTitle) {
       const url = buildUrl(COMMONS_ORIGIN, "/w/api.php", {
@@ -165,11 +193,12 @@ export const createStaffPlaceOperations = (
 ): StaffPlaceOperations => {
   const clock = dependencies.clock;
   const nominatimPace = createPacer(NOMINATIM_MIN_INTERVAL_MS, clock);
-  const commonsPace = createPacer(COMMONS_MIN_INTERVAL_MS, clock);
+  const commonsPace = dependencies.commonsPace ?? createCommonsPacer(clock);
   const cacheTtl = dependencies.cacheTtlMs ?? PLACE_CACHE_TTL_MS;
   const cacheMax = dependencies.cacheMaxEntries ?? PLACE_CACHE_MAX_ENTRIES;
   const placeCache = createCache<readonly PlaceHit[]>(cacheTtl, cacheMax, clock);
   const photoCache = createCache<readonly PlacePhoto[]>(cacheTtl, cacheMax, clock);
+  const thumbCache = createCache<PhotoThumb>(cacheTtl, PHOTO_THUMB_CACHE_MAX_ENTRIES, clock);
   const headers = { "user-agent": dependencies.userAgent, accept: "application/json" };
 
   const fetchJson = async (pace: () => Promise<void>, url: string): Promise<unknown> => {
@@ -234,6 +263,45 @@ export const createStaffPlaceOperations = (
       const photos = photosFromCommons(raw, PHOTO_SEARCH_LIMIT);
       photoCache.set(key, photos);
       return photos;
+    },
+
+    async readPhotoThumb(cookieHeader, input) {
+      await authorize(cookieHeader);
+      const title = normalizeCommonsFileTitle(input.fileTitle);
+      const cached = thumbCache.get(title);
+      if (cached !== undefined) return cached;
+      // The title is resolved again here (free licence, upload host), never a URL from the client.
+      const raw = await fetchJson(
+        commonsPace,
+        buildUrl(COMMONS_ORIGIN, "/w/api.php", {
+          action: "query",
+          format: "json",
+          titles: title,
+          prop: "imageinfo",
+          iiprop: "url|extmetadata|mime|size",
+          iiurlwidth: String(PHOTO_THUMB_WIDTH),
+        }),
+      );
+      if (!isNonEmptyObject(raw) || raw["error"] !== undefined) {
+        throw new PlaceLookupUnavailableError();
+      }
+      const file = commonsImageFileFrom(raw, title);
+      if (file === null || !isAllowedPhotoHost(file.downloadUrl)) {
+        throw new CommonsImportRefusedError();
+      }
+      await commonsPace();
+      let bytes: Uint8Array;
+      try {
+        bytes = await dependencies.http.getBytes(file.downloadUrl, PHOTO_THUMB_MAX_BYTES);
+      } catch {
+        throw new PlaceLookupUnavailableError();
+      }
+      // The type comes from the bytes themselves; anything that is not a JPEG, PNG or WebP is dropped.
+      const mime = bytes.length > PHOTO_THUMB_MAX_BYTES ? null : sniffQuoteImageMime(bytes);
+      if (mime === null) throw new PlaceLookupUnavailableError();
+      const thumb: PhotoThumb = { bytes, mime };
+      thumbCache.set(title, thumb);
+      return thumb;
     },
   };
 };

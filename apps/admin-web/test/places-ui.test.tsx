@@ -63,6 +63,7 @@ describe("Procurar hotel in the catalog", () => {
     expect(api.calls.find((call) => call.path.includes("places/search"))?.path).toContain(
       "kind=hotel",
     );
+    expect(within(dialog).getByText("© colaboradores do OpenStreetMap")).toBeInTheDocument();
     expect(within(group).getByText("Hotel Exemplo 1")).toBeInTheDocument();
     expect(within(group).getByRole("img", { name: "4 estrelas" })).toHaveTextContent("★★★★");
     expect(within(group).getByText(/Rua das Flores 1/u)).toBeInTheDocument();
@@ -205,6 +206,10 @@ describe("Procurar fotos livres in the gallery", () => {
     const list = await within(dialog).findByRole("list", { name: "Fotos encontradas" });
     const image = within(list).getByAltText("File:Funchal vista 1.jpg");
     expect(image).toHaveAttribute("loading", "lazy");
+    // Thumbnails come from this server, never straight from Wikimedia.
+    expect(image.getAttribute("src")).toBe(
+      "/api/admin/places/photos/thumb?fileTitle=File%3AFunchal+vista+1.jpg",
+    );
     expect(within(list).getByText("Autora 1 · CC BY-SA 4.0")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Importar fotos" })).toBeDisabled();
   });

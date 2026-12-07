@@ -11,8 +11,8 @@ export const AdminQuoteImageAttributionV1Schema = z
   .object({
     author: z.string().max(200).nullable(),
     licence: z.string().min(1).max(80),
-    licenceUrl: z.string().max(1000).nullable(),
-    sourceUrl: z.string().max(1000).nullable(),
+    licenceUrl: z.string().max(1000).startsWith("https://").nullable(),
+    sourceUrl: z.string().max(1000).startsWith("https://").nullable(),
   })
   .strict();
 

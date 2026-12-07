@@ -1,6 +1,11 @@
-import { PlaceLookupUnavailableError, type StaffPlaceOperations } from "@travelos/backend-core";
+import {
+  CommonsImportRefusedError,
+  PlaceLookupUnavailableError,
+  type StaffPlaceOperations,
+} from "@travelos/backend-core";
 import {
   AdminPlacePhotoSearchV1QuerySchema,
+  AdminPlacePhotoThumbV1QuerySchema,
   AdminPlacePhotoSearchV1ResponseSchema,
   AdminPlaceSearchV1QuerySchema,
   AdminPlaceSearchV1ResponseSchema,
@@ -41,6 +46,32 @@ export const registerAdminPlaceRoutes = (
         const photos = await operations.searchPhotos(cookieOf(request), query);
         send(response, 200, AdminPlacePhotoSearchV1ResponseSchema.parse(serialize({ photos })));
       } catch (error) {
+        if (!(error instanceof PlaceLookupUnavailableError)) throw error;
+        send(response, 502, { error: "LOOKUP_UNAVAILABLE" });
+      }
+    }),
+  );
+
+  // The browser never calls Wikimedia: thumbnails come through here (cached in memory, then by the browser).
+  application.get(
+    "/api/admin/places/photos/thumb",
+    handle(async (request, response) => {
+      readOnly(request, options);
+      const query = parseBody(AdminPlacePhotoThumbV1QuerySchema, request.query);
+      try {
+        const thumb = await operations.readPhotoThumb(cookieOf(request), query);
+        response.setHeader("Content-Type", thumb.mime);
+        // Exempted from the global no-store rule (see isQuoteImageContentPath in http-security.ts).
+        response.setHeader("Cache-Control", "private, max-age=86400");
+        response.setHeader("Content-Disposition", "inline");
+        response.setHeader("X-Content-Type-Options", "nosniff");
+        response.setHeader("Content-Length", String(thumb.bytes.length));
+        response.status(200).end(thumb.bytes);
+      } catch (error) {
+        if (error instanceof CommonsImportRefusedError) {
+          response.status(404).end();
+          return;
+        }
         if (!(error instanceof PlaceLookupUnavailableError)) throw error;
         send(response, 502, { error: "LOOKUP_UNAVAILABLE" });
       }

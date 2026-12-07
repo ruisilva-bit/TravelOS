@@ -1312,6 +1312,10 @@ export const searchAdminPlacePhotos = (q: string): Promise<AdminPlacePhotoSearch
     AdminPlacePhotoSearchV1ResponseSchema,
   );
 
+/** Same-origin address of a photo thumbnail: the server fetches it, so the browser never calls Wikimedia. */
+export const placePhotoThumbPath = (fileTitle: string): string =>
+  `/api/admin/places/photos/thumb?${new URLSearchParams({ fileTitle }).toString()}`;
+
 /** Imports a free Commons picture into a quote as a PROPOSAL picture, with its credits. */
 export const importAdminCommonsImage = (
   quoteId: string,
