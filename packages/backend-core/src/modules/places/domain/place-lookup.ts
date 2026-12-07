@@ -128,6 +128,10 @@ const validPlaceOrNull = (place: PlaceHit): PlaceHit | null =>
     ? place
     : null;
 
+/** jsonv2 names the key `category`; the older format called it `class`. Both are read. */
+const nominatimClass = (record: Record<string, unknown>): unknown =>
+  record["category"] ?? record["class"] ?? "";
+
 /** One Nominatim result as a place, or null when it has no name or no usable coordinates. */
 export const placeFromNominatim = (raw: unknown): PlaceHit | null => {
   if (!isNonEmptyObject(raw)) return null;
@@ -158,7 +162,7 @@ export const placeFromNominatim = (raw: unknown): PlaceHit | null => {
   return validPlaceOrNull({
     osmId,
     name,
-    category: `${String(raw["class"] ?? "")}=${String(raw["type"] ?? "")}`.slice(0, 120),
+    category: `${String(nominatimClass(raw))}=${String(raw["type"] ?? "")}`.slice(0, 120),
     stars: starsValue,
     address: formattedAddress(address),
     city: cityOf(address),
@@ -179,7 +183,7 @@ export const placesFromNominatim = (raw: unknown, kind: PlaceKind, limit: number
     if (kind === "hotel") {
       const record = isNonEmptyObject(entry) ? entry : {};
       const extratags = isNonEmptyObject(record["extratags"]) ? record["extratags"] : {};
-      if (!isLodgingTag(record["class"], record["type"], extratags)) continue;
+      if (!isLodgingTag(nominatimClass(record), record["type"], extratags)) continue;
     }
     const place = placeFromNominatim(entry);
     if (place !== null) places.push(place);
@@ -217,4 +221,100 @@ export const catalogDraftFromPlace = (place: CatalogPlaceInput): Record<string, 
     description: parts.length === 0 ? null : parts.join(" · "),
     details: location === null || location === "" ? null : { location },
   };
+};
+
+const PHOTON_OSM_TYPES: Readonly<Record<string, "node" | "way" | "relation">> = {
+  N: "node",
+  W: "way",
+  R: "relation",
+};
+
+const isPhotonLodging = (key: unknown, value: unknown): boolean =>
+  typeof value === "string" &&
+  ((key === "tourism" && LODGING_TOURISM_TYPES.has(value)) ||
+    (key === "leisure" && value === "resort"));
+
+/** One Photon (GeoJSON) feature as a place: names, address and coordinates; no stars or website (see details). */
+export const placeFromPhoton = (raw: unknown): PlaceHit | null => {
+  if (!isNonEmptyObject(raw) || !isNonEmptyObject(raw["properties"])) return null;
+  const properties = raw["properties"];
+  const geometry = isNonEmptyObject(raw["geometry"]) ? raw["geometry"] : {};
+  const osmType = PHOTON_OSM_TYPES[String(properties["osm_type"])];
+  const idText = String(properties["osm_id"] ?? "");
+  if (osmType === undefined || !/^\d{1,19}$/u.test(idText)) return null;
+  const coordinates = Array.isArray(geometry["coordinates"]) ? geometry["coordinates"] : [];
+  const lon = Number(coordinates[0]);
+  const lat = Number(coordinates[1]);
+  const name = text(properties["name"], 200);
+  if (name === null || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+  const countryCode =
+    typeof properties["countrycode"] === "string" &&
+    /^[a-zA-Z]{2}$/u.test(properties["countrycode"])
+      ? properties["countrycode"].toUpperCase()
+      : null;
+  const osmId = `${osmType}/${idText}`;
+  return validPlaceOrNull({
+    osmId,
+    name,
+    category:
+      `${String(properties["osm_key"] ?? "")}=${String(properties["osm_value"] ?? "")}`.slice(
+        0,
+        120,
+      ),
+    stars: null,
+    address: formattedAddress({
+      road: properties["street"],
+      house_number: properties["housenumber"],
+      postcode: properties["postcode"],
+      city: properties["city"],
+    }),
+    city: text(properties["city"], 120),
+    country: countryCode,
+    lat,
+    lon,
+    website: null,
+    mapUrl: `https://www.openstreetmap.org/${osmId}`,
+  });
+};
+
+/** Photon answer to hotels: lodging only, no duplicates (by OSM id), capped at `limit`. */
+export const hotelsFromPhoton = (raw: unknown, limit: number): PlaceHit[] => {
+  const features = isNonEmptyObject(raw) && Array.isArray(raw["features"]) ? raw["features"] : [];
+  const seen = new Set<string>();
+  const places: PlaceHit[] = [];
+  for (const feature of features) {
+    if (places.length >= limit) break;
+    const properties =
+      isNonEmptyObject(feature) && isNonEmptyObject(feature["properties"])
+        ? feature["properties"]
+        : {};
+    if (!isPhotonLodging(properties["osm_key"], properties["osm_value"])) continue;
+    const place = placeFromPhoton(feature);
+    if (place === null || seen.has(place.osmId)) continue;
+    seen.add(place.osmId);
+    places.push(place);
+  }
+  return places;
+};
+
+/** The OSM id of a place as a Nominatim lookup id ("node/12" gives "N12"), or null when it is not one. */
+export const nominatimLookupId = (osmId: unknown): string | null => {
+  const match = typeof osmId === "string" ? /^(node|way|relation)\/(\d{1,19})$/u.exec(osmId) : null;
+  return match === null
+    ? null
+    : `${(match[1] as string).charAt(0).toUpperCase()}${match[2] as string}`;
+};
+
+/** What a Nominatim lookup adds to a Photon hit: stars and website, each null when absent or invalid. */
+export interface PlaceDetails {
+  readonly stars: number | null;
+  readonly website: string | null;
+}
+
+export const placeDetailsFromLookup = (raw: unknown, osmId: string): PlaceDetails => {
+  const place = Array.isArray(raw) ? placeFromNominatim(raw[0]) : null;
+  return place !== null && place.osmId === osmId
+    ? { stars: place.stars, website: place.website }
+    : { stars: null, website: null };
 };

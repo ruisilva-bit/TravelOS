@@ -38,6 +38,15 @@ export const AdminPlaceSearchV1ResponseSchema = z
   .object({ places: z.array(AdminPlaceV1Schema).max(8) })
   .strict();
 
+export const AdminPlaceDetailsV1QuerySchema = z
+  .object({ osmId: z.string().regex(/^(?:node|way|relation)\/\d{1,19}$/u) })
+  .strict();
+
+/** Stars and website of one place (from OpenStreetMap), each null when unknown. */
+export const AdminPlaceDetailsV1ResponseSchema = z
+  .object({ stars: z.number().int().min(1).max(7).nullable(), website: HTTPS_URL.nullable() })
+  .strict();
+
 export const AdminPlacePhotoSearchV1QuerySchema = z
   .object({ q: z.string().trim().min(3).max(120) })
   .strict();
@@ -83,6 +92,7 @@ export const AdminCatalogFromPlaceV1RequestSchema = z
   .strict();
 
 export type AdminPlaceV1 = z.infer<typeof AdminPlaceV1Schema>;
+export type AdminPlaceDetailsV1Response = z.infer<typeof AdminPlaceDetailsV1ResponseSchema>;
 export type AdminPlacePhotoV1 = z.infer<typeof AdminPlacePhotoV1Schema>;
 export type AdminPlaceSearchV1Response = z.infer<typeof AdminPlaceSearchV1ResponseSchema>;
 export type AdminPlacePhotoSearchV1Response = z.infer<typeof AdminPlacePhotoSearchV1ResponseSchema>;

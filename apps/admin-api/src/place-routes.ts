@@ -4,6 +4,8 @@ import {
   type StaffPlaceOperations,
 } from "@travelos/backend-core";
 import {
+  AdminPlaceDetailsV1QuerySchema,
+  AdminPlaceDetailsV1ResponseSchema,
   AdminPlacePhotoSearchV1QuerySchema,
   AdminPlacePhotoThumbV1QuerySchema,
   AdminPlacePhotoSearchV1ResponseSchema,
@@ -34,6 +36,17 @@ export const registerAdminPlaceRoutes = (
         if (!(error instanceof PlaceLookupUnavailableError)) throw error;
         send(response, 502, { error: "LOOKUP_UNAVAILABLE" });
       }
+    }),
+  );
+
+  // Stars and website of a chosen hotel (Photon has neither). Best effort: nulls when OSM cannot say.
+  application.get(
+    "/api/admin/places/details",
+    handle(async (request, response) => {
+      readOnly(request, options);
+      const query = parseBody(AdminPlaceDetailsV1QuerySchema, request.query);
+      const details = await operations.placeDetails(cookieOf(request), query);
+      send(response, 200, AdminPlaceDetailsV1ResponseSchema.parse(serialize(details)));
     }),
   );
 

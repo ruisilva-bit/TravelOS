@@ -106,6 +106,17 @@ const harness = (operations: Partial<StaffPlaceOperations>) => {
 };
 
 describe("place search routes", () => {
+  it("answers the stars and website of a chosen place and refuses a bad id with 400", async () => {
+    const placeDetails = vi.fn(async () => ({ stars: 5, website: "https://hotel.example.test/" }));
+    const { invoke } = harness({ placeDetails });
+    const response = await invoke("/api/admin/places/details", { osmId: "relation/20431565" });
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toEqual({ stars: 5, website: "https://hotel.example.test/" });
+    expect((await invoke("/api/admin/places/details", { osmId: "relation/x" })).statusCode).toBe(
+      400,
+    );
+  });
+
   it("answers the strict place list and passes the kind through", async () => {
     const searchPlaces = vi.fn(async () => [hotel]);
     const { invoke } = harness({ searchPlaces });

@@ -163,6 +163,7 @@ import {
   AdminCatalogListV1ResponseSchema,
   AdminCatalogSuppliersV1ResponseSchema,
   AdminCatalogUpdateV1RequestSchema,
+  AdminPlaceDetailsV1ResponseSchema,
   AdminPlacePhotoSearchV1ResponseSchema,
   AdminPlaceSearchV1ResponseSchema,
   AdminCommonsImportV1RequestSchema,
@@ -185,6 +186,7 @@ import {
   type AdminCatalogUpdateV1Request,
   type AdminCatalogItemV1Response,
   type AdminCatalogListV1Response,
+  type AdminPlaceDetailsV1Response,
   type AdminPlacePhotoSearchV1Response,
   type AdminPlaceSearchV1Response,
   type AdminCatalogFromPlaceV1Request,
@@ -1304,6 +1306,13 @@ export const searchAdminPlaces = (input: {
   const query = new URLSearchParams({ q: input.q, kind: input.kind ?? "place" });
   return getJson(`/api/admin/places/search?${query.toString()}`, AdminPlaceSearchV1ResponseSchema);
 };
+
+/** Stars and website of a place picked from a hotel search (best effort: nulls when OpenStreetMap has none). */
+export const getAdminPlaceDetails = (osmId: string): Promise<AdminPlaceDetailsV1Response> =>
+  getJson(
+    `/api/admin/places/details?${new URLSearchParams({ osmId }).toString()}`,
+    AdminPlaceDetailsV1ResponseSchema,
+  );
 
 /** Free photos (Wikimedia Commons) for a place name. Only free licences; attribution comes with each one. */
 export const searchAdminPlacePhotos = (q: string): Promise<AdminPlacePhotoSearchV1Response> =>

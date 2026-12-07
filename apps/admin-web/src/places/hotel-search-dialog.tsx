@@ -4,7 +4,11 @@ import type { FormEvent } from "react";
 
 import type { AdminPlaceV1 } from "@travelos/contracts/admin";
 
-import { createAdminCatalogItemFromPlace, searchAdminPlaces } from "../api.js";
+import {
+  createAdminCatalogItemFromPlace,
+  getAdminPlaceDetails,
+  searchAdminPlaces,
+} from "../api.js";
 import { isAuthenticationRequired } from "../crm-shared.js";
 import {
   MIN_QUERY_LENGTH,
@@ -102,11 +106,28 @@ export function HotelSearchDialog({
     }
   };
 
+  /** Adds the stars and website OpenStreetMap knows (search results have none); on any failure, as it is. */
+  const withDetails = async (place: AdminPlaceV1): Promise<AdminPlaceV1> => {
+    if (place.stars !== null && place.website !== null) return place;
+    try {
+      const details = await getAdminPlaceDetails(place.osmId);
+      return {
+        ...place,
+        stars: place.stars ?? details.stars,
+        website: place.website ?? details.website,
+      };
+    } catch (failure) {
+      if (isAuthenticationRequired(failure)) onAuthenticationRequired();
+      return place;
+    }
+  };
+
   const chosen = places?.find((place) => place.osmId === selected) ?? null;
 
-  const addToCatalog = async (place: AdminPlaceV1): Promise<boolean> => {
+  const addToCatalog = async (picked: AdminPlaceV1): Promise<boolean> => {
     setBusy(true);
     try {
+      const place = await withDetails(picked);
       await createAdminCatalogItemFromPlace({
         osmId: place.osmId,
         name: place.name,
@@ -150,7 +171,7 @@ export function HotelSearchDialog({
     <Dialog
       open
       title="Procurar hotel"
-      description="Pesquisa no OpenStreetMap pelo nome do hotel e, se quiser, pela cidade."
+      description="Escreva o nome do hotel e, se quiser, a cidade (ex.: «Pestana Casino Park Funchal»)."
       confirmLabel={catalogMode ? "Adicionar ao catálogo" : "Usar nesta linha"}
       confirmDisabled={chosen === null}
       busy={busy}
@@ -160,8 +181,12 @@ export function HotelSearchDialog({
         if (catalogMode) {
           void addToCatalog(chosen).then((done) => done && onClose());
         } else {
-          onUseForLine?.(chosen);
-          setPhase({ kind: "used", place: chosen });
+          setBusy(true);
+          void withDetails(chosen).then((place) => {
+            setBusy(false);
+            onUseForLine?.(place);
+            setPhase({ kind: "used", place });
+          });
         }
       }}
     >

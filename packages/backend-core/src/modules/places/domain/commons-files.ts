@@ -97,9 +97,12 @@ export const attributionFromCommons = (page: {
   };
 };
 
-/** Only the Wikimedia upload host, over https, with no port: the one place an imported picture may come from. */
+/**
+ * Only the Wikimedia upload hosts, over https, with no port: where a picture may come from. Commons now serves
+ * the scaled copies (thumburl) from thumb.wikimedia.org and the originals from upload.wikimedia.org.
+ */
 export const isAllowedPhotoHost = (url: string): boolean =>
-  url.startsWith("https://upload.wikimedia.org/");
+  url.startsWith("https://upload.wikimedia.org/") || url.startsWith("https://thumb.wikimedia.org/");
 
 /** A search hit for the picker: a free JPEG, PNG or WebP on the Wikimedia upload host. */
 export const photoFromCommons = (page: CommonsPage): PlacePhoto | null => {

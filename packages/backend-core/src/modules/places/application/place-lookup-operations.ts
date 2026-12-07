@@ -3,6 +3,7 @@
 // (one request at a time, at least 1 s apart for Nominatim and 200 ms for Commons), cached in memory for 24 h
 // and never leak upstream text: any failure is PlaceLookupUnavailableError.
 
+import { InputValidationError } from "../../trip-operations/application/trip-slice.js";
 import {
   authorizeOperation,
   type StaffAuthorizationDependencies,
@@ -23,6 +24,10 @@ import {
   photosFromCommons,
   placeQueryKey,
   placesFromNominatim,
+  hotelsFromPhoton,
+  nominatimLookupId,
+  placeDetailsFromLookup,
+  type PlaceDetails,
   type PlaceHit,
   type CommonsImageFile,
   type PlaceKind,
@@ -38,6 +43,8 @@ export interface CommonsImageSource {
 }
 
 export const NOMINATIM_ORIGIN = "https://nominatim.openstreetmap.org";
+export const PHOTON_ORIGIN = "https://photon.komoot.io";
+export const PHOTON_MIN_INTERVAL_MS = 500;
 export const COMMONS_ORIGIN = "https://commons.wikimedia.org";
 export const NOMINATIM_MIN_INTERVAL_MS = 1_000;
 export const COMMONS_MIN_INTERVAL_MS = 200;
@@ -84,6 +91,11 @@ export interface StaffPlaceOperations {
     cookieHeader: unknown,
     input: { readonly q: unknown; readonly kind?: unknown },
   ): Promise<readonly PlaceHit[]>;
+  /**
+   * Stars and website of a place chosen from a hotel search (Photon has neither), from a Nominatim lookup.
+   * Best effort: when the lookup fails the answer is empty (nulls), never an error.
+   */
+  placeDetails(cookieHeader: unknown, input: { readonly osmId: unknown }): Promise<PlaceDetails>;
   searchPhotos(
     cookieHeader: unknown,
     input: { readonly q: unknown },
@@ -188,15 +200,35 @@ export const createCommonsImageSource = (dependencies: {
   };
 };
 
+/** Photon hotel search: lodging tags only (hotel, guest house, apartment, hostel, motel, resort). */
+const photonUrl = (query: string): string =>
+  `${PHOTON_ORIGIN}/api/?${[
+    ["q", query],
+    ["limit", String(PLACE_SEARCH_LIMIT)],
+    ["osm_tag", "tourism:hotel"],
+    ["osm_tag", "tourism:guest_house"],
+    ["osm_tag", "tourism:apartment"],
+    ["osm_tag", "tourism:hostel"],
+    ["osm_tag", "tourism:motel"],
+    ["osm_tag", "leisure:resort"],
+  ]
+    .map(
+      ([key, value]) =>
+        `${encodeURIComponent(key as string)}=${encodeURIComponent(value as string)}`,
+    )
+    .join("&")}`;
+
 export const createStaffPlaceOperations = (
   dependencies: StaffPlaceOperationsDependencies,
 ): StaffPlaceOperations => {
   const clock = dependencies.clock;
   const nominatimPace = createPacer(NOMINATIM_MIN_INTERVAL_MS, clock);
+  const photonPace = createPacer(PHOTON_MIN_INTERVAL_MS, clock);
   const commonsPace = dependencies.commonsPace ?? createCommonsPacer(clock);
   const cacheTtl = dependencies.cacheTtlMs ?? PLACE_CACHE_TTL_MS;
   const cacheMax = dependencies.cacheMaxEntries ?? PLACE_CACHE_MAX_ENTRIES;
   const placeCache = createCache<readonly PlaceHit[]>(cacheTtl, cacheMax, clock);
+  const detailsCache = createCache<PlaceDetails>(cacheTtl, cacheMax, clock);
   const photoCache = createCache<readonly PlacePhoto[]>(cacheTtl, cacheMax, clock);
   const thumbCache = createCache<PhotoThumb>(cacheTtl, PHOTO_THUMB_CACHE_MAX_ENTRIES, clock);
   const headers = { "user-agent": dependencies.userAgent, accept: "application/json" };
@@ -222,21 +254,61 @@ export const createStaffPlaceOperations = (
       const cached = placeCache.get(key);
       if (cached !== undefined) return cached;
 
-      const url = buildUrl(NOMINATIM_ORIGIN, "/search", {
-        format: "jsonv2",
-        addressdetails: "1",
-        extratags: "1",
-        namedetails: "1",
-        limit: String(PLACE_SEARCH_LIMIT),
-        "accept-language": "pt-PT",
-        q: query,
-        ...(kind === "hotel" ? { layer: "poi" } : {}),
-      });
-      const raw = await fetchJson(nominatimPace, url);
-      if (!Array.isArray(raw)) throw new PlaceLookupUnavailableError();
-      const places = placesFromNominatim(raw, kind, PLACE_SEARCH_LIMIT);
+      let places: PlaceHit[] = [];
+      if (kind === "hotel") {
+        // Photon (same OSM data, fuzzy on names) first; Nominatim only when it finds nothing or is down.
+        try {
+          places = hotelsFromPhoton(
+            await fetchJson(photonPace, photonUrl(query)),
+            PLACE_SEARCH_LIMIT,
+          );
+        } catch (error) {
+          if (!(error instanceof PlaceLookupUnavailableError)) throw error;
+        }
+      }
+      if (places.length === 0) {
+        const url = buildUrl(NOMINATIM_ORIGIN, "/search", {
+          format: "jsonv2",
+          addressdetails: "1",
+          extratags: "1",
+          namedetails: "1",
+          limit: String(PLACE_SEARCH_LIMIT),
+          "accept-language": "pt-PT",
+          q: query,
+          ...(kind === "hotel" ? { layer: "poi" } : {}),
+        });
+        const raw = await fetchJson(nominatimPace, url);
+        if (!Array.isArray(raw)) throw new PlaceLookupUnavailableError();
+        places = placesFromNominatim(raw, kind, PLACE_SEARCH_LIMIT);
+      }
       placeCache.set(key, places);
       return places;
+    },
+
+    async placeDetails(cookieHeader, input) {
+      await authorize(cookieHeader);
+      const lookupId = nominatimLookupId(input.osmId);
+      if (lookupId === null) throw new InputValidationError("Place id is invalid");
+      const osmId = String(input.osmId);
+      const cached = detailsCache.get(osmId);
+      if (cached !== undefined) return cached;
+      try {
+        const raw = await fetchJson(
+          nominatimPace,
+          buildUrl(NOMINATIM_ORIGIN, "/lookup", {
+            format: "jsonv2",
+            extratags: "1",
+            addressdetails: "1",
+            osm_ids: lookupId,
+          }),
+        );
+        const details = placeDetailsFromLookup(raw, osmId);
+        detailsCache.set(osmId, details);
+        return details;
+      } catch (error) {
+        if (!(error instanceof PlaceLookupUnavailableError)) throw error;
+        return { stars: null, website: null };
+      }
     },
 
     async searchPhotos(cookieHeader, input) {
