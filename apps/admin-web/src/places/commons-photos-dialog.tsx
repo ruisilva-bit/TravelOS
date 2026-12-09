@@ -4,7 +4,7 @@ import type { FormEvent } from "react";
 
 import type { AdminPlacePhotoV1 } from "@travelos/contracts/admin";
 
-import { importAdminCommonsImage, placePhotoThumbPath, searchAdminPlacePhotos } from "../api.js";
+import { placePhotoThumbPath, searchAdminPlacePhotos } from "../api.js";
 import { isAuthenticationRequired } from "../crm-shared.js";
 import {
   MIN_QUERY_LENGTH,
@@ -23,14 +23,15 @@ export const COMMONS_NOTICE =
  * The chosen ones are imported one after the other into the quote as «Na proposta», with their credits.
  */
 export function CommonsPhotosDialog({
-  quoteId,
+  importPhoto,
   initialQuery,
   autoSearch = false,
   onClose,
   onImported,
   onAuthenticationRequired,
 }: {
-  readonly quoteId: string;
+  /** Imports the Commons file with this title where the pictures go (a quote or a catalog item). */
+  readonly importPhoto: (fileTitle: string) => Promise<unknown>;
   readonly initialQuery: string;
   /** Searches once when the dialog opens (used when the hotel name is already known). */
   readonly autoSearch?: boolean;
@@ -96,7 +97,7 @@ export function CommonsPhotosDialog({
     let lastFailure: unknown = null;
     for (const title of picked) {
       try {
-        await importAdminCommonsImage(quoteId, title);
+        await importPhoto(title);
         done += 1;
       } catch (failure) {
         if (isAuthenticationRequired(failure)) {

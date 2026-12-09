@@ -32,14 +32,20 @@ type HttpHandler = (
  * (private): the bytes of a picture id never change. Its route sets the header itself; errors keep no-store.
  */
 const QUOTE_IMAGE_CONTENT_PATH = /^\/api\/admin\/quotes\/[^/]+\/images\/[^/]+\/content$/u;
+/** The same for a catalog item picture. */
+const CATALOG_IMAGE_CONTENT_PATH = /^\/api\/admin\/catalog\/[^/]+\/images\/[^/]+\/content$/u;
 /** The free-photo thumbnails of the place search: cached by the browser for a day (private). */
 const PLACE_THUMB_PATH = /^\/api\/admin\/places\/photos\/thumb$/u;
 /**
- * True for the two privately cacheable GET routes: the quote image content route and the place photo thumbnail route.
+ * True for the privately cacheable GET routes: the quote and catalog image content routes and the place photo thumbnail route.
  */
 export const isPrivateCacheablePath = (url: string | undefined): boolean => {
   const path = (url ?? "").split(/[?#]/u, 1)[0] ?? "";
-  return QUOTE_IMAGE_CONTENT_PATH.test(path) || PLACE_THUMB_PATH.test(path);
+  return (
+    QUOTE_IMAGE_CONTENT_PATH.test(path) ||
+    CATALOG_IMAGE_CONTENT_PATH.test(path) ||
+    PLACE_THUMB_PATH.test(path)
+  );
 };
 
 /** Pins the Admin cache policy before any route, parser, or error handler can write headers. */

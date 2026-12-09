@@ -110,6 +110,7 @@ const makeOperations = (): { [Key in keyof StaffQuoteOperations]: ReturnType<typ
   convertToTrip: vi.fn(),
   duplicateQuote: vi.fn(),
   addLineFromCatalog: vi.fn(),
+  addCatalogImagesToLine: vi.fn(),
   saveAsTemplate: vi.fn(),
   listTemplates: vi.fn(),
   archiveTemplate: vi.fn(),
@@ -227,6 +228,7 @@ describe("Admin Quote routes", () => {
         "POST /api/admin/quotes/:quoteId/convert-to-trip",
         "POST /api/admin/quotes/:quoteId/decline",
         "POST /api/admin/quotes/:quoteId/lines",
+        "POST /api/admin/quotes/:quoteId/lines/:lineId/catalog-images",
         "POST /api/admin/quotes/:quoteId/lines/:lineId/duplicate",
         "POST /api/admin/quotes/:quoteId/lines/from-catalog",
         "POST /api/admin/quotes/:quoteId/duplicate",
@@ -451,6 +453,47 @@ describe("Admin Quote routes", () => {
           recommendedMinor: undefined,
         }),
       });
+    });
+
+    it("returns how many catalog pictures a line from the catalog brought, and how many did not fit", async () => {
+      const { operations, harness } = withOperations();
+      const catalogItemId = "00000000-0000-7000-8000-000000000301";
+      operations.addLineFromCatalog.mockResolvedValue({
+        ...quoteView(),
+        imagesAdded: 2,
+        imagesSkipped: 1,
+      });
+      const response = await harness.invoke("POST /api/admin/quotes/:quoteId/lines/from-catalog", {
+        body: { catalogItemId, sheet: "BASE" },
+      });
+      expect(response.statusCode).toBe(201);
+      expect(response.body).toMatchObject({ imagesAdded: 2, imagesSkipped: 1 });
+    });
+
+    it("copies the pictures of a catalog item picked into an existing line", async () => {
+      const { operations, harness } = withOperations();
+      const catalogItemId = "00000000-0000-7000-8000-000000000301";
+      operations.addCatalogImagesToLine.mockResolvedValue({ imagesAdded: 3, imagesSkipped: 0 });
+      const route = "POST /api/admin/quotes/:quoteId/lines/:lineId/catalog-images";
+      const params = { quoteId, lineId };
+      const response = await harness.invoke(route, { params, body: { catalogItemId } });
+      expect(response.statusCode).toBe(200);
+      expect(response.body).toEqual({ imagesAdded: 3, imagesSkipped: 0 });
+      expect(operations.addCatalogImagesToLine).toHaveBeenCalledWith(
+        "session=opaque",
+        asOpaqueId(quoteId),
+        { lineId: asOpaqueId(lineId), catalogItemId: asOpaqueId(catalogItemId) },
+      );
+      // A foreign Origin never reaches the use case, and the body takes nothing but the item.
+      const foreign = sessionHeaders({ origin: "https://evil.example.test" });
+      expect(
+        (await harness.invoke(route, { params, body: { catalogItemId }, headers: foreign }))
+          .statusCode,
+      ).toBe(403);
+      expect(
+        (await harness.invoke(route, { params, body: { catalogItemId, extra: 1 } })).statusCode,
+      ).toBe(400);
+      expect(operations.addCatalogImagesToLine).toHaveBeenCalledTimes(1);
     });
 
     it("rejects a line money value that is not an integer string", async () => {

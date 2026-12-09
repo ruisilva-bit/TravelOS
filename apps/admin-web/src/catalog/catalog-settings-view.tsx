@@ -25,7 +25,7 @@ import {
   categoryTone,
   minorToDecimal,
 } from "../quote-format.js";
-import type { CatalogItem } from "./catalog-cells.js";
+import { CatalogThumb, type CatalogItem } from "./catalog-cells.js";
 import { HotelSearchDialog } from "../places/hotel-search-dialog.js";
 import { CatalogItemDialog } from "./catalog-item-dialog.js";
 import { TemplatesTab } from "./templates-tab.js";
@@ -150,6 +150,11 @@ function CatalogTab({
             />
           }
           columns={[
+            {
+              key: "image",
+              header: <span className="sr-only">Imagem</span>,
+              cell: (item) => <CatalogThumb item={item} />,
+            },
             { key: "service", header: "Serviço", cell: (item) => item.service },
             { key: "supplier", header: "Fornecedor", cell: (item) => item.supplierName ?? "—" },
             {
@@ -211,6 +216,7 @@ function CatalogTab({
           item={editing === "new" ? null : editing}
           onClose={() => setEditing(null)}
           onAuthenticationRequired={onAuthenticationRequired}
+          onImagesChanged={reload}
           onSaved={() => {
             setEditing(null);
             notify("Catálogo atualizado.", "success");

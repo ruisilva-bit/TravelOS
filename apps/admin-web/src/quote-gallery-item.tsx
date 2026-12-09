@@ -1,12 +1,17 @@
 import { MenuButton } from "@travelos/design-system";
 import type { DragEvent } from "react";
 
-import { useImageBlobUrl } from "./quote-image-blob.js";
+import type { CatalogImage } from "./catalog/use-catalog-images.js";
+import { useContentBlobUrl } from "./quote-image-blob.js";
 import type { ImagePatch, QuoteImage } from "./use-quote-images.js";
 
+/** A picture of a quote (purpose, cover, line) or of a catalog item (caption and position only). */
+export type GalleryImage = QuoteImage | CatalogImage;
+
 export interface GalleryItemProps {
-  readonly quoteId: string;
-  readonly image: QuoteImage;
+  /** Same-origin address of the picture bytes. */
+  readonly contentUrl: string;
+  readonly image: GalleryImage;
   readonly index: number;
   readonly dragging: boolean;
   readonly onOpen: () => void;
@@ -20,9 +25,12 @@ export interface GalleryItemProps {
 const hasFiles = (event: DragEvent): boolean =>
   Array.from(event.dataTransfer.types ?? []).includes("Files");
 
-/** A compact tile: thumbnail, corner badges, a "use in proposal" tick and a ⋯ menu. Only the thumbnail drags. */
+/**
+ * A compact tile: thumbnail, a ⋯ menu and, for a quote picture, corner badges and a "use in proposal" tick.
+ * Only the thumbnail drags.
+ */
 export function GalleryItem({
-  quoteId,
+  contentUrl,
   image,
   index,
   dragging,
@@ -33,8 +41,9 @@ export function GalleryItem({
   onDragEnd,
   onDropHere,
 }: GalleryItemProps) {
-  const url = useImageBlobUrl(quoteId, image.id);
-  const forProposal = image.purpose === "PROPOSAL";
+  const url = useContentBlobUrl(contentUrl);
+  const quoteImage = "purpose" in image ? image : null;
+  const forProposal = quoteImage?.purpose === "PROPOSAL";
   const label = `imagem ${String(index + 1)}`;
   return (
     <li
@@ -68,39 +77,47 @@ export function GalleryItem({
           <img src={url} alt={image.caption ?? `Imagem ${String(index + 1)}`} draggable={false} />
         )}
       </button>
-      <span className="qg-badges">
-        <span className={forProposal ? "qg-badge qg-badge--proposal" : "qg-badge"}>
-          {forProposal ? "Na proposta" : "Print de referência (interno)"}
-        </span>
-        {image.isCover ? <span className="qg-badge qg-badge--cover">Capa</span> : null}
-      </span>
-      <label className="qg-use" title="Usar na proposta">
-        <input
-          type="checkbox"
-          checked={forProposal}
-          aria-label={`Usar na proposta: ${label}`}
-          onChange={(event) =>
-            onPatch(
-              event.target.checked
-                ? { purpose: "PROPOSAL" }
-                : { purpose: "REFERENCE", isCover: false },
-            )
-          }
-        />
-      </label>
+      {quoteImage === null ? null : (
+        <>
+          <span className="qg-badges">
+            <span className={forProposal ? "qg-badge qg-badge--proposal" : "qg-badge"}>
+              {forProposal ? "Na proposta" : "Print de referência (interno)"}
+            </span>
+            {quoteImage?.isCover ? <span className="qg-badge qg-badge--cover">Capa</span> : null}
+          </span>
+          <label className="qg-use" title="Usar na proposta">
+            <input
+              type="checkbox"
+              checked={forProposal}
+              aria-label={`Usar na proposta: ${label}`}
+              onChange={(event) =>
+                onPatch(
+                  event.target.checked
+                    ? { purpose: "PROPOSAL" }
+                    : { purpose: "REFERENCE", isCover: false },
+                )
+              }
+            />
+          </label>
+        </>
+      )}
       <span className="qg-more">
         <MenuButton
           label={`Mais ações: ${label}`}
           items={[
-            {
-              key: "cover",
-              label: image.isCover ? "Tirar de capa" : "Usar como capa",
-              disabled: !forProposal,
-              onSelect: () => onPatch({ isCover: !image.isCover }),
-            },
-            { key: "line", label: "Linha…", onSelect: onOpen },
+            ...(quoteImage === null
+              ? []
+              : [
+                  {
+                    key: "cover",
+                    label: quoteImage.isCover ? "Tirar de capa" : "Usar como capa",
+                    disabled: !forProposal,
+                    onSelect: () => onPatch({ isCover: !quoteImage.isCover }),
+                  },
+                  { key: "line", label: "Linha…", onSelect: onOpen },
+                ]),
             { key: "caption", label: "Legenda…", onSelect: onOpen },
-            { key: "delete", label: "Apagar", tone: "danger", onSelect: onDelete },
+            { key: "delete", label: "Apagar", tone: "danger" as const, onSelect: onDelete },
           ]}
         >
           ⋯

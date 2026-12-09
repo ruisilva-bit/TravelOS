@@ -174,6 +174,13 @@ import {
   AdminQuoteSaveTemplateV1RequestSchema,
   AdminQuoteTemplateArchivedV1ResponseSchema,
   AdminQuoteTemplateListV1ResponseSchema,
+  AdminCatalogImageListV1ResponseSchema,
+  AdminCatalogImagePatchV1RequestSchema,
+  AdminCatalogImageV1Schema,
+  AdminCatalogImagesCopiedV1ResponseSchema,
+  AdminQuoteLineCatalogImagesV1RequestSchema,
+  type AdminCatalogImagePatchV1Request,
+  type AdminCatalogImageV1,
   AdminQuoteImageListV1ResponseSchema,
   AdminQuoteImagePatchV1RequestSchema,
   AdminQuoteImageV1Schema,
@@ -1203,14 +1210,15 @@ export const adminQuoteImageContentUrl = (quoteId: string, imageId: string): str
   return quoteIdPath(quoteId, `/images/${encodeURIComponent(parsed.data)}/content`);
 };
 
-/** Uploads one picture as the raw request body (a pasted print is a File too). New pictures are REFERENCE. */
-export const uploadAdminQuoteImage = async (
-  quoteId: string,
+/** Uploads one picture as the raw request body (a pasted print is a File too). */
+const uploadImageTo = async <T>(
+  path: string,
   file: Blob,
-): Promise<AdminQuoteImageV1> => {
+  schema: SafeParseSchema<T>,
+): Promise<T> => {
   let response: Response;
   try {
-    response = await fetch(quoteIdPath(quoteId, "/images"), {
+    response = await fetch(path, {
       method: "POST",
       credentials: "same-origin",
       cache: "no-store",
@@ -1221,10 +1229,14 @@ export const uploadAdminQuoteImage = async (
     throw new AdminApiError("NETWORK_FAILURE");
   }
   if (!response.ok) throw await errorForResponse(response);
-  const parsed = AdminQuoteImageV1Schema.safeParse(await response.json().catch(() => null));
+  const parsed = schema.safeParse(await response.json().catch(() => null));
   if (!parsed.success) throw new AdminApiError("INVALID_RESPONSE", response.status);
   return parsed.data;
 };
+
+/** New pictures of a quote are REFERENCE (internal) until staff mark them for the proposal. */
+export const uploadAdminQuoteImage = (quoteId: string, file: Blob): Promise<AdminQuoteImageV1> =>
+  uploadImageTo(quoteIdPath(quoteId, "/images"), file, AdminQuoteImageV1Schema);
 
 /** Changes purpose, line, cover, caption or position. Absent fields keep their value; the lock version guards it. */
 export const updateAdminQuoteImage = (
@@ -1240,15 +1252,12 @@ export const updateAdminQuoteImage = (
     AdminQuoteImageV1Schema,
   );
 
-export const deleteAdminQuoteImage = async (
-  quoteId: string,
-  imageId: string,
-  expectedLockVersion?: string,
-): Promise<void> => {
+/** DELETE of a picture; `expectedLockVersion` makes it a compare-and-set on that picture. */
+const deleteImageAt = async (path: string, expectedLockVersion?: string): Promise<void> => {
   let response: Response;
   try {
     response = await fetch(
-      `${quoteIdPath(quoteId, `/images/${encodeURIComponent(AdminOpaqueIdSchema.parse(imageId))}`)}${
+      `${path}${
         expectedLockVersion === undefined
           ? ""
           : `?${new URLSearchParams({ expectedLockVersion }).toString()}`
@@ -1265,6 +1274,67 @@ export const deleteAdminQuoteImage = async (
   }
   if (!response.ok) throw await errorForResponse(response);
 };
+
+export const deleteAdminQuoteImage = (
+  quoteId: string,
+  imageId: string,
+  expectedLockVersion?: string,
+): Promise<void> =>
+  deleteImageAt(
+    quoteIdPath(quoteId, `/images/${encodeURIComponent(AdminOpaqueIdSchema.parse(imageId))}`),
+    expectedLockVersion,
+  );
+
+/** Pictures of a catalog item (at most 12): the same rules as quote pictures. */
+const catalogImagesPath = (itemId: string, suffix = ""): string =>
+  `/api/admin/catalog/${encodeURIComponent(AdminOpaqueIdSchema.parse(itemId))}/images${suffix}`;
+
+const catalogImagePath = (itemId: string, imageId: string): string =>
+  catalogImagesPath(itemId, `/${encodeURIComponent(AdminOpaqueIdSchema.parse(imageId))}`);
+
+export const listAdminCatalogImages = async (
+  itemId: string,
+): Promise<readonly AdminCatalogImageV1[]> =>
+  (await getJson(catalogImagesPath(itemId), AdminCatalogImageListV1ResponseSchema)).images;
+
+export const adminCatalogImageContentUrl = (itemId: string, imageId: string): string =>
+  `${catalogImagePath(itemId, imageId)}/content`;
+
+export const uploadAdminCatalogImage = (itemId: string, file: Blob): Promise<AdminCatalogImageV1> =>
+  uploadImageTo(catalogImagesPath(itemId), file, AdminCatalogImageV1Schema);
+
+export const updateAdminCatalogImage = (
+  itemId: string,
+  imageId: string,
+  input: AdminCatalogImagePatchV1Request,
+): Promise<AdminCatalogImageV1> =>
+  sendJson(
+    catalogImagePath(itemId, imageId),
+    "PATCH",
+    input,
+    AdminCatalogImagePatchV1RequestSchema,
+    AdminCatalogImageV1Schema,
+  );
+
+export const deleteAdminCatalogImage = (
+  itemId: string,
+  imageId: string,
+  expectedLockVersion?: string,
+): Promise<void> => deleteImageAt(catalogImagePath(itemId, imageId), expectedLockVersion);
+
+/** A catalog item was picked into an existing line: its pictures are copied into the proposal. */
+export const addAdminCatalogImagesToQuoteLine = (
+  quoteId: string,
+  lineId: string,
+  catalogItemId: string,
+): Promise<{ readonly imagesAdded: number; readonly imagesSkipped: number }> =>
+  sendJson(
+    `${quoteIdPath(quoteId, "/lines/")}${encodeURIComponent(AdminOpaqueIdSchema.parse(lineId))}/catalog-images`,
+    "POST",
+    { catalogItemId },
+    AdminQuoteLineCatalogImagesV1RequestSchema,
+    AdminCatalogImagesCopiedV1ResponseSchema,
+  );
 
 export const convertAdminQuoteToTrip = (quoteId: string): Promise<{ readonly tripId: string }> =>
   sendJson(
@@ -1336,6 +1406,19 @@ export const importAdminCommonsImage = (
     { fileTitle },
     AdminCommonsImportV1RequestSchema,
     AdminQuoteImageV1Schema,
+  );
+
+/** Imports a free Commons picture into a catalog item, with its credits. */
+export const importAdminCommonsCatalogImage = (
+  itemId: string,
+  fileTitle: string,
+): Promise<AdminCatalogImageV1> =>
+  sendJson(
+    catalogImagesPath(itemId, "/from-commons"),
+    "POST",
+    { fileTitle },
+    AdminCommonsImportV1RequestSchema,
+    AdminCatalogImageV1Schema,
   );
 
 /** Catalog item (accommodation) from a place found by the search. */

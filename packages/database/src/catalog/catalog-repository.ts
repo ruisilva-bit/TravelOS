@@ -51,7 +51,12 @@ export const CATALOG_COLUMNS = sql`
   item."lastUsedAt",
   item."createdAt",
   item."updatedAt",
-  item."lockVersion"::text AS "lockVersion"
+  item."lockVersion"::text AS "lockVersion",
+  (SELECT image."id"::text FROM "sales"."catalog_image" AS image
+    WHERE image."catalogItemId" = item."id" AND image."agencyId" = item."agencyId"
+    ORDER BY image."position", image."id" LIMIT 1) AS "firstImageId",
+  (SELECT count(*)::integer FROM "sales"."catalog_image" AS image
+    WHERE image."catalogItemId" = item."id" AND image."agencyId" = item."agencyId") AS "imageCount"
 `;
 
 export interface CatalogRow {
@@ -73,6 +78,8 @@ export interface CatalogRow {
   readonly createdAt: Date;
   readonly updatedAt: Date;
   readonly lockVersion: string;
+  readonly firstImageId: string | null;
+  readonly imageCount: number;
 }
 
 export const mapCatalogRow = (row: CatalogRow): CatalogItemRecord => ({
@@ -94,6 +101,8 @@ export const mapCatalogRow = (row: CatalogRow): CatalogItemRecord => ({
   createdAt: iso(row.createdAt),
   updatedAt: iso(row.updatedAt),
   lockVersion: BigInt(row.lockVersion),
+  firstImageId: row.firstImageId,
+  imageCount: row.imageCount,
 });
 
 /** SQL LIKE pattern for a search term, with LIKE metacharacters escaped. */

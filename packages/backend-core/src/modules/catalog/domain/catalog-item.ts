@@ -64,6 +64,9 @@ export interface CatalogItemRecord extends CatalogItemDraft {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly lockVersion: bigint;
+  /** The first picture (list thumbnail) and the number of pictures; pictures have their own routes. */
+  readonly firstImageId: string | null;
+  readonly imageCount: number;
 }
 
 export interface CatalogListQuery {

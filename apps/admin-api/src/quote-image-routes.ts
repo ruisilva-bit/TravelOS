@@ -32,7 +32,7 @@ import {
 } from "./admin-route-http.js";
 
 /** Content type of an upload: the first part before any parameter, lower case; null when absent. */
-const declaredType = (request: IncomingHttpRequest): string | null => {
+export const declaredType = (request: IncomingHttpRequest): string | null => {
   const raw = request.headers["content-type"];
   const value = Array.isArray(raw) ? raw[0] : raw;
   const type = (value ?? "").split(";")[0]?.trim().toLowerCase() ?? "";

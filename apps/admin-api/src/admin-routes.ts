@@ -11,6 +11,7 @@ import { registerAdminPublicationRoutes } from "./publication-routes.js";
 import { registerAdminQuoteRoutes } from "./quote-routes.js";
 import { registerAdminQuoteImageRoutes } from "./quote-image-routes.js";
 import { registerAdminCatalogRoutes } from "./catalog-routes.js";
+import { registerAdminCatalogImageRoutes } from "./catalog-image-routes.js";
 import { registerAdminPlaceRoutes } from "./place-routes.js";
 import { registerAdminShareLinkRoutes } from "./share-link-routes.js";
 import { registerAdminTripRoutes } from "./trip-routes.js";
@@ -31,6 +32,7 @@ export const registerAdminRoutes = (
   registerAdminQuoteRoutes(application, options);
   registerAdminQuoteImageRoutes(application, options);
   registerAdminCatalogRoutes(application, options);
+  registerAdminCatalogImageRoutes(application, options);
   registerAdminPlaceRoutes(application, options);
   registerAdminPipelineRoutes(application, options);
   registerAdminAgencyRoutes(application, options);

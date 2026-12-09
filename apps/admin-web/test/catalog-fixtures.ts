@@ -25,6 +25,8 @@ export const catalogItem = (n: number, over: Json = {}): Json => ({
   createdAt: "2026-11-01T10:00:00.000Z",
   updatedAt: "2026-11-01T10:00:00.000Z",
   lockVersion: "1",
+  firstImageId: null,
+  imageCount: 0,
   ...over,
 });
 
@@ -64,6 +66,7 @@ export class MockCatalogApi {
       path.startsWith("/api/admin/catalog") ||
       path.startsWith("/api/admin/quote-templates") ||
       path.endsWith("/from-catalog") ||
+      path.endsWith("/catalog-images") ||
       path.endsWith("/save-to-catalog") ||
       (path.endsWith("/duplicate") && path.split("/").length === 6) ||
       path.endsWith("/save-as-template") ||
@@ -108,15 +111,27 @@ export class MockCatalogApi {
     if (method === "POST" && path.endsWith("/from-catalog")) {
       const item = this.items.find((i) => i["id"] === b["catalogItemId"]);
       if (item === undefined) return [404, {}];
+      const detail = this.quotes.append({
+        section: b["sheet"],
+        service: item["service"],
+        category: item["category"],
+        supplier: item["supplierName"],
+      }) as Json;
+      // A catalog item with pictures: `imagesSkipped` on the item stands for the ones that did not fit.
+      const skipped = Number(item["imagesSkipped"] ?? 0);
+      const added = Number(item["imageCount"]) - skipped;
       return [
         201,
-        this.quotes.append({
-          section: b["sheet"],
-          service: item["service"],
-          category: item["category"],
-          supplier: item["supplierName"],
-        }),
+        item["imageCount"] === 0
+          ? detail
+          : { ...detail, imagesAdded: added, imagesSkipped: skipped },
       ];
+    }
+    if (method === "POST" && path.endsWith("/catalog-images")) {
+      const item = this.items.find((i) => i["id"] === b["catalogItemId"]);
+      if (item === undefined) return [404, {}];
+      const skipped = Number(item["imagesSkipped"] ?? 0);
+      return [200, { imagesAdded: Number(item["imageCount"]) - skipped, imagesSkipped: skipped }];
     }
     if (method === "POST" && path.endsWith("/save-to-catalog")) return [201, catalogItem(9)];
     if (method === "POST" && path === `${base}/duplicate`) {

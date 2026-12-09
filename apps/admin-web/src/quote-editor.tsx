@@ -11,10 +11,11 @@ import {
   ToastProvider,
   useToast,
 } from "@travelos/design-system";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   AdminApiError,
+  addAdminCatalogImagesToQuoteLine,
   applyAdminQuoteMargin,
   archiveAdminQuote,
   convertAdminQuoteToTrip,
@@ -24,6 +25,7 @@ import {
   saveAdminQuoteLineToCatalog,
 } from "./api.js";
 import { crmErrorMessage, isAuthenticationRequired } from "./crm-shared.js";
+import { catalogImagesNotices } from "./catalog/catalog-images-notice.js";
 import { DraftTextArea } from "./quote-fields.js";
 import { STATE_LABELS, daysBetween } from "./quote-format.js";
 import { ProposalEditor } from "./proposal-editor.js";
@@ -55,8 +57,16 @@ function QuoteEditorBody({
   const editor = useQuoteEditor(quoteId, onAuthenticationRequired);
   const { detail, run, load, saving } = editor;
   const { notify } = useToast();
-  const actions = useQuoteActions(editor, quoteId);
   const gallery = useQuoteImages(quoteId, onAuthenticationRequired);
+  const reloadGallery = gallery.reload;
+  const onCatalogImages = useCallback(
+    (added: number, skipped: number): void => {
+      void reloadGallery();
+      for (const notice of catalogImagesNotices(added, skipped)) notify(notice.text, notice.tone);
+    },
+    [reloadGallery, notify],
+  );
+  const actions = useQuoteActions(editor, quoteId, onCatalogImages);
   const places = useQuotePlaceTools();
   const [sending, setSending] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
@@ -120,6 +130,17 @@ function QuoteEditorBody({
       (failure: unknown) => {
         if (isAuthenticationRequired(failure)) onAuthenticationRequired();
         else notify(crmErrorMessage(failure), "danger");
+      },
+    );
+  };
+  /** A catalog item was picked into an existing line: its pictures follow into the proposal. */
+  const catalogPicked = (line: { id: string }, item: { id: string; imageCount: number }): void => {
+    if (item.imageCount === 0) return;
+    addAdminCatalogImagesToQuoteLine(id, line.id, item.id).then(
+      (copied) => onCatalogImages(copied.imagesAdded, copied.imagesSkipped),
+      (failure: unknown) => {
+        if (isAuthenticationRequired(failure)) onAuthenticationRequired();
+        else notify("Não foi possível copiar as imagens do catálogo.", "danger");
       },
     );
   };
@@ -259,6 +280,7 @@ function QuoteEditorBody({
                     editable={editable}
                     focusRequest={focusRequest}
                     onPatchLine={patchLine}
+                    onCatalogPicked={catalogPicked}
                     onAddLine={(section, service, category) =>
                       addLine({ section, service, category })
                     }

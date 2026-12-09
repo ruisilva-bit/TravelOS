@@ -378,6 +378,8 @@ export const AdminQuoteDetailV1ResponseSchema = z.object({
   today: ISO_DATE,
   /** Only on the answer to "duplicate quote": how many proposal pictures could not be copied. */
   imagesSkipped: z.number().int().min(0).optional(),
+  /** Only on the answer to "line from catalog": how many catalog pictures were added to the proposal. */
+  imagesAdded: z.number().int().min(0).optional(),
 });
 
 export const AdminQuoteListV1ResponseSchema = z.object({

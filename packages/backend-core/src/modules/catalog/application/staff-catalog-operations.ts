@@ -77,6 +77,16 @@ export interface StaffCatalogOperationsDependencies extends StaffAuthorizationDe
   readonly repository: CatalogRepository;
   /** Read only: a saved line is copied from its quote aggregate. */
   readonly quoteRepository: QuoteRepository;
+  /**
+   * "Guardar no catálogo": copies the PROPOSAL pictures linked to the line (at most 12) onto the new item and
+   * returns how many were copied. Absent: pictures are not copied.
+   */
+  readonly copyLineImages?: (
+    agencyId: OpaqueId,
+    source: { readonly quoteId: OpaqueId; readonly lineId: OpaqueId },
+    itemId: OpaqueId,
+    authorization: StaffAuthorizationOperationProof,
+  ) => Promise<number>;
 }
 
 export interface StaffCatalogOperations {
@@ -311,6 +321,13 @@ export const createStaffCatalogOperations = (
         details: catalogDetailsFromLine(line),
       });
       const itemId = await repository.createItem(agencyId, draft, authorization);
+      // The line's proposal pictures follow into the catalog; a picture that cannot be copied is left out.
+      await dependencies.copyLineImages?.(
+        agencyId,
+        { quoteId: quoteKey, lineId: lineKey },
+        itemId,
+        authorization,
+      );
       return readBack(agencyId, itemId, authorization);
     },
   };

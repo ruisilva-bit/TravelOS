@@ -45,6 +45,8 @@ export interface QuoteGridProps {
   /** Focus (and briefly highlight) a cell; `nonce` lets the same one be requested again. */
   readonly focusRequest: FocusRequest | null;
   readonly onPatchLine: (line: QuoteLine, patch: Partial<QuoteLine>) => void;
+  /** A catalog item was applied to an existing line (its pictures may follow into the proposal). */
+  readonly onCatalogPicked: (line: QuoteLine, item: CatalogItem) => void;
   readonly onAddLine: (
     section: QuoteSection,
     service: string,
@@ -80,6 +82,7 @@ export function QuoteGrid({
   editable,
   focusRequest,
   onPatchLine,
+  onCatalogPicked,
   onAddLine,
   onPasteLines,
   onCreateFromCatalog,
@@ -151,6 +154,7 @@ export function QuoteGrid({
       return;
     }
     onPatchLine(line, { ...catalogFields(item), ...catalogPrices(item, quote.currencyCode) });
+    onCatalogPicked(line, item);
   };
 
   const toggleType = (line: QuoteLine): void =>
@@ -370,6 +374,7 @@ export function QuoteGrid({
             ...catalogFields(current.item),
             ...(withPrices ? catalogPrices(current.item, quote.currencyCode) : {}),
           });
+          onCatalogPicked(current.line, current.item);
         }}
       />
       <Dialog

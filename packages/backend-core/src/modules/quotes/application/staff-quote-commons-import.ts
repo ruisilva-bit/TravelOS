@@ -12,11 +12,30 @@ import {
 import {
   QUOTE_IMAGE_MAX_BYTES,
   checkQuoteImageBytes,
+  type QuoteImageAttribution,
   type QuoteImageRecord,
 } from "../domain/quote-image.js";
-import { requireStore, storeCheckedPicture } from "./quote-image-storage.js";
+import { requireStore, storeCheckedPicture, type CheckedPicture } from "./quote-image-storage.js";
 import { QuoteImageRejectedError, type QuoteImageRepository } from "./quote-image-ports.js";
 import type { DocumentFileStore } from "../../documents/domain/document-file.js";
+
+/** The checked bytes and credits of the free Commons picture behind a title (nothing is stored). */
+export const fetchCommonsPicture = async (
+  commons: CommonsImageSource,
+  rawTitle: unknown,
+): Promise<{ readonly picture: CheckedPicture; readonly attribution: QuoteImageAttribution }> => {
+  const title = normalizeCommonsFileTitle(rawTitle);
+  const file = await commons.resolve(title);
+  if (file === null) throw new CommonsImportRefusedError();
+  const bytes = await commons.download(file.downloadUrl, QUOTE_IMAGE_MAX_BYTES);
+  // Magic bytes decide the type; the declared one is not trusted.
+  const checked = checkQuoteImageBytes(bytes, null);
+  if (!checked.ok) throw new QuoteImageRejectedError(checked.reason);
+  return {
+    picture: { bytes, mime: checked.mime, width: checked.width, height: checked.height },
+    attribution: file.attribution,
+  };
+};
 
 export const importCommonsPicture = async (
   dependencies: {
@@ -34,53 +53,42 @@ export const importCommonsPicture = async (
 ): Promise<QuoteImageRecord | null> => {
   const { repository, commons } = dependencies;
   const { agencyId, quoteId, authorization } = target;
-  const title = normalizeCommonsFileTitle(rawTitle);
-  const file = await commons.resolve(title);
-  if (file === null) throw new CommonsImportRefusedError();
-  const bytes = await commons.download(file.downloadUrl, QUOTE_IMAGE_MAX_BYTES);
-  // Magic bytes decide the type; the declared one is not trusted.
-  const checked = checkQuoteImageBytes(bytes, null);
-  if (!checked.ok) throw new QuoteImageRejectedError(checked.reason);
+  const { picture, attribution } = await fetchCommonsPicture(commons, rawTitle);
   requireStore(dependencies.fileStore);
-  return storeCheckedPicture(
-    dependencies,
-    target,
-    { bytes, mime: checked.mime, width: checked.width, height: checked.height },
-    async (imageId) => {
-      const credited = await repository.setAttribution(
-        agencyId,
-        quoteId,
-        imageId,
-        file.attribution,
-        authorization,
-      );
-      if (credited !== "UPDATED") throw new Error(`Unexpected attribution outcome: ${credited}`);
-      const created = await repository.readImage(agencyId, quoteId, imageId, authorization);
-      if (created === null) throw new Error("Imported quote image is missing");
-      // A picture imported from the picker goes to the proposal; staff place it afterwards.
-      const promoted = await repository.updateImage(
-        agencyId,
-        quoteId,
-        imageId,
-        created.record.lockVersion,
-        {
-          purpose: "PROPOSAL",
-          lineId: null,
-          isCover: false,
-          caption: null,
-          position: created.record.position,
-        },
-        authorization,
-      );
-      if (promoted !== "UPDATED") throw new Error(`Unexpected update outcome: ${promoted}`);
-      const updated = await repository.readImage(
-        agencyId,
-        quoteId,
-        asOpaqueId(imageId),
-        authorization,
-      );
-      if (updated === null) throw new Error("Imported quote image is missing");
-      return updated.record;
-    },
-  );
+  return storeCheckedPicture(dependencies, target, picture, async (imageId) => {
+    const credited = await repository.setAttribution(
+      agencyId,
+      quoteId,
+      imageId,
+      attribution,
+      authorization,
+    );
+    if (credited !== "UPDATED") throw new Error(`Unexpected attribution outcome: ${credited}`);
+    const created = await repository.readImage(agencyId, quoteId, imageId, authorization);
+    if (created === null) throw new Error("Imported quote image is missing");
+    // A picture imported from the picker goes to the proposal; staff place it afterwards.
+    const promoted = await repository.updateImage(
+      agencyId,
+      quoteId,
+      imageId,
+      created.record.lockVersion,
+      {
+        purpose: "PROPOSAL",
+        lineId: null,
+        isCover: false,
+        caption: null,
+        position: created.record.position,
+      },
+      authorization,
+    );
+    if (promoted !== "UPDATED") throw new Error(`Unexpected update outcome: ${promoted}`);
+    const updated = await repository.readImage(
+      agencyId,
+      quoteId,
+      asOpaqueId(imageId),
+      authorization,
+    );
+    if (updated === null) throw new Error("Imported quote image is missing");
+    return updated.record;
+  });
 };

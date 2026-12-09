@@ -3,6 +3,8 @@ import { asOpaqueId } from "@travelos/backend-core";
 import {
   AdminIdempotencyKeySchema,
   AdminQuoteAddLineFromCatalogV1RequestSchema,
+  AdminQuoteLineCatalogImagesV1RequestSchema,
+  AdminCatalogImagesCopiedV1ResponseSchema,
   AdminQuoteDuplicateV1RequestSchema,
   AdminQuoteFromTemplateV1RequestSchema,
   AdminQuoteSaveTemplateV1RequestSchema,
@@ -521,6 +523,23 @@ export const registerAdminQuoteRoutes = (
         section: body.sheet,
       });
       send(response, 201, quoteView(view));
+    }),
+  );
+
+  application.post(
+    "/api/admin/quotes/:quoteId/lines/:lineId/catalog-images",
+    handle(async (request, response) => {
+      requireOrigin(request, options);
+      const body = parseBody(AdminQuoteLineCatalogImagesV1RequestSchema, request.body);
+      const copied = await operations.addCatalogImagesToLine(
+        cookieOf(request),
+        idParam(request, "quoteId"),
+        {
+          lineId: idParam(request, "lineId"),
+          catalogItemId: asOpaqueId(body.catalogItemId),
+        },
+      );
+      send(response, 200, AdminCatalogImagesCopiedV1ResponseSchema.parse(copied));
     }),
   );
 

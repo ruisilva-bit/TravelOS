@@ -31,6 +31,9 @@ import {
   createPostgresPublicQuoteOperations,
   createPostgresStaffQuoteImageOperations,
   createQuoteImageCopier,
+  createCatalogImageToQuoteCopier,
+  createLineImageToCatalogCopier,
+  createPostgresStaffCatalogImageOperations,
   createPostgresStaffQuoteOperations,
   createPostgresStaffCatalogOperations,
   createPostgresAgencyProfileRepository,
@@ -204,9 +207,17 @@ const createAdminAuthOptions = async (
       directory: process.env["TRAVELOS_DOCUMENTS_DIR"],
       subdirectory: "quote-images",
     });
+    // Catalog pictures: same key, their own folder (catalog-images).
+    const catalogImageStore = await openEncryptedFileStore({
+      readKey: () => readDocumentKeyFile(),
+      directory: process.env["TRAVELOS_DOCUMENTS_DIR"],
+      subdirectory: "catalog-images",
+    });
+    const imageStores = { catalogStore: catalogImageStore, quoteStore: quoteImageStore };
     const quoteOperations = createPostgresStaffQuoteOperations(persistence, {
       sessionResolver,
       copyProposalImages: createQuoteImageCopier(persistence, quoteImageStore),
+      copyCatalogImages: createCatalogImageToQuoteCopier(persistence, imageStores),
       shareTokens: shareTokenCrypto,
       publicBaseUrl: `http://${manifest.hosts.admin}`,
       // Customers get the website link when the gateway is on; staff keep the LAN page.
@@ -217,6 +228,7 @@ const createAdminAuthOptions = async (
     });
     const catalogOperations = createPostgresStaffCatalogOperations(persistence, {
       sessionResolver,
+      copyLineImages: createLineImageToCatalogCopier(persistence, imageStores),
       nowEpochMs: Date.now,
     });
     // Hotel and place lookups (OpenStreetMap, Wikimedia Commons): no database, staff permission checked first.
@@ -272,6 +284,12 @@ const createAdminAuthOptions = async (
       sessionResolver,
       nowEpochMs: Date.now,
       fileStore: quoteImageStore,
+      commons: commonsImageSource,
+    });
+    const catalogImageOperations = createPostgresStaffCatalogImageOperations(persistence, {
+      sessionResolver,
+      nowEpochMs: Date.now,
+      fileStore: catalogImageStore,
       commons: commonsImageSource,
     });
     const publicQuoteImageOperations = createPostgresPublicQuoteImageOperations(persistence, {
@@ -345,6 +363,7 @@ const createAdminAuthOptions = async (
           quoteOperations,
           quoteImageOperations,
           catalogOperations,
+          catalogImageOperations,
           placeOperations,
           pipelineOperations,
           staffInvitationOperations,

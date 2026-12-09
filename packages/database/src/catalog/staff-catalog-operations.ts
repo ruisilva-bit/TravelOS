@@ -11,7 +11,7 @@ import { createPostgresCatalogRepository } from "./catalog-repository.js";
 
 export type PostgresStaffCatalogDependencies = Pick<
   StaffCatalogOperationsDependencies,
-  "sessionResolver" | "nowEpochMs"
+  "sessionResolver" | "nowEpochMs" | "copyLineImages"
 >;
 
 /** Authorized catalog use cases over the PostgreSQL adapter. */

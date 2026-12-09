@@ -3,15 +3,16 @@ import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 
 import { lineLabel } from "./proposal-content.js";
-import { useImageBlobUrl } from "./quote-image-blob.js";
+import { useContentBlobUrl } from "./quote-image-blob.js";
+import type { GalleryImage } from "./quote-gallery-item.js";
 import type { QuoteLine } from "./quote-format.js";
-import type { ImagePatch, QuoteImage } from "./use-quote-images.js";
+import type { ImagePatch } from "./use-quote-images.js";
 
 const FOCUSABLE =
   'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /** The credit line of an imported free picture: author, licence and where it comes from. */
-function ImageCredit({ image }: { readonly image: QuoteImage }) {
+function ImageCredit({ image }: { readonly image: GalleryImage }) {
   const credit = image.attribution;
   if (credit === null) return null;
   const licenceUrl = credit.licenceUrl?.startsWith("https://") === true ? credit.licenceUrl : null;
@@ -33,33 +34,21 @@ function ImageCredit({ image }: { readonly image: QuoteImage }) {
   );
 }
 
-function Details({
+/** What only a quote picture has: use in the proposal, cover and line. */
+function QuoteImageFields({
   image,
   lines,
   sent,
   onPatch,
 }: {
-  readonly image: QuoteImage;
+  readonly image: Extract<GalleryImage, { purpose: string }>;
   readonly lines: readonly QuoteLine[];
   readonly sent: boolean;
   readonly onPatch: (change: ImagePatch) => void;
 }) {
-  const [caption, setCaption] = useState<string | null>(null);
   const forProposal = image.purpose === "PROPOSAL";
   return (
-    <div className="qg-side">
-      <TextField
-        label="Legenda"
-        maxLength={200}
-        value={caption ?? image.caption ?? ""}
-        onChange={(event) => setCaption(event.target.value)}
-        onBlur={() => {
-          if (caption === null) return;
-          const next = caption.trim() === "" ? null : caption.trim();
-          setCaption(null);
-          if (next !== image.caption) onPatch({ caption: next });
-        }}
-      />
+    <>
       <CheckboxField
         label="Usar na proposta"
         checked={forProposal}
@@ -98,37 +87,76 @@ function Details({
       ) : (
         <p className="pe-hint">Print de referência (interno): só a agência o vê.</p>
       )}
+    </>
+  );
+}
+
+function Details({
+  image,
+  quote,
+  onPatch,
+}: {
+  readonly image: GalleryImage;
+  readonly quote: QuoteContext | undefined;
+  readonly onPatch: (change: ImagePatch) => void;
+}) {
+  const [caption, setCaption] = useState<string | null>(null);
+  return (
+    <div className="qg-side">
+      <TextField
+        label="Legenda"
+        maxLength={200}
+        value={caption ?? image.caption ?? ""}
+        onChange={(event) => setCaption(event.target.value)}
+        onBlur={() => {
+          if (caption === null) return;
+          const next = caption.trim() === "" ? null : caption.trim();
+          setCaption(null);
+          if (next !== image.caption) onPatch({ caption: next });
+        }}
+      />
+      {quote === undefined || !("purpose" in image) ? (
+        <ImageCredit image={image} />
+      ) : (
+        <QuoteImageFields image={image} lines={quote.lines} sent={quote.sent} onPatch={onPatch} />
+      )}
     </div>
   );
 }
 
+/** Only a quote has lines and a sent state; a catalog item's lightbox shows the caption and the credit. */
+export interface QuoteContext {
+  readonly lines: readonly QuoteLine[];
+  readonly sent: boolean;
+}
+
 /** Large view with a side panel. Focus goes in, Tab stays inside, and Esc returns focus to the thumbnail. */
-export function GalleryLightbox({
-  quoteId,
+export function GalleryLightbox<TImage extends GalleryImage>({
+  contentUrl,
   images,
   index,
-  lines,
-  sent,
+  quote,
   paused,
   onIndex,
   onClose,
   onPatch,
   onAskDelete,
 }: {
-  readonly quoteId: string;
-  readonly images: readonly QuoteImage[];
+  /** Same-origin address of the bytes of a picture id. */
+  readonly contentUrl: (imageId: string) => string;
+  readonly images: readonly TImage[];
   readonly index: number;
-  readonly lines: readonly QuoteLine[];
-  readonly sent: boolean;
+  /** Present for a quote picture; absent for a catalog picture. */
+  readonly quote?: QuoteContext;
   /** True while a confirmation is open on top: keys belong to it. */
   readonly paused: boolean;
   readonly onIndex: (index: number) => void;
   readonly onClose: () => void;
   readonly onPatch: (id: string, change: ImagePatch) => void;
-  readonly onAskDelete: (image: QuoteImage) => void;
+  readonly onAskDelete: (image: TImage) => void;
 }) {
   const image = images[index];
-  const url = useImageBlobUrl(quoteId, image?.id ?? "");
+  const url = useContentBlobUrl(image === undefined ? null : contentUrl(image.id));
   const box = useRef<HTMLDivElement>(null);
   const lastId = useRef(image?.id ?? "");
   lastId.current = image?.id ?? lastId.current;
@@ -165,6 +193,13 @@ export function GalleryLightbox({
   }, [paused, index, images.length, image, onClose, onIndex, onAskDelete]);
 
   const trap = (event: KeyboardEvent<HTMLDivElement>): void => {
+    // Inside another dialog (a catalog item) Esc must close only this view, not the dialog under it.
+    if (event.key === "Escape" && !paused) {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+      return;
+    }
     if (event.key !== "Tab" || box.current === null) return;
     const items = Array.from(box.current.querySelectorAll<HTMLElement>(FOCUSABLE));
     const first = items[0];
@@ -223,8 +258,7 @@ export function GalleryLightbox({
         <Details
           key={image.id}
           image={image}
-          lines={lines}
-          sent={sent}
+          quote={quote}
           onPatch={(change) => onPatch(image.id, change)}
         />
       </div>

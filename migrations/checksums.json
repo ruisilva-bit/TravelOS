@@ -81,6 +81,10 @@
     {
       "file": "0020_place_lookup.cjs",
       "sha256": "2c71f98d4b4b3727f14066f72516137f2b40e528dd2c2bb127441cb931c8e8a3"
+    },
+    {
+      "file": "0021_catalog_images.cjs",
+      "sha256": "6252035db4f8c117c7f3f54574dfe64d74935e21cdc09a3c96635116a4227d8b"
     }
   ]
 }

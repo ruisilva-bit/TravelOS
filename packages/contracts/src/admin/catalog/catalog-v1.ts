@@ -84,6 +84,9 @@ export const AdminCatalogItemV1ResponseSchema = z.object({
   createdAt: z.iso.datetime({ offset: true }),
   updatedAt: z.iso.datetime({ offset: true }),
   lockVersion: AdminLockVersionSchema,
+  /** The first picture (for the list thumbnail) and how many pictures the item has. */
+  firstImageId: AdminOpaqueIdSchema.nullable(),
+  imageCount: z.number().int().min(0).max(12),
 });
 
 export const AdminCatalogListV1ResponseSchema = z.object({

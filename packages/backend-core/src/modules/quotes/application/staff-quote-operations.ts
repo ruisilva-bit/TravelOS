@@ -56,6 +56,7 @@ import {
 import {
   QUOTE_LIST_MAXIMUM_LIMIT,
   QUOTE_VALIDITY_DAYS,
+  QuoteLineNotFoundError,
   QuoteNotFoundError,
   QuoteTemplateNotFoundError,
   QuoteRuleError,
@@ -413,6 +414,8 @@ export interface QuoteView {
   readonly today: string;
   /** Only on the answer to duplicateQuote: proposal pictures that could not be copied (0 when all were). */
   readonly imagesSkipped?: number;
+  /** Only on the answer to addLineFromCatalog: catalog pictures added to the proposal. */
+  readonly imagesAdded?: number;
 }
 
 export interface SentQuote {
@@ -446,6 +449,20 @@ export interface StaffQuoteOperationsDependencies extends StaffAuthorizationDepe
     created: QuoteAggregate,
     authorization: StaffAuthorizationOperationProof,
   ) => Promise<{ readonly aggregate: QuoteAggregate; readonly skipped: number }>;
+  /**
+   * Copies the pictures of a catalog item onto a quote as PROPOSAL pictures linked to a line (bytes copied into
+   * the quote-pictures store, credits kept, at most 60 pictures per quote). Null when the item does not exist.
+   * Absent: nothing is copied.
+   */
+  readonly copyCatalogImages?: (
+    agencyId: OpaqueId,
+    target: {
+      readonly quoteId: OpaqueId;
+      readonly lineId: OpaqueId;
+      readonly catalogItemId: OpaqueId;
+    },
+    authorization: StaffAuthorizationOperationProof,
+  ) => Promise<{ readonly added: number; readonly skipped: number } | null>;
 }
 
 export interface StaffQuoteOperations {
@@ -559,6 +576,15 @@ export interface StaffQuoteOperations {
     quoteId: OpaqueId,
     input: { readonly catalogItemId: OpaqueId; readonly section: QuoteLineSection },
   ): Promise<QuoteView>;
+  /**
+   * A catalog item was picked into an existing line: its pictures are copied onto the quote as PROPOSAL pictures
+   * linked to that line (60 per quote at most; the extras are counted as skipped).
+   */
+  addCatalogImagesToLine(
+    cookieHeader: unknown,
+    quoteId: OpaqueId,
+    input: { readonly lineId: OpaqueId; readonly catalogItemId: OpaqueId },
+  ): Promise<{ readonly imagesAdded: number; readonly imagesSkipped: number }>;
   saveAsTemplate(
     cookieHeader: unknown,
     quoteId: OpaqueId,
@@ -1065,10 +1091,48 @@ export const createStaffQuoteOperations = (
       );
       if (result.outcome === "ITEM_NOT_FOUND") throw new CatalogItemNotFoundError();
       assertQuoteWriteOutcome(result.outcome);
-      return viewOf(
-        (await repository.readAggregate(agencyId, key, authorization)) ?? aggregate,
-        isoDay(nowMs(dependencies)),
+      // The item's pictures follow into the proposal, linked to the new line (the line itself is already made).
+      const copied =
+        dependencies.copyCatalogImages === undefined || result.lineId === null
+          ? { added: 0, skipped: 0 }
+          : ((await dependencies.copyCatalogImages(
+              agencyId,
+              { quoteId: key, lineId: result.lineId, catalogItemId: catalogItem },
+              authorization,
+            )) ?? { added: 0, skipped: 0 });
+      return {
+        ...viewOf(
+          (await repository.readAggregate(agencyId, key, authorization)) ?? aggregate,
+          isoDay(nowMs(dependencies)),
+        ),
+        imagesAdded: copied.added,
+        imagesSkipped: copied.skipped,
+      };
+    },
+
+    async addCatalogImagesToLine(cookieHeader, quoteId, input) {
+      const key = requireId(quoteId, "Quote");
+      const lineKey = requireId(input.lineId, "Line");
+      const catalogItem = requireId(input.catalogItemId, "Catalog item");
+      const { agencyId, authorization, aggregate } = await loadAggregate(
+        dependencies,
+        cookieHeader,
+        key,
+        QUOTE_PERMISSION_REQUIREMENTS.EDIT,
       );
+      if (aggregate.quote.state !== "DRAFT")
+        throw new QuoteRuleError("NOT_DRAFT", "Só é possível alterar um orçamento em rascunho");
+      if (!aggregate.lines.some((line) => line.id === lineKey)) throw new QuoteLineNotFoundError();
+      const copied =
+        dependencies.copyCatalogImages === undefined
+          ? { added: 0, skipped: 0 }
+          : await dependencies.copyCatalogImages(
+              agencyId,
+              { quoteId: key, lineId: lineKey, catalogItemId: catalogItem },
+              authorization,
+            );
+      if (copied === null) throw new CatalogItemNotFoundError();
+      return { imagesAdded: copied.added, imagesSkipped: copied.skipped };
     },
 
     async saveAsTemplate(cookieHeader, quoteId, input) {

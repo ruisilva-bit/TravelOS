@@ -1,0 +1,28 @@
+export interface CatalogImagesNotice {
+  readonly text: string;
+  readonly tone: "success" | "danger";
+}
+
+/** pt-PT toasts after the pictures of a catalog item were copied into the proposal. */
+export const catalogImagesNotices = (added: number, skipped: number): CatalogImagesNotice[] => {
+  const notices: CatalogImagesNotice[] = [];
+  if (added > 0) {
+    notices.push({
+      text:
+        added === 1
+          ? "1 imagem do catálogo adicionada à proposta."
+          : `${String(added)} imagens do catálogo adicionadas à proposta.`,
+      tone: "success",
+    });
+  }
+  if (skipped > 0) {
+    notices.push({
+      text:
+        skipped === 1
+          ? "1 imagem do catálogo não foi adicionada: o orçamento já tem o máximo de 60 imagens."
+          : `${String(skipped)} imagens do catálogo não foram adicionadas: o orçamento já tem o máximo de 60 imagens.`,
+      tone: "danger",
+    });
+  }
+  return notices;
+};

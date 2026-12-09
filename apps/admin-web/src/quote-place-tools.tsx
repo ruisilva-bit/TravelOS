@@ -1,6 +1,7 @@
 import { useToast } from "@travelos/design-system";
 import { useState } from "react";
 
+import { importAdminCommonsImage } from "./api.js";
 import { CommonsPhotosDialog } from "./places/commons-photos-dialog.js";
 import { HotelSearchDialog, lineTextOfPlace } from "./places/hotel-search-dialog.js";
 import type { QuoteDetail, QuoteLine } from "./quote-format.js";
@@ -64,7 +65,7 @@ export function QuotePlaceDialogs({
       )}
       {tools.photos === null ? null : (
         <CommonsPhotosDialog
-          quoteId={detail.quote.id}
+          importPhoto={(title) => importAdminCommonsImage(detail.quote.id, title)}
           initialQuery={tools.photos.query}
           autoSearch={tools.photos.auto}
           onClose={tools.closePhotos}

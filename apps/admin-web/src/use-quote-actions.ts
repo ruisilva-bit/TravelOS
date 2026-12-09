@@ -40,7 +40,12 @@ const idsOf = (detail: QuoteDetail | null): Set<string> =>
   new Set(detail === null ? [] : detail.lines.map((line) => line.id));
 
 /** Every write the quote sheet makes. Each goes through the editor's queue (fresh lock versions). */
-export function useQuoteActions(editor: ReturnType<typeof useQuoteEditor>, quoteId: string) {
+export function useQuoteActions(
+  editor: ReturnType<typeof useQuoteEditor>,
+  quoteId: string,
+  /** The pictures of a catalog item were copied into the proposal (how many, how many did not fit). */
+  onCatalogImages?: (added: number, skipped: number) => void,
+) {
   const { run } = editor;
 
   const patchHeader = useCallback(
@@ -110,9 +115,12 @@ export function useQuoteActions(editor: ReturnType<typeof useQuoteEditor>, quote
         before = idsOf(current);
         return addAdminQuoteLineFromCatalog(quoteId, { catalogItemId, sheet: section });
       });
+      const added = after?.imagesAdded ?? 0;
+      const skipped = after?.imagesSkipped ?? 0;
+      if (added + skipped > 0) onCatalogImages?.(added, skipped);
       return after?.lines.find((entry) => !before.has(entry.id))?.id ?? null;
     },
-    [run, quoteId],
+    [run, quoteId, onCatalogImages],
   );
 
   /** Pasted block: one line per row, created one after the other. */

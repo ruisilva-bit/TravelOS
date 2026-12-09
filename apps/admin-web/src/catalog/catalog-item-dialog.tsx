@@ -12,6 +12,7 @@ import {
 } from "../quote-format.js";
 import type { QuoteCategory } from "../quote-format.js";
 import type { CatalogItem } from "./catalog-cells.js";
+import { CatalogImagesSection } from "./catalog-images-section.js";
 
 type Form = Record<string, string>;
 
@@ -59,11 +60,14 @@ export function CatalogItemDialog({
   item,
   onClose,
   onSaved,
+  onImagesChanged,
   onAuthenticationRequired,
 }: {
   readonly item: CatalogItem | null;
   readonly onClose: () => void;
   readonly onSaved: () => void;
+  /** The pictures of the item changed (they save at once, not with «Guardar»): the list should reload. */
+  readonly onImagesChanged: () => void;
   readonly onAuthenticationRequired: () => void;
 }) {
   const [form, setForm] = useState<Form>(() => initial(item));
@@ -186,6 +190,17 @@ export function CatalogItemDialog({
           </div>
         )}
         {field("imageUrl", "Imagem (endereço https)", { maxLength: 1000 })}
+        {item === null ? (
+          <p className="pe-hint">Guarde o item para poder adicionar imagens.</p>
+        ) : (
+          <CatalogImagesSection
+            itemId={item.id}
+            query={item.service}
+            known={`${String(item.imageCount)}:${item.firstImageId ?? ""}`}
+            onAuthenticationRequired={onAuthenticationRequired}
+            onChanged={onImagesChanged}
+          />
+        )}
       </div>
     </Dialog>
   );

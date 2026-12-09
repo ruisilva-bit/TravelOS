@@ -3,9 +3,14 @@ import { useMemo } from "react";
 
 import type { AdminCatalogItemV1Response } from "@travelos/contracts/admin";
 
-import { listAdminCatalogItems, listAdminCatalogSuppliers } from "../api.js";
+import {
+  adminCatalogImageContentUrl,
+  listAdminCatalogItems,
+  listAdminCatalogSuppliers,
+} from "../api.js";
 import { GridCell } from "../grid/index.js";
 import type { GridCellProps, GridSuggestion } from "../grid/index.js";
+import { useContentBlobUrl } from "../quote-image-blob.js";
 import { CATEGORY_CHIP_LABELS, categoryTone, minorToDecimal } from "../quote-format.js";
 import { useSuggestSearch } from "./use-suggest-search.js";
 
@@ -79,5 +84,17 @@ export function SupplierCell({
         },
       }}
     />
+  );
+}
+
+/** The first picture of a catalog item as a small thumbnail (an empty box when it has none). */
+export function CatalogThumb({ item }: { readonly item: CatalogItem }) {
+  const url = useContentBlobUrl(
+    item.firstImageId === null ? null : adminCatalogImageContentUrl(item.id, item.firstImageId),
+  );
+  return (
+    <span className="cat-thumb">
+      {url === null ? null : <img src={url} alt={`Imagem de ${item.service}`} />}
+    </span>
   );
 }

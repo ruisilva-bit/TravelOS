@@ -215,3 +215,36 @@
     overflow: auto;
   }
 }
+
+/* Pictures of a catalog item (inside the item dialog) and the thumbnail in the catalog list. */
+.cat-images {
+  margin: 0;
+}
+.cat-images__title {
+  margin: 0;
+  padding: var(--space-3) var(--space-4) 0;
+  font-size: var(--font-size-md);
+}
+.cat-images__panel {
+  max-height: none;
+  overflow-y: visible;
+  border-top: 0;
+}
+.cat-thumb {
+  display: inline-grid;
+  place-items: center;
+  width: 3rem;
+  height: 2.25rem;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+}
+.cat-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* Over a dialog (catalog item) the large view hides what is behind it. */
+.ds-dialog .qg-lightbox {
+  background: rgb(19 20 22 / 0.94);
+}

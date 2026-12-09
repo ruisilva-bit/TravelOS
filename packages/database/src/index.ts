@@ -35,6 +35,11 @@ export { createPostgresStaffCrmOperations } from "./crm/staff-crm-operations.js"
 export { createPostgresQuoteRepository } from "./quotes/quote-repository.js";
 export { createPostgresCatalogRepository } from "./catalog/catalog-repository.js";
 export { createPostgresStaffCatalogOperations } from "./catalog/staff-catalog-operations.js";
+export { createPostgresStaffCatalogImageOperations } from "./catalog/staff-catalog-image-operations.js";
+export {
+  createCatalogImageToQuoteCopier,
+  createLineImageToCatalogCopier,
+} from "./quotes/catalog-image-copy.js";
 export { createPostgresAgencyProfileRepository } from "./agency-profile/agency-profile-repository.js";
 export {
   createPostgresReadyMessageRepository,

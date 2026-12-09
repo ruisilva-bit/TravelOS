@@ -24,6 +24,7 @@ import type {
   StaffRequestFormOperations,
   StaffCrmOperations,
   StaffQuoteOperations,
+  StaffCatalogImageOperations,
   StaffQuoteImageOperations,
   StaffCatalogOperations,
   StaffPlaceOperations,
@@ -92,6 +93,7 @@ export interface AdminAuthBridgeOptions {
   readonly quoteOperations?: StaffQuoteOperations;
   readonly quoteImageOperations?: StaffQuoteImageOperations;
   readonly catalogOperations?: StaffCatalogOperations;
+  readonly catalogImageOperations?: StaffCatalogImageOperations;
   readonly placeOperations?: StaffPlaceOperations;
   readonly pipelineOperations?: StaffPipelineOperations;
   readonly agencyProfileOperations?: StaffAgencyProfileOperations;
@@ -329,6 +331,9 @@ export const registerAdminAuthBridge = (
       ...(options.catalogOperations === undefined
         ? {}
         : { catalogOperations: options.catalogOperations }),
+      ...(options.catalogImageOperations === undefined
+        ? {}
+        : { catalogImageOperations: options.catalogImageOperations }),
       ...(options.placeOperations === undefined
         ? {}
         : { placeOperations: options.placeOperations }),

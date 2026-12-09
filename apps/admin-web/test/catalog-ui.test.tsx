@@ -437,3 +437,61 @@ describe("catalog settings screen", () => {
     expect(await screen.findByText("Sem modelos")).toBeInTheDocument();
   });
 });
+
+describe("pictures of a catalog item reach the proposal", () => {
+  it("says how many pictures a catalog line brought to the proposal", async () => {
+    await open();
+    catalog.items[0]!["imageCount"] = 2;
+    const input = typeInto("Serviço da nova linha", "hotel");
+    await screen.findByRole("listbox");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(
+      await screen.findByText("2 imagens do catálogo adicionadas à proposta."),
+    ).toBeInTheDocument();
+  });
+
+  it("also says which pictures did not fit in the quote", async () => {
+    await open();
+    Object.assign(catalog.items[0]!, { imageCount: 3, imagesSkipped: 1 });
+    const input = typeInto("Serviço da nova linha", "hotel");
+    await screen.findByRole("listbox");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(
+      await screen.findByText("2 imagens do catálogo adicionadas à proposta."),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        "1 imagem do catálogo não foi adicionada: o orçamento já tem o máximo de 60 imagens.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("copies the pictures when the item is picked into an existing line, and says nothing for an item without pictures", async () => {
+    await open();
+    catalog.items[0]!["imageCount"] = 1;
+    typeInto("Serviço: Passeio de levada", "hotel");
+    fireEvent.click(await screen.findByRole("option", { name: /Hotel Miramar/u }));
+    fireEvent.click(
+      within(
+        await screen.findByRole("dialog", { name: "Substituir os preços da linha?" }),
+      ).getByRole("button", { name: "Substituir preços" }),
+    );
+    expect(
+      await screen.findByText("1 imagem do catálogo adicionada à proposta."),
+    ).toBeInTheDocument();
+    expect(catalog.writes().at(-1)).toMatchObject({
+      path: expect.stringMatching(/\/lines\/[^/]+\/catalog-images$/u),
+      body: { catalogItemId: catalog.items[0]?.["id"] },
+    });
+
+    const before = catalog.writes().length;
+    const patches = quotes.writes().length;
+    catalog.items[0]!["imageCount"] = 0;
+    typeInto("Serviço: Hotel Miramar", "hotel");
+    fireEvent.click(await screen.findByRole("option", { name: /Hotel Miramar/u }));
+    await waitFor(() => expect(quotes.writes().length).toBeGreaterThan(patches));
+    expect(catalog.writes()).toHaveLength(before);
+  });
+});

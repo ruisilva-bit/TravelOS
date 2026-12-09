@@ -889,3 +889,8 @@
 .cat-form__row--wrap {
   grid-template-columns: repeat(2, 1fr);
 }
+
+/* The catalog item dialog holds the pictures too: wider than a plain form dialog. */
+.ds-dialog:has(.cat-form) {
+  width: min(100%, 44rem);
+}
