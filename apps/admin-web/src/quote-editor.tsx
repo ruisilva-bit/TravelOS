@@ -9,23 +9,19 @@ import {
   StatusPill,
   Tabs,
   ToastProvider,
-  useToast,
 } from "@travelos/design-system";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   AdminApiError,
-  addAdminCatalogImagesToQuoteLine,
   applyAdminQuoteMargin,
   archiveAdminQuote,
   convertAdminQuoteToTrip,
   declineAdminQuote,
   reviseAdminQuote,
   revokeAdminQuoteShareLink,
-  saveAdminQuoteLineToCatalog,
 } from "./api.js";
 import { crmErrorMessage, isAuthenticationRequired } from "./crm-shared.js";
-import { catalogImagesNotices } from "./catalog/catalog-images-notice.js";
 import { DraftTextArea } from "./quote-fields.js";
 import { STATE_LABELS, daysBetween } from "./quote-format.js";
 import { ProposalEditor } from "./proposal-editor.js";
@@ -40,6 +36,7 @@ import { QuoteSendDialog } from "./quote-send-dialog.js";
 import { QuoteStrip } from "./quote-strip.js";
 import { QuoteSummary } from "./quote-summary.js";
 import { QuoteVersions } from "./quote-versions.js";
+import { useCatalogImageFollow } from "./use-catalog-image-follow.js";
 import { useQuoteActions } from "./use-quote-actions.js";
 import { useQuoteImages } from "./use-quote-images.js";
 import { QUOTE_CONFLICT_MESSAGE, useQuoteEditor } from "./use-quote-editor.js";
@@ -56,15 +53,11 @@ function QuoteEditorBody({
 }) {
   const editor = useQuoteEditor(quoteId, onAuthenticationRequired);
   const { detail, run, load, saving } = editor;
-  const { notify } = useToast();
   const gallery = useQuoteImages(quoteId, onAuthenticationRequired);
-  const reloadGallery = gallery.reload;
-  const onCatalogImages = useCallback(
-    (added: number, skipped: number): void => {
-      void reloadGallery();
-      for (const notice of catalogImagesNotices(added, skipped)) notify(notice.text, notice.tone);
-    },
-    [reloadGallery, notify],
+  const { onCatalogImages, catalogPicked, saveToCatalog } = useCatalogImageFollow(
+    quoteId,
+    gallery.reload,
+    onAuthenticationRequired,
   );
   const actions = useQuoteActions(editor, quoteId, onCatalogImages);
   const places = useQuotePlaceTools();
@@ -124,26 +117,6 @@ function QuoteEditorBody({
 
   const { patchHeader, patchLine, addLine, addLines, addFromCatalog, duplicate, remove, reorder } =
     actions;
-  const saveToCatalog = (line: { id: string }): void => {
-    saveAdminQuoteLineToCatalog(id, line.id).then(
-      () => notify("Guardado no catálogo.", "success"),
-      (failure: unknown) => {
-        if (isAuthenticationRequired(failure)) onAuthenticationRequired();
-        else notify(crmErrorMessage(failure), "danger");
-      },
-    );
-  };
-  /** A catalog item was picked into an existing line: its pictures follow into the proposal. */
-  const catalogPicked = (line: { id: string }, item: { id: string; imageCount: number }): void => {
-    if (item.imageCount === 0) return;
-    addAdminCatalogImagesToQuoteLine(id, line.id, item.id).then(
-      (copied) => onCatalogImages(copied.imagesAdded, copied.imagesSkipped),
-      (failure: unknown) => {
-        if (isAuthenticationRequired(failure)) onAuthenticationRequired();
-        else notify("Não foi possível copiar as imagens do catálogo.", "danger");
-      },
-    );
-  };
   const focusCell = (lineId: string, col: string): void =>
     setFocusRequest({ lineId, col, nonce: Date.now() });
 

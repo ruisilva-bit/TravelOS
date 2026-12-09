@@ -3,6 +3,7 @@
 // (Pixabay allows 100 requests per 60 s: one request a second), cached for 24 h (Pixabay requires it) and size-
 // and time-limited. Any failure is PlaceLookupUnavailableError; the browser only ever gets ids and our thumbnails.
 
+import { InputValidationError } from "../../trip-operations/application/trip-slice.js";
 import { authorizeOperation } from "../../trip-operations/application/staff-trip-operations.js";
 import { QUOTE_PERMISSION_REQUIREMENTS } from "../../quotes/application/staff-quote-operations.js";
 import { sniffQuoteImageMime } from "../../quotes/domain/quote-image.js";
@@ -40,7 +41,7 @@ import {
 import type { QuoteImageAttribution } from "../../quotes/domain/quote-image-record.js";
 
 export const PIXABAY_API_MIN_INTERVAL_MS = 1_000;
-export const PIXABAY_CDN_MIN_INTERVAL_MS = 100;
+export const PIXABAY_QUERY_MAX_LENGTH = 100;
 /** A 640 px web format is far below this; a thumbnail is refused above it while it streams. */
 export const PIXABAY_THUMB_MAX_BYTES = Math.max(PHOTO_THUMB_MAX_BYTES, 512 * 1024);
 export const PIXABAY_HIT_CACHE_MAX_ENTRIES = 2_000;
@@ -79,8 +80,8 @@ export const createPixabayClient = (dependencies: {
 }): PixabayClient => {
   const { http, clock } = dependencies;
   const ttl = dependencies.cacheTtlMs ?? PLACE_CACHE_TTL_MS;
+  /** One rhythm for the API and the picture downloads: one request a second, whatever the host. */
   const apiPace = createPacer(PIXABAY_API_MIN_INTERVAL_MS, clock);
-  const cdnPace = createPacer(PIXABAY_CDN_MIN_INTERVAL_MS, clock);
   const searches = createCache<readonly PixabayHit[]>(ttl, PLACE_CACHE_MAX_ENTRIES, clock);
   const hits = createCache<PixabayHit>(ttl, PIXABAY_HIT_CACHE_MAX_ENTRIES, clock);
   const headers = { "user-agent": dependencies.userAgent, accept: "application/json" };
@@ -135,7 +136,7 @@ export const createPixabayClient = (dependencies: {
 
     async download(url, maxBytes) {
       if (!isAllowedPixabayHost(url)) throw new PlaceLookupUnavailableError();
-      await cdnPace();
+      await apiPace();
       try {
         return await http.getBytes(url, maxBytes);
       } catch {
@@ -182,7 +183,12 @@ export const createStaffPixabayOperations = (
   return {
     async searchPhotos(cookieHeader, input) {
       await authorize(cookieHeader);
-      const found = await dependencies.client.search(normalizePlaceQuery(input.q));
+      const query = normalizePlaceQuery(input.q);
+      // Pixabay accepts at most 100 characters in a query.
+      if (query.length > PIXABAY_QUERY_MAX_LENGTH) {
+        throw new InputValidationError("Pixabay query is too long");
+      }
+      const found = await dependencies.client.search(query);
       return found.map(photoOfHit);
     },
 

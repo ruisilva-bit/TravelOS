@@ -21,7 +21,7 @@ export function useCatalogImages(itemId: string, onAuthenticationRequired: () =>
     () => ({
       key: itemId,
       max: CATALOG_IMAGE_MAX_COUNT,
-      limitMessage: `Limite de ${String(CATALOG_IMAGE_MAX_COUNT)} imagens por item atingido.`,
+      limitMessage: `Limite de ${String(CATALOG_IMAGE_MAX_COUNT)} imagens por item do catálogo atingido.`,
       list: () => listAdminCatalogImages(itemId),
       upload: (file) => uploadAdminCatalogImage(itemId, file),
       update: (id, input) => updateAdminCatalogImage(itemId, id, input),

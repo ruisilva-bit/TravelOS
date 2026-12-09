@@ -468,6 +468,21 @@ describe("pictures of a catalog item reach the proposal", () => {
     ).toBeInTheDocument();
   });
 
+  it("does not blame the 60 limit when the pictures could not be copied at all", async () => {
+    await open();
+    Object.assign(catalog.items[0]!, { imageCount: 2, imagesUnavailable: true });
+    const input = typeInto("Serviço da nova linha", "hotel");
+    await screen.findByRole("listbox");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(
+      await screen.findByText("Não foi possível copiar as imagens do catálogo."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/máximo de 60 imagens/u)).toBeNull();
+    // The line itself was made.
+    await screen.findByRole("gridcell", { name: "Serviço: Hotel Miramar" });
+  });
+
   it("copies the pictures when the item is picked into an existing line, and says nothing for an item without pictures", async () => {
     await open();
     catalog.items[0]!["imageCount"] = 1;

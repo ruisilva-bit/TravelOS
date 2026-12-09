@@ -170,7 +170,9 @@ describe("catalog item pictures", () => {
   it("refuses unsupported files in Portuguese and stops at 12 pictures", async () => {
     await openDialog(12);
     fireEvent.paste(document, { clipboardData: clipboardWith([pngFile()]) });
-    expect(await screen.findByRole("alert")).toHaveTextContent("Limite de 12 imagens por item");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Limite de 12 imagens por item do catálogo atingido.",
+    );
     fireEvent.drop(document, {
       dataTransfer: {
         types: ["Files"],

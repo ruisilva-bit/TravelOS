@@ -15,6 +15,8 @@ export interface PhotoSource<TPhoto, TKey extends string | number> {
   readonly importOne: (key: TKey) => Promise<unknown>;
   /** pt-PT text of a failed search; the default says the outside service did not answer. */
   readonly searchError?: (failure: unknown) => string;
+  /** pt-PT text of a failed import; the default is importErrorMessage. */
+  readonly importError?: (failure: unknown) => string;
 }
 
 /**
@@ -100,7 +102,7 @@ export function usePhotoPicker<TPhoto, TKey extends string | number>(
       return;
     }
     setPicked(remaining);
-    fail(lastFailure, importErrorMessage);
+    fail(lastFailure, sourceRef.current.importError ?? importErrorMessage);
   };
 
   return { photos, picked, searching, importing, message, run, toggle, importPicked };

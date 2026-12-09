@@ -4,7 +4,15 @@ export interface CatalogImagesNotice {
 }
 
 /** pt-PT toasts after the pictures of a catalog item were copied into the proposal. */
-export const catalogImagesNotices = (added: number, skipped: number): CatalogImagesNotice[] => {
+export const catalogImagesNotices = (
+  added: number,
+  skipped: number,
+  unavailable = false,
+): CatalogImagesNotice[] => {
+  // Not the 60 cap: the pictures could not be read or stored at all.
+  if (unavailable) {
+    return [{ text: "Não foi possível copiar as imagens do catálogo.", tone: "danger" }];
+  }
   const notices: CatalogImagesNotice[] = [];
   if (added > 0) {
     notices.push({

@@ -37,7 +37,20 @@ export const createCatalogImageToQuoteCopier = (
     const listed = await catalog.listImages(agencyId, target.catalogItemId, authorization);
     if (listed === null) return null;
     if (catalogStore === null || quoteStore === null) {
-      return { added: 0, skipped: listed.length };
+      return { added: 0, skipped: 0, unavailable: true };
+    }
+    // Pictures already on this line with the same content (the same item picked again) are not copied twice.
+    const present = new Set<string>();
+    for (const existing of (await quotes.listImages(agencyId, target.quoteId, authorization)) ??
+      []) {
+      if (existing.purpose !== "PROPOSAL" || existing.lineId !== target.lineId) continue;
+      const stored = await quotes.readImage(
+        agencyId,
+        target.quoteId,
+        asOpaqueId(existing.id),
+        authorization,
+      );
+      if (stored !== null) present.add(stored.file.sha256);
     }
     let added = 0;
     let skipped = 0;
@@ -53,6 +66,8 @@ export const createCatalogImageToQuoteCopier = (
           authorization,
         );
         if (stored === null) throw new Error("source missing");
+        if (present.has(stored.file.sha256)) continue;
+        present.add(stored.file.sha256);
         const file = await quoteStore.put(newId, await catalogStore.read(stored.file));
         storagePath = file.storagePath;
         const outcome = await quotes.insertImage(

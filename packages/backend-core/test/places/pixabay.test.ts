@@ -55,6 +55,8 @@ const hit = (id: number, over: Record<string, unknown> = {}) => ({
   downloads: 800,
   likes: 40,
   comments: 2,
+  isAiGenerated: false,
+  collections: 12,
   user_id: 99,
   user: "Maria Foto",
   userImageURL: "https://cdn.pixabay.com/user/2020/01/01/avatar-250x250.jpg",
@@ -255,16 +257,21 @@ describe("Pixabay search", () => {
     await expect(operations.searchPhotos(cookie, { q: "ab" })).rejects.toBeInstanceOf(
       InputValidationError,
     );
+    await expect(operations.searchPhotos(cookie, { q: "x".repeat(101) })).rejects.toBeInstanceOf(
+      InputValidationError,
+    );
     expect(getJson).not.toHaveBeenCalled();
   });
 });
 
 describe("Pixabay thumbnails and import source", () => {
   it("serves the thumbnail of a searched photo from the cache, checking the type by its bytes", async () => {
-    const { operations, getJson, getBytes } = build();
+    const { operations, getJson, getBytes, time } = build();
     await operations.searchPhotos(cookie, { q: "Madeira" });
     const thumb = await operations.readThumb(cookie, { id: 1 });
     expect(thumb).toEqual({ bytes: JPEG, mime: "image/jpeg" });
+    // The picture download shares the API's one-request-a-second rhythm.
+    expect(time.sleeps.reduce((sum, value) => sum + value, 0)).toBeGreaterThanOrEqual(1_000);
     expect(getBytes).toHaveBeenCalledWith(
       "https://pixabay.com/get/g0a1b2c3_640.jpg",
       expect.any(Number),

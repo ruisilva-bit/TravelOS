@@ -44,7 +44,7 @@ export function useQuoteActions(
   editor: ReturnType<typeof useQuoteEditor>,
   quoteId: string,
   /** The pictures of a catalog item were copied into the proposal (how many, how many did not fit). */
-  onCatalogImages?: (added: number, skipped: number) => void,
+  onCatalogImages?: (added: number, skipped: number, unavailable: boolean) => void,
 ) {
   const { run } = editor;
 
@@ -117,7 +117,8 @@ export function useQuoteActions(
       });
       const added = after?.imagesAdded ?? 0;
       const skipped = after?.imagesSkipped ?? 0;
-      if (added + skipped > 0) onCatalogImages?.(added, skipped);
+      const unavailable = after?.imagesUnavailable === true;
+      if (added + skipped > 0 || unavailable) onCatalogImages?.(added, skipped, unavailable);
       return after?.lines.find((entry) => !before.has(entry.id))?.id ?? null;
     },
     [run, quoteId, onCatalogImages],

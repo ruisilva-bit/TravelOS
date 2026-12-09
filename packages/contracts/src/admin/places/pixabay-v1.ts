@@ -6,7 +6,7 @@ import { z } from "zod";
 const PIXABAY_ID = z.number().int().min(1).max(1_000_000_000_000);
 
 export const AdminPixabaySearchV1QuerySchema = z
-  .object({ q: z.string().trim().min(3).max(120) })
+  .object({ q: z.string().trim().min(3).max(100) })
   .strict();
 
 export const AdminPixabayThumbV1QuerySchema = z

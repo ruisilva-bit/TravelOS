@@ -380,6 +380,7 @@ export const AdminQuoteDetailV1ResponseSchema = z.object({
   imagesSkipped: z.number().int().min(0).optional(),
   /** Only on the answer to "line from catalog": how many catalog pictures were added to the proposal. */
   imagesAdded: z.number().int().min(0).optional(),
+  imagesUnavailable: z.boolean().optional(),
 });
 
 export const AdminQuoteListV1ResponseSchema = z.object({

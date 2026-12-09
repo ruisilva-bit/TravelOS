@@ -473,12 +473,20 @@ describe("Admin Quote routes", () => {
     it("copies the pictures of a catalog item picked into an existing line", async () => {
       const { operations, harness } = withOperations();
       const catalogItemId = "00000000-0000-7000-8000-000000000301";
-      operations.addCatalogImagesToLine.mockResolvedValue({ imagesAdded: 3, imagesSkipped: 0 });
+      operations.addCatalogImagesToLine.mockResolvedValue({
+        imagesAdded: 3,
+        imagesSkipped: 0,
+        imagesUnavailable: false,
+      });
       const route = "POST /api/admin/quotes/:quoteId/lines/:lineId/catalog-images";
       const params = { quoteId, lineId };
       const response = await harness.invoke(route, { params, body: { catalogItemId } });
       expect(response.statusCode).toBe(200);
-      expect(response.body).toEqual({ imagesAdded: 3, imagesSkipped: 0 });
+      expect(response.body).toEqual({
+        imagesAdded: 3,
+        imagesSkipped: 0,
+        imagesUnavailable: false,
+      });
       expect(operations.addCatalogImagesToLine).toHaveBeenCalledWith(
         "session=opaque",
         asOpaqueId(quoteId),

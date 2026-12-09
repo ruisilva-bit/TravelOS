@@ -138,6 +138,7 @@ export function CatalogImagesSection({
           importCommons={(title) => importAdminCommonsCatalogImage(itemId, title)}
           importPixabay={(id) => importAdminPixabayCatalogImage(itemId, id)}
           initialQuery={query}
+          limitMessage="Limite de 12 imagens por item do catálogo atingido."
           onClose={() => setFinding(false)}
           onAuthenticationRequired={onAuthenticationRequired}
           onImported={() => void gallery.reload()}

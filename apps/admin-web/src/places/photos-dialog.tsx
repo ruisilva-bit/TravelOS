@@ -11,7 +11,12 @@ import {
   searchAdminPixabayPhotos,
   searchAdminPlacePhotos,
 } from "../api.js";
-import { PIXABAY_NOT_CONFIGURED_MESSAGE, lookupErrorMessage, safeHttps } from "./place-messages.js";
+import {
+  PIXABAY_NOT_CONFIGURED_MESSAGE,
+  importErrorMessage,
+  lookupErrorMessage,
+  safeHttps,
+} from "./place-messages.js";
 import { usePhotoPicker } from "./use-photo-picker.js";
 
 export const PIXABAY_NOTICE =
@@ -84,6 +89,7 @@ export function PhotosDialog({
   importCommons,
   initialQuery,
   autoSearch = false,
+  limitMessage,
   onClose,
   onImported,
   onAuthenticationRequired,
@@ -95,6 +101,8 @@ export function PhotosDialog({
   readonly initialQuery: string;
   /** Searches once when the dialog opens (used when the hotel name is already known). */
   readonly autoSearch?: boolean;
+  /** Said when the destination is full (a quote and a catalog item have different limits). */
+  readonly limitMessage?: string;
   readonly onClose: () => void;
   /** Called with how many pictures were imported, so the gallery can reload. */
   readonly onImported: (count: number) => void;
@@ -103,12 +111,19 @@ export function PhotosDialog({
   const [tab, setTab] = useState<Tab>("pixabay");
   const [query, setQuery] = useState(initialQuery);
   const root = useRef<HTMLDivElement>(null);
+  const importError = (failure: unknown): string =>
+    limitMessage !== undefined &&
+    failure instanceof AdminApiError &&
+    failure.reason === "TOO_MANY_IMAGES"
+      ? limitMessage
+      : importErrorMessage(failure);
   const callbacks = { onImported, onDone: onClose, onAuthenticationRequired };
   const pixabay = usePhotoPicker<AdminPixabayPhotoV1, number>(
     {
       keyOf: (photo) => photo.id,
       search: async (text) => (await searchAdminPixabayPhotos(text)).photos,
       importOne: importPixabay,
+      importError,
       searchError: (failure) => pixabayError(failure) ?? lookupErrorMessage(failure),
     },
     callbacks,
@@ -118,6 +133,7 @@ export function PhotosDialog({
       keyOf: (photo) => photo.fileTitle,
       search: async (text) => (await searchAdminPlacePhotos(text)).photos,
       importOne: importCommons,
+      importError,
     },
     callbacks,
   );
@@ -142,7 +158,7 @@ export function PhotosDialog({
         label="Local ou nome do hotel"
         type="search"
         value={query}
-        maxLength={120}
+        maxLength={100}
         onChange={(event) => setQuery(event.target.value)}
       />
       <Button type="submit" variant="primary" loading={active.searching}>

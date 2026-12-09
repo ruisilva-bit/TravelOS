@@ -54,6 +54,7 @@ export const AdminCatalogImagesCopiedV1ResponseSchema = z
   .object({
     imagesAdded: z.number().int().min(0).max(12),
     imagesSkipped: z.number().int().min(0).max(12),
+    imagesUnavailable: z.boolean(),
   })
   .strict();
 

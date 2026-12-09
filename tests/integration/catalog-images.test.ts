@@ -305,7 +305,7 @@ describe.sequential("catalog pictures over PostgreSQL", () => {
         lineId: manualId,
         catalogItemId: itemId,
       }),
-    ).toEqual({ imagesAdded: 2, imagesSkipped: 0 });
+    ).toEqual({ imagesAdded: 2, imagesSkipped: 0, imagesUnavailable: false });
     await expect(
       quotes.addCatalogImagesToLine(editorCookie, quoteId, {
         lineId: manualId,

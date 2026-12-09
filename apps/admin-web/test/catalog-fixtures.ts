@@ -119,19 +119,33 @@ export class MockCatalogApi {
       }) as Json;
       // A catalog item with pictures: `imagesSkipped` on the item stands for the ones that did not fit.
       const skipped = Number(item["imagesSkipped"] ?? 0);
-      const added = Number(item["imageCount"]) - skipped;
+      const unavailable = item["imagesUnavailable"] === true;
+      const added = unavailable ? 0 : Number(item["imageCount"]) - skipped;
       return [
         201,
         item["imageCount"] === 0
           ? detail
-          : { ...detail, imagesAdded: added, imagesSkipped: skipped },
+          : {
+              ...detail,
+              imagesAdded: added,
+              imagesSkipped: skipped,
+              imagesUnavailable: unavailable,
+            },
       ];
     }
     if (method === "POST" && path.endsWith("/catalog-images")) {
       const item = this.items.find((i) => i["id"] === b["catalogItemId"]);
       if (item === undefined) return [404, {}];
       const skipped = Number(item["imagesSkipped"] ?? 0);
-      return [200, { imagesAdded: Number(item["imageCount"]) - skipped, imagesSkipped: skipped }];
+      return [
+        200,
+        {
+          imagesAdded:
+            item["imagesUnavailable"] === true ? 0 : Number(item["imageCount"]) - skipped,
+          imagesSkipped: skipped,
+          imagesUnavailable: item["imagesUnavailable"] === true,
+        },
+      ];
     }
     if (method === "POST" && path.endsWith("/save-to-catalog")) return [201, catalogItem(9)];
     if (method === "POST" && path === `${base}/duplicate`) {

@@ -1330,7 +1330,11 @@ export const addAdminCatalogImagesToQuoteLine = (
   quoteId: string,
   lineId: string,
   catalogItemId: string,
-): Promise<{ readonly imagesAdded: number; readonly imagesSkipped: number }> =>
+): Promise<{
+  readonly imagesAdded: number;
+  readonly imagesSkipped: number;
+  readonly imagesUnavailable: boolean;
+}> =>
   sendJson(
     `${quoteIdPath(quoteId, "/lines/")}${encodeURIComponent(AdminOpaqueIdSchema.parse(lineId))}/catalog-images`,
     "POST",

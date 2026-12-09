@@ -416,6 +416,8 @@ export interface QuoteView {
   readonly imagesSkipped?: number;
   /** Only on the answer to addLineFromCatalog: catalog pictures added to the proposal. */
   readonly imagesAdded?: number;
+  /** Only on the answer to addLineFromCatalog: the pictures could not be copied at all. */
+  readonly imagesUnavailable?: boolean;
 }
 
 export interface SentQuote {
@@ -462,8 +464,30 @@ export interface StaffQuoteOperationsDependencies extends StaffAuthorizationDepe
       readonly catalogItemId: OpaqueId;
     },
     authorization: StaffAuthorizationOperationProof,
-  ) => Promise<{ readonly added: number; readonly skipped: number } | null>;
+  ) => Promise<CatalogImagesCopied | null>;
 }
+
+/** `unavailable`: the pictures could not be copied at all (no store, or an error), not because of the 60 cap. */
+export interface CatalogImagesCopied {
+  readonly added: number;
+  readonly skipped: number;
+  readonly unavailable?: boolean;
+}
+
+/** The copy runs after the line is committed, so any error degrades to "unavailable" and never fails the request. */
+const copyCatalogImagesSafely = async (
+  dependencies: StaffQuoteOperationsDependencies,
+  agencyId: OpaqueId,
+  target: { quoteId: OpaqueId; lineId: OpaqueId; catalogItemId: OpaqueId },
+  authorization: StaffAuthorizationOperationProof,
+): Promise<CatalogImagesCopied | null> => {
+  if (dependencies.copyCatalogImages === undefined) return { added: 0, skipped: 0 };
+  try {
+    return await dependencies.copyCatalogImages(agencyId, target, authorization);
+  } catch {
+    return { added: 0, skipped: 0, unavailable: true };
+  }
+};
 
 export interface StaffQuoteOperations {
   listQuotes(cookieHeader: unknown, query: QuoteListQuery): Promise<QuotePage>;
@@ -584,7 +608,11 @@ export interface StaffQuoteOperations {
     cookieHeader: unknown,
     quoteId: OpaqueId,
     input: { readonly lineId: OpaqueId; readonly catalogItemId: OpaqueId },
-  ): Promise<{ readonly imagesAdded: number; readonly imagesSkipped: number }>;
+  ): Promise<{
+    readonly imagesAdded: number;
+    readonly imagesSkipped: number;
+    readonly imagesUnavailable: boolean;
+  }>;
   saveAsTemplate(
     cookieHeader: unknown,
     quoteId: OpaqueId,
@@ -1093,9 +1121,10 @@ export const createStaffQuoteOperations = (
       assertQuoteWriteOutcome(result.outcome);
       // The item's pictures follow into the proposal, linked to the new line (the line itself is already made).
       const copied =
-        dependencies.copyCatalogImages === undefined || result.lineId === null
+        result.lineId === null
           ? { added: 0, skipped: 0 }
-          : ((await dependencies.copyCatalogImages(
+          : ((await copyCatalogImagesSafely(
+              dependencies,
               agencyId,
               { quoteId: key, lineId: result.lineId, catalogItemId: catalogItem },
               authorization,
@@ -1107,6 +1136,7 @@ export const createStaffQuoteOperations = (
         ),
         imagesAdded: copied.added,
         imagesSkipped: copied.skipped,
+        imagesUnavailable: copied.unavailable === true,
       };
     },
 
@@ -1123,16 +1153,18 @@ export const createStaffQuoteOperations = (
       if (aggregate.quote.state !== "DRAFT")
         throw new QuoteRuleError("NOT_DRAFT", "Só é possível alterar um orçamento em rascunho");
       if (!aggregate.lines.some((line) => line.id === lineKey)) throw new QuoteLineNotFoundError();
-      const copied =
-        dependencies.copyCatalogImages === undefined
-          ? { added: 0, skipped: 0 }
-          : await dependencies.copyCatalogImages(
-              agencyId,
-              { quoteId: key, lineId: lineKey, catalogItemId: catalogItem },
-              authorization,
-            );
+      const copied = await copyCatalogImagesSafely(
+        dependencies,
+        agencyId,
+        { quoteId: key, lineId: lineKey, catalogItemId: catalogItem },
+        authorization,
+      );
       if (copied === null) throw new CatalogItemNotFoundError();
-      return { imagesAdded: copied.added, imagesSkipped: copied.skipped };
+      return {
+        imagesAdded: copied.added,
+        imagesSkipped: copied.skipped,
+        imagesUnavailable: copied.unavailable === true,
+      };
     },
 
     async saveAsTemplate(cookieHeader, quoteId, input) {

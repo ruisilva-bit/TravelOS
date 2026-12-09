@@ -189,7 +189,7 @@ export function CatalogItemDialog({
             {(DETAIL_FIELDS[category] ?? []).map(([key, label]) => field(key, label))}
           </div>
         )}
-        {field("imageUrl", "Imagem (endereço https)", { maxLength: 1000 })}
+        {field("imageUrl", "Imagem externa (endereço) — opcional", { maxLength: 1000 })}
         {item === null ? (
           <p className="pe-hint">Guarde o item para poder adicionar imagens.</p>
         ) : (
