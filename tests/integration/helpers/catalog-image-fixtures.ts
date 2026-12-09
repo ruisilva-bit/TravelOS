@@ -55,3 +55,21 @@ export const seedQuoteLead = async (): Promise<string> => {
   );
   return lead;
 };
+
+export const PIXABAY_ATTRIBUTION = {
+  author: "Maria Foto",
+  licence: "Pixabay Content License",
+  licenceUrl: "https://pixabay.com/service/license-summary/",
+  sourceUrl: "https://pixabay.com/photos/funchal-madeira-195893/",
+};
+/** Pixabay is faked: only id 195893 exists; its large image is a JPEG. */
+export const fakePixabay = {
+  resolve: async (pixabayId: number) =>
+    pixabayId === 195893
+      ? {
+          downloadUrl: "https://pixabay.com/get/g0a1b2c3d4_1280.jpg",
+          attribution: PIXABAY_ATTRIBUTION,
+        }
+      : null,
+  download: async () => JPEG_BYTES,
+};

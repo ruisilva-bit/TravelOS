@@ -1,10 +1,16 @@
-// "Importar do Commons": a free Wikimedia Commons picture becomes a PROPOSAL picture of the quote, with its credits.
-// The file is resolved on the server from the title (never from a client URL), downloaded from the Wikimedia
-// upload host only, and its type is taken from its own bytes (a thumbnail of a WebP original may be a PNG).
+// "Importar do Commons" and "Importar do Pixabay": a free photo becomes a PROPOSAL picture of the quote, with its
+// credits. The file is resolved on the server from the title or id (never from a client URL), downloaded from the
+// source's own hosts only, and its type is taken from its own bytes (a thumbnail of a WebP original may be a PNG).
 
 import type { StaffAuthorizationOperationProof } from "../../../staff-access/authorization.js";
 import { asOpaqueId, type OpaqueId } from "../../../shared-kernel/opaque-id.js";
 import type { CommonsImageSource } from "../../places/application/place-lookup-operations.js";
+import type { PixabayImageSource } from "../../places/application/pixabay-operations.js";
+import {
+  PixabayImportRefusedError,
+  PixabayNotConfiguredError,
+  normalizePixabayId,
+} from "../../places/domain/pixabay.js";
 import {
   CommonsImportRefusedError,
   normalizeCommonsFileTitle,
@@ -19,48 +25,74 @@ import { requireStore, storeCheckedPicture, type CheckedPicture } from "./quote-
 import { QuoteImageRejectedError, type QuoteImageRepository } from "./quote-image-ports.js";
 import type { DocumentFileStore } from "../../documents/domain/document-file.js";
 
-/** The checked bytes and credits of the free Commons picture behind a title (nothing is stored). */
-export const fetchCommonsPicture = async (
-  commons: CommonsImageSource,
-  rawTitle: unknown,
-): Promise<{ readonly picture: CheckedPicture; readonly attribution: QuoteImageAttribution }> => {
-  const title = normalizeCommonsFileTitle(rawTitle);
-  const file = await commons.resolve(title);
-  if (file === null) throw new CommonsImportRefusedError();
-  const bytes = await commons.download(file.downloadUrl, QUOTE_IMAGE_MAX_BYTES);
-  // Magic bytes decide the type; the declared one is not trusted.
-  const checked = checkQuoteImageBytes(bytes, null);
-  if (!checked.ok) throw new QuoteImageRejectedError(checked.reason);
+/** A free photo, fetched and checked, with its credits (nothing is stored yet). */
+export interface FetchedPicture {
+  readonly picture: CheckedPicture;
+  readonly attribution: QuoteImageAttribution;
+}
+
+/** Magic bytes decide the type; the declared one is not trusted. */
+const checked = (bytes: Uint8Array, attribution: QuoteImageAttribution): FetchedPicture => {
+  const result = checkQuoteImageBytes(bytes, null);
+  if (!result.ok) throw new QuoteImageRejectedError(result.reason);
   return {
-    picture: { bytes, mime: checked.mime, width: checked.width, height: checked.height },
-    attribution: file.attribution,
+    picture: { bytes, mime: result.mime, width: result.width, height: result.height },
+    attribution,
   };
 };
 
-export const importCommonsPicture = async (
-  dependencies: {
-    readonly repository: QuoteImageRepository;
-    readonly fileStore: DocumentFileStore | null;
-    readonly newId: () => string;
-    readonly commons: CommonsImageSource;
-  },
-  target: {
-    readonly agencyId: OpaqueId;
-    readonly quoteId: OpaqueId;
-    readonly authorization: StaffAuthorizationOperationProof;
-  },
+/** The checked bytes and credits of the free Commons picture behind a title. */
+export const fetchCommonsPicture = async (
+  commons: CommonsImageSource,
   rawTitle: unknown,
+): Promise<FetchedPicture> => {
+  const title = normalizeCommonsFileTitle(rawTitle);
+  const file = await commons.resolve(title);
+  if (file === null) throw new CommonsImportRefusedError();
+  return checked(await commons.download(file.downloadUrl, QUOTE_IMAGE_MAX_BYTES), file.attribution);
+};
+
+/**
+ * The checked bytes and credits of the Pixabay photo behind an id (found again through the API, then its large
+ * image is downloaded). Without a configured key the answer is PixabayNotConfiguredError.
+ */
+export const fetchPixabayPicture = async (
+  pixabay: PixabayImageSource | undefined,
+  rawId: unknown,
+): Promise<FetchedPicture> => {
+  if (pixabay === undefined) throw new PixabayNotConfiguredError();
+  const file = await pixabay.resolve(normalizePixabayId(rawId));
+  if (file === null) throw new PixabayImportRefusedError();
+  return checked(await pixabay.download(file.downloadUrl, QUOTE_IMAGE_MAX_BYTES), file.attribution);
+};
+
+export interface QuoteImportDependencies {
+  readonly repository: QuoteImageRepository;
+  readonly fileStore: DocumentFileStore | null;
+  readonly newId: () => string;
+}
+
+export interface QuoteImportTarget {
+  readonly agencyId: OpaqueId;
+  readonly quoteId: OpaqueId;
+  readonly authorization: StaffAuthorizationOperationProof;
+}
+
+/** Stores a fetched photo as a credited PROPOSAL picture. Null when the quote does not exist. */
+export const importFetchedPicture = async (
+  dependencies: QuoteImportDependencies,
+  target: QuoteImportTarget,
+  fetched: FetchedPicture,
 ): Promise<QuoteImageRecord | null> => {
-  const { repository, commons } = dependencies;
+  const { repository } = dependencies;
   const { agencyId, quoteId, authorization } = target;
-  const { picture, attribution } = await fetchCommonsPicture(commons, rawTitle);
   requireStore(dependencies.fileStore);
-  return storeCheckedPicture(dependencies, target, picture, async (imageId) => {
+  return storeCheckedPicture(dependencies, target, fetched.picture, async (imageId) => {
     const credited = await repository.setAttribution(
       agencyId,
       quoteId,
       imageId,
-      attribution,
+      fetched.attribution,
       authorization,
     );
     if (credited !== "UPDATED") throw new Error(`Unexpected attribution outcome: ${credited}`);

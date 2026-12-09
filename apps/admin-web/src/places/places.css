@@ -110,3 +110,9 @@
   color: var(--text-muted);
   font-size: var(--font-size-sm);
 }
+/* The photo dialog's tab panels hold the search form and the results: same rhythm as the dialog body. */
+.pl-body [role="tabpanel"] {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}

@@ -2,11 +2,17 @@
 // caption/position (optimistic lock per picture), delete, and the free-photo imports. Reads need quote.view,
 // every change quote.edit (same sets as the rest of the catalog). Archiving an item keeps its pictures.
 
+import type { StaffAuthorizationOperationProof } from "../../../staff-access/authorization.js";
 import { asOpaqueId, type OpaqueId } from "../../../shared-kernel/opaque-id.js";
 import { checkQuoteImageBytes, isQuoteUuid } from "../../quotes/domain/quote-image.js";
 import { QuoteStaleError } from "../../quotes/domain/quote-model.js";
 import { QuoteImageRejectedError } from "../../quotes/application/quote-image-ports.js";
-import { fetchCommonsPicture } from "../../quotes/application/staff-quote-commons-import.js";
+import type { PixabayImageSource } from "../../places/application/pixabay-operations.js";
+import {
+  fetchCommonsPicture,
+  fetchPixabayPicture,
+  type FetchedPicture,
+} from "../../quotes/application/staff-quote-commons-import.js";
 import { requireStore } from "../../quotes/application/quote-image-storage.js";
 import type { DocumentFileStore } from "../../documents/domain/document-file.js";
 import type { CommonsImageSource } from "../../places/application/place-lookup-operations.js";
@@ -27,6 +33,8 @@ export interface StaffCatalogImageOperationsDependencies extends StaffAuthorizat
   readonly newId: () => string;
   /** Wikimedia Commons: the free picture behind a title (resolved server side, never from a client URL). */
   readonly commons: CommonsImageSource;
+  /** Pixabay: absent (or without a key) the import answers PixabayNotConfiguredError. */
+  readonly pixabay?: PixabayImageSource;
 }
 
 export interface DecodedCatalogImage {
@@ -51,6 +59,12 @@ export interface StaffCatalogImageOperations {
     cookieHeader: unknown,
     itemId: OpaqueId,
     fileTitle: unknown,
+  ): Promise<CatalogImageRecord | null>;
+  /** A Pixabay photo (found again by its id) with its credits. Null when the item does not exist. */
+  importFromPixabay(
+    cookieHeader: unknown,
+    itemId: OpaqueId,
+    pixabayId: unknown,
   ): Promise<CatalogImageRecord | null>;
   readImage(
     cookieHeader: unknown,
@@ -85,6 +99,18 @@ export const createStaffCatalogImageOperations = (
   const authorizeEdit = (cookieHeader: unknown) =>
     authorizeOperation(dependencies, cookieHeader, null, CATALOG_PERMISSION_REQUIREMENTS.EDIT);
 
+  const storeFetched = (
+    authorization: StaffAuthorizationOperationProof,
+    itemId: OpaqueId,
+    fetched: FetchedPicture,
+  ) =>
+    storeCatalogPicture(
+      dependencies,
+      { agencyId: agencyOf(authorization), itemId, authorization },
+      fetched.picture,
+      { caption: null, attribution: fetched.attribution },
+    );
+
   return {
     async listImages(cookieHeader, itemId) {
       const authorization = await authorizeOperation(
@@ -117,12 +143,20 @@ export const createStaffCatalogImageOperations = (
     async importFromCommons(cookieHeader, itemId, fileTitle) {
       const authorization = await authorizeEdit(cookieHeader);
       const key = requireUuid(itemId);
-      const { picture, attribution } = await fetchCommonsPicture(dependencies.commons, fileTitle);
-      return storeCatalogPicture(
-        dependencies,
-        { agencyId: agencyOf(authorization), itemId: key, authorization },
-        picture,
-        { caption: null, attribution },
+      return storeFetched(
+        authorization,
+        key,
+        await fetchCommonsPicture(dependencies.commons, fileTitle),
+      );
+    },
+
+    async importFromPixabay(cookieHeader, itemId, pixabayId) {
+      const authorization = await authorizeEdit(cookieHeader);
+      const key = requireUuid(itemId);
+      return storeFetched(
+        authorization,
+        key,
+        await fetchPixabayPicture(dependencies.pixabay, pixabayId),
       );
     },
 

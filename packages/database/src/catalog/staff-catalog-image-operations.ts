@@ -12,7 +12,7 @@ import { createPostgresCatalogImageRepository } from "./catalog-image-repository
 
 export type PostgresStaffCatalogImageOptions = Pick<
   StaffCatalogImageOperationsDependencies,
-  "sessionResolver" | "nowEpochMs" | "commons"
+  "sessionResolver" | "nowEpochMs" | "commons" | "pixabay"
 > & { readonly fileStore: DocumentFileStore | null };
 
 /** Authorized catalog-picture use cases over the PostgreSQL adapter (files go through the encrypted store). */
@@ -28,4 +28,5 @@ export const createPostgresStaffCatalogImageOperations = (
     fileStore: options.fileStore,
     newId: () => createUuidV7(),
     commons: options.commons,
+    ...(options.pixabay === undefined ? {} : { pixabay: options.pixabay }),
   });

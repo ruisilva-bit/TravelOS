@@ -15,6 +15,9 @@ import {
   createStaffInvitationOperations,
   createCommonsImageSource,
   createCommonsPacer,
+  createPixabayClient,
+  createPixabayImageSource,
+  createStaffPixabayOperations,
   createStaffPlaceOperations,
   type TripSnapshotV1,
 } from "@travelos/backend-core";
@@ -67,6 +70,7 @@ import {
   placeLookupClock,
   placeLookupUserAgent,
 } from "./place-http-client.js";
+import { createPixabayKeySource } from "./pixabay-key.js";
 
 const readRequiredArgument = (name: string): string => {
   const prefix = `${name}=`;
@@ -245,6 +249,22 @@ const createAdminAuthOptions = async (
       commonsPace,
     });
     // The Commons import (quote pictures) uses the same client and pacing rules as the picture search.
+    // Pixabay (primary free photos): one client (key file, pacing, 24 h cache) for the search, the thumbnails
+    // and both imports. Without the key file the Pixabay tab says so; Wikimedia Commons keeps working.
+    const pixabayClient = createPixabayClient({
+      http: placeHttp,
+      userAgent: placeUserAgent,
+      clock: placeLookupClock,
+      key: createPixabayKeySource(),
+    });
+    const pixabayImageSource = createPixabayImageSource(pixabayClient);
+    const pixabayOperations = createStaffPixabayOperations({
+      authorizationRepository: staffAccessRepository,
+      sessionResolver,
+      nowEpochMs: Date.now,
+      client: pixabayClient,
+      clock: placeLookupClock,
+    });
     const commonsImageSource = createCommonsImageSource({
       http: placeHttp,
       userAgent: placeUserAgent,
@@ -285,12 +305,14 @@ const createAdminAuthOptions = async (
       nowEpochMs: Date.now,
       fileStore: quoteImageStore,
       commons: commonsImageSource,
+      pixabay: pixabayImageSource,
     });
     const catalogImageOperations = createPostgresStaffCatalogImageOperations(persistence, {
       sessionResolver,
       nowEpochMs: Date.now,
       fileStore: catalogImageStore,
       commons: commonsImageSource,
+      pixabay: pixabayImageSource,
     });
     const publicQuoteImageOperations = createPostgresPublicQuoteImageOperations(persistence, {
       fileStore: quoteImageStore,
@@ -365,6 +387,7 @@ const createAdminAuthOptions = async (
           catalogOperations,
           catalogImageOperations,
           placeOperations,
+          pixabayOperations,
           pipelineOperations,
           staffInvitationOperations,
           staffInvitationRateLimiter,

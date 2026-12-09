@@ -7,6 +7,7 @@ import { CatalogSettingsView } from "../src/catalog/catalog-settings-view.js";
 import { PermissionsProvider } from "../src/permissions.js";
 import { catalogItem } from "./catalog-fixtures.js";
 import { clipboardWith, pngFile } from "./gallery-fixtures.js";
+import { photo, pixabayPhoto } from "./places-fixtures.js";
 
 type Json = Record<string, unknown>;
 
@@ -47,6 +48,20 @@ class MockCatalogImages {
     const type = new Headers(init?.headers).get("content-type");
     this.calls.push({ method, path, body, type });
     if (path.startsWith("/api/admin/catalog?")) return [200, { items: [this.item()] }];
+    if (path.startsWith("/api/admin/places/pixabay?")) {
+      return [200, { photos: [pixabayPhoto(1), pixabayPhoto(2)] }];
+    }
+    if (path.startsWith("/api/admin/places/photos?")) return [200, { photos: [photo(1)] }];
+    if (method === "POST" && /\/from-(pixabay|commons)$/u.test(path)) {
+      const credited = path.endsWith("pixabay")
+        ? { author: "Fotógrafo 1", licence: "Pixabay Content License" }
+        : { author: "Autora 1", licence: "CC BY-SA 4.0" };
+      const created = image(this.images.length + 1, {
+        attribution: { ...credited, licenceUrl: null, sourceUrl: null },
+      });
+      this.images.push(created);
+      return [201, created];
+    }
     if (path === imagesPath && method === "GET") return [200, { images: this.images }];
     if (path === imagesPath && method === "POST") {
       const created = image(this.images.length + 1);
@@ -217,5 +232,45 @@ describe("catalog item pictures", () => {
       await screen.findByText("Guarde o item para poder adicionar imagens."),
     ).toBeInTheDocument();
     expect(screen.queryByLabelText("Escolher imagens")).toBeNull();
+  });
+
+  it("imports Pixabay photos by id into the item, with the Pixabay credit", async () => {
+    const dialog = await openDialog(0);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Procurar fotos livres" }));
+    const photos = await screen.findByRole("dialog", { name: "Procurar fotos livres" });
+    expect(within(photos).getByRole("searchbox")).toHaveValue("Hotel Miramar");
+    fireEvent.submit(within(photos).getByRole("searchbox").closest("form") as HTMLFormElement);
+    const boxes = await within(photos).findAllByRole("checkbox");
+    fireEvent.click(boxes[0] as HTMLElement);
+    fireEvent.click(boxes[1] as HTMLElement);
+    fireEvent.click(within(photos).getByRole("button", { name: "Importar 2 fotos" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Procurar fotos livres" })).toBeNull(),
+    );
+    expect(
+      api
+        .writes()
+        .filter((call) => call.path === `${imagesPath}/from-pixabay`)
+        .map((call) => call.body),
+    ).toEqual([{ pixabayId: 1001 }, { pixabayId: 1002 }]);
+    expect(await screen.findByRole("heading", { name: "Imagens (2)" })).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Ver imagem 1 em grande"));
+    expect(await screen.findByRole("dialog", { name: "Imagem 1 de 2" })).toHaveTextContent(
+      "Foto: Fotógrafo 1 · Pixabay",
+    );
+  });
+
+  it("imports a Wikimedia photo into the item from the second tab", async () => {
+    const dialog = await openDialog(0);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Procurar fotos livres" }));
+    const photos = await screen.findByRole("dialog", { name: "Procurar fotos livres" });
+    fireEvent.click(within(photos).getByRole("tab", { name: "Wikimedia" }));
+    fireEvent.submit(within(photos).getByRole("searchbox").closest("form") as HTMLFormElement);
+    fireEvent.click((await within(photos).findAllByRole("checkbox"))[0] as HTMLElement);
+    fireEvent.click(within(photos).getByRole("button", { name: "Importar 1 foto" }));
+    await waitFor(() =>
+      expect(api.writes().map((call) => call.path)).toContain(`${imagesPath}/from-commons`),
+    );
+    expect(await screen.findByRole("heading", { name: "Imagens (1)" })).toBeInTheDocument();
   });
 });

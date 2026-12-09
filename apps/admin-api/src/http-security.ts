@@ -34,8 +34,8 @@ type HttpHandler = (
 const QUOTE_IMAGE_CONTENT_PATH = /^\/api\/admin\/quotes\/[^/]+\/images\/[^/]+\/content$/u;
 /** The same for a catalog item picture. */
 const CATALOG_IMAGE_CONTENT_PATH = /^\/api\/admin\/catalog\/[^/]+\/images\/[^/]+\/content$/u;
-/** The free-photo thumbnails of the place search: cached by the browser for a day (private). */
-const PLACE_THUMB_PATH = /^\/api\/admin\/places\/photos\/thumb$/u;
+/** The free-photo thumbnails of the place search (Commons and Pixabay): cached by the browser for a day (private). */
+const PLACE_THUMB_PATH = /^\/api\/admin\/places\/(?:photos|pixabay)\/thumb$/u;
 /**
  * True for the privately cacheable GET routes: the quote and catalog image content routes and the place photo thumbnail route.
  */

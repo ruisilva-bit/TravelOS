@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  DEFAULT_PIXABAY_KEY_FILE,
   readDocumentKeyFile,
+  readPixabayKeyFile,
   readSystemdCredentialBytes,
   readSystemdCredentialText,
   systemdCredentialFileNameFor,
@@ -59,6 +61,19 @@ describe("systemd credential references", () => {
       readDocumentKeyFile({ TRAVELOS_DOCUMENT_KEY_FILE: join(temporaryDirectory, "missing") }),
     ).rejects.toThrow();
     await expect(readDocumentKeyFile({ TRAVELOS_DOCUMENT_KEY_FILE: "relativo" })).rejects.toThrow();
+  });
+
+  it("reads the Pixabay key from TRAVELOS_PIXABAY_KEY_FILE, defaults to the credentials folder and rejects bad paths", async () => {
+    temporaryDirectory = await mkdtemp(join(tmpdir(), "travelos-config-test-"));
+    await writeFile(join(temporaryDirectory, "px"), "00000000-0123456789abcdef\n");
+    expect(
+      await readPixabayKeyFile({ TRAVELOS_PIXABAY_KEY_FILE: join(temporaryDirectory, "px") }),
+    ).toBe("00000000-0123456789abcdef\n");
+    await expect(
+      readPixabayKeyFile({ TRAVELOS_PIXABAY_KEY_FILE: join(temporaryDirectory, "missing") }),
+    ).rejects.toThrow();
+    await expect(readPixabayKeyFile({ TRAVELOS_PIXABAY_KEY_FILE: "relativo" })).rejects.toThrow();
+    expect(DEFAULT_PIXABAY_KEY_FILE).toBe("/etc/travelos/credentials/pixabay-api-key");
   });
 
   it("rejects a relative credential directory", async () => {

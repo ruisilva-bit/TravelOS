@@ -17,7 +17,7 @@ import { createPostgresQuoteImageRepository } from "./quote-image-repository.js"
 
 export type PostgresStaffQuoteImageOptions = Pick<
   StaffQuoteImageOperationsDependencies,
-  "sessionResolver" | "nowEpochMs" | "fileStore" | "commons"
+  "sessionResolver" | "nowEpochMs" | "fileStore" | "commons" | "pixabay"
 >;
 
 /** Authorized quote-picture use cases over the PostgreSQL adapter (files go through the encrypted store). */
@@ -33,6 +33,7 @@ export const createPostgresStaffQuoteImageOperations = (
     fileStore: options.fileStore,
     newId: () => createUuidV7(),
     commons: options.commons,
+    ...(options.pixabay === undefined ? {} : { pixabay: options.pixabay }),
   });
 
 /** Token-only reads of a PROPOSAL picture; no staff session is involved. */

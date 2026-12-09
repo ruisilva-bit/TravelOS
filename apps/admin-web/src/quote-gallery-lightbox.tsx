@@ -25,9 +25,19 @@ function ImageCredit({ image }: { readonly image: GalleryImage }) {
         {text}
       </a>
     );
+  const author = credit.author ?? "autor desconhecido";
+  // A Pixabay photo reads "Foto: <autor> · Pixabay" (the name links to the photo's page).
+  if (credit.licence === "Pixabay Content License") {
+    return (
+      <p className="pe-hint qg-credit">
+        {`Foto: ${author} · `}
+        {link(sourceUrl, "Pixabay")}
+      </p>
+    );
+  }
   return (
     <p className="pe-hint qg-credit">
-      {`Foto: ${credit.author ?? "autor desconhecido"} · `}
+      {`Foto: ${author} · `}
       {link(licenceUrl, credit.licence)}
       {sourceUrl === null ? null : <> · {link(sourceUrl, "Fonte")}</>}
     </p>

@@ -107,6 +107,7 @@ const harness = () => {
 const LIST = "GET /api/admin/catalog/:itemId/images";
 const UPLOAD = "POST /api/admin/catalog/:itemId/images";
 const COMMONS = "POST /api/admin/catalog/:itemId/images/from-commons";
+const PIXABAY = "POST /api/admin/catalog/:itemId/images/from-pixabay";
 const PATCH = "PATCH /api/admin/catalog/:itemId/images/:imageId";
 const DELETE = "DELETE /api/admin/catalog/:itemId/images/:imageId";
 const CONTENT = "GET /api/admin/catalog/:itemId/images/:imageId/content";
@@ -127,10 +128,10 @@ const record = {
 };
 
 describe("staff catalog image routes", () => {
-  it("registers the six routes", () => {
+  it("registers the seven routes", () => {
     const { handlers } = harness();
     expect([...handlers.keys()].filter((key) => key.includes("/images")).toSorted()).toEqual(
-      [LIST, UPLOAD, COMMONS, PATCH, DELETE, CONTENT].toSorted(),
+      [LIST, UPLOAD, COMMONS, PIXABAY, PATCH, DELETE, CONTENT].toSorted(),
     );
   });
 

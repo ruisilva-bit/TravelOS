@@ -30,6 +30,7 @@ import {
   type StaffShareLinkOperations,
   type StaffQuoteOperations,
   type StaffCatalogImageOperations,
+  type StaffPixabayOperations,
   type StaffQuoteImageOperations,
   type StaffPipelineOperations,
   type StaffAgencyProfileOperations,
@@ -102,6 +103,7 @@ export interface AdminRouteOptions {
   readonly catalogOperations?: StaffCatalogOperations;
   readonly catalogImageOperations?: StaffCatalogImageOperations;
   readonly placeOperations?: StaffPlaceOperations;
+  readonly pixabayOperations?: StaffPixabayOperations;
   readonly pipelineOperations?: StaffPipelineOperations;
   readonly agencyProfileOperations?: StaffAgencyProfileOperations;
   readonly gatewayStatusOperations?: StaffGatewayStatusOperations;

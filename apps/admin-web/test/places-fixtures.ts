@@ -34,6 +34,16 @@ export const photo = (n: number, over: Json = {}): Json => ({
   ...over,
 });
 
+export const pixabayPhoto = (n: number, over: Json = {}): Json => ({
+  id: 1000 + n,
+  author: `Fotógrafo ${String(n)}`,
+  pageUrl: `https://pixabay.com/photos/funchal-madeira-${String(1000 + n)}/`,
+  tags: "funchal, madeira, porto",
+  width: 5472,
+  height: 3648,
+  ...over,
+});
+
 /** Synthetic place search, photo search, Commons import and catalog-from-place, layered on the quote mock. */
 export class MockPlacesApi {
   places: Json[] = [place(1), place(2, { stars: null, address: null })];
@@ -41,6 +51,11 @@ export class MockPlacesApi {
   /** When set, the next search answers with this status (and an error body). */
   placeStatus = 200;
   photoStatus = 200;
+  pixabay: Json[] = [pixabayPhoto(1), pixabayPhoto(2), pixabayPhoto(3)];
+  /** 503 answers PIXABAY_NOT_CONFIGURED (no key file), anything else but 200 answers LOOKUP_UNAVAILABLE. */
+  pixabayStatus = 200;
+  /** Pixabay ids whose import answers 422. */
+  pixabayRefused = new Set<number>();
   /** File titles whose import answers 422. */
   refused = new Set<string>();
   readonly calls: { method: string; path: string; body: unknown }[] = [];
@@ -66,6 +81,30 @@ export class MockPlacesApi {
       return this.photoStatus === 200
         ? [200, { photos: this.photos }]
         : [this.photoStatus, { error: "LOOKUP_UNAVAILABLE" }];
+    }
+    if (method === "GET" && path === "/api/admin/places/pixabay") {
+      if (this.pixabayStatus === 200) return [200, { photos: this.pixabay }];
+      return [
+        this.pixabayStatus,
+        { error: this.pixabayStatus === 503 ? "PIXABAY_NOT_CONFIGURED" : "LOOKUP_UNAVAILABLE" },
+      ];
+    }
+    if (method === "POST" && path === `/api/admin/quotes/${QUOTE_ID}/images/from-pixabay`) {
+      const id = Number((body as Json).pixabayId);
+      if (this.pixabayRefused.has(id)) return [422, { error: "PIXABAY_NOT_IMPORTABLE" }];
+      const found = this.pixabay.find((entry) => entry["id"] === id);
+      return [
+        201,
+        this.quotes.addImage({
+          purpose: "PROPOSAL",
+          attribution: {
+            author: found?.["author"] ?? null,
+            licence: "Pixabay Content License",
+            licenceUrl: "https://pixabay.com/service/license-summary/",
+            sourceUrl: found?.["pageUrl"] ?? null,
+          },
+        }),
+      ];
     }
     if (method === "POST" && path === `/api/admin/quotes/${QUOTE_ID}/images/from-commons`) {
       const title = String((body as Json).fileTitle);

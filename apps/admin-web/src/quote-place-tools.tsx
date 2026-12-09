@@ -1,8 +1,8 @@
 import { useToast } from "@travelos/design-system";
 import { useState } from "react";
 
-import { importAdminCommonsImage } from "./api.js";
-import { CommonsPhotosDialog } from "./places/commons-photos-dialog.js";
+import { importAdminCommonsImage, importAdminPixabayImage } from "./api.js";
+import { PhotosDialog } from "./places/photos-dialog.js";
 import { HotelSearchDialog, lineTextOfPlace } from "./places/hotel-search-dialog.js";
 import type { QuoteDetail, QuoteLine } from "./quote-format.js";
 import type { QuoteImages } from "./quote-gallery.js";
@@ -64,8 +64,9 @@ export function QuotePlaceDialogs({
         />
       )}
       {tools.photos === null ? null : (
-        <CommonsPhotosDialog
-          importPhoto={(title) => importAdminCommonsImage(detail.quote.id, title)}
+        <PhotosDialog
+          importCommons={(title) => importAdminCommonsImage(detail.quote.id, title)}
+          importPixabay={(id) => importAdminPixabayImage(detail.quote.id, id)}
           initialQuery={tools.photos.query}
           autoSearch={tools.photos.auto}
           onClose={tools.closePhotos}

@@ -3,6 +3,7 @@ import { crmErrorMessage } from "../crm-shared.js";
 
 export const LOOKUP_UNAVAILABLE_MESSAGE =
   "O serviço de pesquisa não respondeu. Tente de novo daqui a pouco.";
+export const PIXABAY_NOT_CONFIGURED_MESSAGE = "Pesquisa de fotos Pixabay não configurada.";
 export const NO_RESULTS_MESSAGE = "Sem resultados. Experimente outro nome ou a cidade.";
 export const QUERY_TOO_SHORT_MESSAGE = "Escreva pelo menos 3 letras para procurar.";
 export const MIN_QUERY_LENGTH = 3;
@@ -19,6 +20,9 @@ export const importErrorMessage = (failure: unknown): string => {
   if (failure instanceof AdminApiError) {
     if (failure.reason === "COMMONS_NOT_IMPORTABLE")
       return "Esta foto não pode ser importada (licença não livre ou ficheiro inválido).";
+    if (failure.reason === "PIXABAY_NOT_IMPORTABLE")
+      return "Esta foto já não está disponível no Pixabay.";
+    if (failure.reason === "PIXABAY_NOT_CONFIGURED") return PIXABAY_NOT_CONFIGURED_MESSAGE;
     if (failure.reason === "TOO_MANY_IMAGES" || failure.reason === "QUOTE_RULE")
       return "Limite de imagens por orçamento atingido.";
     if (failure.status === 413 || failure.status === 415)

@@ -175,6 +175,9 @@ import {
   AdminQuoteTemplateArchivedV1ResponseSchema,
   AdminQuoteTemplateListV1ResponseSchema,
   AdminCatalogImageListV1ResponseSchema,
+  AdminPixabayImportV1RequestSchema,
+  AdminPixabaySearchV1ResponseSchema,
+  type AdminPixabaySearchV1Response,
   AdminCatalogImagePatchV1RequestSchema,
   AdminCatalogImageV1Schema,
   AdminCatalogImagesCopiedV1ResponseSchema,
@@ -1406,6 +1409,43 @@ export const importAdminCommonsImage = (
     { fileTitle },
     AdminCommonsImportV1RequestSchema,
     AdminQuoteImageV1Schema,
+  );
+
+/** Free Pixabay photos (primary source) for a place name. 503 PIXABAY_NOT_CONFIGURED when the key file is missing. */
+export const searchAdminPixabayPhotos = (q: string): Promise<AdminPixabaySearchV1Response> =>
+  getJson(
+    `/api/admin/places/pixabay?${new URLSearchParams({ q }).toString()}`,
+    AdminPixabaySearchV1ResponseSchema,
+  );
+
+/** Same-origin address of a Pixabay thumbnail: the server fetches it, so the browser never calls Pixabay. */
+export const placePixabayThumbPath = (id: number): string =>
+  `/api/admin/places/pixabay/thumb?${new URLSearchParams({ id: String(id) }).toString()}`;
+
+/** Imports a Pixabay photo into a quote as a PROPOSAL picture; the server finds it again by id and downloads it. */
+export const importAdminPixabayImage = (
+  quoteId: string,
+  pixabayId: number,
+): Promise<AdminQuoteImageV1> =>
+  sendJson(
+    quoteIdPath(quoteId, "/images/from-pixabay"),
+    "POST",
+    { pixabayId },
+    AdminPixabayImportV1RequestSchema,
+    AdminQuoteImageV1Schema,
+  );
+
+/** The same for a catalog item. */
+export const importAdminPixabayCatalogImage = (
+  itemId: string,
+  pixabayId: number,
+): Promise<AdminCatalogImageV1> =>
+  sendJson(
+    catalogImagesPath(itemId, "/from-pixabay"),
+    "POST",
+    { pixabayId },
+    AdminPixabayImportV1RequestSchema,
+    AdminCatalogImageV1Schema,
   );
 
 /** Imports a free Commons picture into a catalog item, with its credits. */

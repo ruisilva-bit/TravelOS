@@ -34,6 +34,10 @@ const submitSearch = async (dialog: HTMLElement, text?: string): Promise<void> =
 };
 const searches = (): number => api.count("/api/admin/places/search");
 const photoSearches = (): number => api.count("/api/admin/places/photos");
+const pixabaySearches = (): number => api.count("/api/admin/places/pixabay?");
+const wikimedia = (dialog: HTMLElement): void => {
+  fireEvent.click(within(dialog).getByRole("tab", { name: "Wikimedia" }));
+};
 
 const openCatalogDialog = async (): Promise<HTMLElement> => {
   install();
@@ -166,7 +170,9 @@ describe("Procurar hotel inside a quote", () => {
     expect(
       await within(photos).findByRole("list", { name: "Fotos encontradas" }),
     ).toBeInTheDocument();
-    expect(photoSearches()).toBe(1);
+    // The hotel's photos are searched in Pixabay first (the first tab), not in Wikimedia.
+    expect(pixabaySearches()).toBe(1);
+    expect(photoSearches()).toBe(0);
   });
 
   it("can also add the found hotel to the catalog from the line", async () => {
@@ -195,6 +201,7 @@ const openPhotoDialog = async (): Promise<HTMLElement> => {
 describe("Procurar fotos livres in the gallery", () => {
   it("prefills the destination, shows the licence notice and searches only on submit", async () => {
     const dialog = await openPhotoDialog();
+    wikimedia(dialog);
     expect(within(dialog).getByRole("searchbox")).toHaveValue("Funchal, Madeira");
     expect(
       within(dialog).getByText(
@@ -216,6 +223,7 @@ describe("Procurar fotos livres in the gallery", () => {
 
   it("imports the chosen photos as «Na proposta» with a credit line in the large view", async () => {
     const dialog = await openPhotoDialog();
+    wikimedia(dialog);
     await submitSearch(dialog);
     const boxes = await within(dialog).findAllByRole("checkbox");
     fireEvent.click(boxes[0] as HTMLElement);
@@ -241,6 +249,7 @@ describe("Procurar fotos livres in the gallery", () => {
 
   it("keeps the failed one selected and says why, when only some can be imported", async () => {
     const dialog = await openPhotoDialog();
+    wikimedia(dialog);
     await submitSearch(dialog);
     api.refused.add("File:Funchal vista 2.jpg");
     for (const box of await within(dialog).findAllByRole("checkbox")) fireEvent.click(box);
@@ -254,6 +263,7 @@ describe("Procurar fotos livres in the gallery", () => {
 
   it("explains an unavailable service and an empty answer, and closes with Esc", async () => {
     const dialog = await openPhotoDialog();
+    wikimedia(dialog);
     api.photoStatus = 502;
     await submitSearch(dialog);
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(
@@ -267,5 +277,104 @@ describe("Procurar fotos livres in the gallery", () => {
     );
     fireEvent.keyDown(dialog, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("Procurar fotos livres: Pixabay tab", () => {
+  it("opens on Pixabay, prefills the destination and searches only on submit", async () => {
+    const dialog = await openPhotoDialog();
+    expect(within(dialog).getByRole("tab", { name: "Pixabay" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(within(dialog).getByRole("searchbox")).toHaveValue("Funchal, Madeira");
+    expect(
+      within(dialog).getByText(
+        "Fotos do Pixabay (licença Pixabay Content License). O crédito ao autor é incluído na proposta.",
+      ),
+    ).toBeInTheDocument();
+    expect(pixabaySearches()).toBe(0);
+    await submitSearch(dialog);
+    const list = await within(dialog).findByRole("list", { name: "Fotos encontradas" });
+    expect(pixabaySearches()).toBe(1);
+    expect(api.calls.find((call) => call.path.includes("places/pixabay?"))?.path).toContain(
+      "q=Funchal%2C+Madeira",
+    );
+    // Thumbnails come from this server, never straight from Pixabay.
+    expect(within(list).getAllByRole("img")[0]?.getAttribute("src")).toBe(
+      "/api/admin/places/pixabay/thumb?id=1001",
+    );
+    expect(within(list).getByText("Foto: Fotógrafo 1 · Pixabay")).toBeInTheDocument();
+    expect(photoSearches()).toBe(0);
+    expect(within(dialog).getByRole("button", { name: "Importar fotos" })).toBeDisabled();
+  });
+
+  it("imports the chosen photos by id as «Na proposta», credited «Foto: autor · Pixabay»", async () => {
+    const dialog = await openPhotoDialog();
+    await submitSearch(dialog);
+    const boxes = await within(dialog).findAllByRole("checkbox");
+    fireEvent.click(boxes[0] as HTMLElement);
+    fireEvent.click(boxes[2] as HTMLElement);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Importar 2 fotos" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const posts = api.calls.filter((call) => call.path === `${quotePath}/images/from-pixabay`);
+    expect(posts.map((call) => call.body)).toEqual([{ pixabayId: 1001 }, { pixabayId: 1003 }]);
+    expect(await screen.findByRole("button", { name: "Imagens e prints (2)" })).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByLabelText("Ver imagem 1 em grande"));
+    const view = await screen.findByRole("dialog", { name: "Imagem 1 de 2" });
+    expect(view).toHaveTextContent("Foto: Fotógrafo 1 · Pixabay");
+    const link = within(view).getByRole("link", { name: "Pixabay" });
+    expect(link).toHaveAttribute("href", "https://pixabay.com/photos/funchal-madeira-1001/");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("says plainly when the key is not configured, and Wikimedia keeps working", async () => {
+    const dialog = await openPhotoDialog();
+    api.pixabayStatus = 503;
+    await submitSearch(dialog);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Pesquisa de fotos Pixabay não configurada.",
+    );
+    wikimedia(dialog);
+    await submitSearch(dialog);
+    expect(
+      await within(dialog).findByRole("list", { name: "Fotos encontradas" }),
+    ).toBeInTheDocument();
+    expect(photoSearches()).toBe(1);
+  });
+
+  it("keeps the failed photo selected and says it is gone; explains an unavailable service", async () => {
+    const dialog = await openPhotoDialog();
+    api.pixabayStatus = 502;
+    await submitSearch(dialog);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "O serviço de pesquisa não respondeu. Tente de novo daqui a pouco.",
+    );
+    api.pixabayStatus = 200;
+    await submitSearch(dialog);
+    api.pixabayRefused.add(1002);
+    for (const box of await within(dialog).findAllByRole("checkbox")) fireEvent.click(box);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Importar 3 fotos" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Esta foto já não está disponível no Pixabay.",
+    );
+    expect(within(dialog).getByRole("button", { name: "Importar 1 foto" })).toBeEnabled();
+  });
+
+  it("keeps the results of each tab when switching between them", async () => {
+    const dialog = await openPhotoDialog();
+    await submitSearch(dialog);
+    await within(dialog).findByRole("list", { name: "Fotos encontradas" });
+    wikimedia(dialog);
+    expect(within(dialog).queryByRole("list", { name: "Fotos encontradas" })).toBeNull();
+    expect(
+      within(dialog).getByText(
+        "Fotos do Wikimedia Commons com licença livre. O crédito ao autor é incluído na proposta.",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("tab", { name: "Pixabay" }));
+    expect(within(dialog).getByRole("list", { name: "Fotos encontradas" })).toBeInTheDocument();
+    expect(pixabaySearches()).toBe(1);
   });
 });

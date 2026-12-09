@@ -507,5 +507,7 @@ export * from "./modules/documents/domain/document-file.js";
 export * from "./modules/documents/application/staff-documents.js";
 export * from "./modules/places/domain/place-lookup.js";
 export * from "./modules/places/application/place-lookup-operations.js";
+export * from "./modules/places/domain/pixabay.js";
+export * from "./modules/places/application/pixabay-operations.js";
 export * from "./modules/catalog/domain/catalog-image.js";
 export * from "./modules/catalog/application/staff-catalog-images.js";

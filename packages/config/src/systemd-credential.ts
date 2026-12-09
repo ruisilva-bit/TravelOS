@@ -59,6 +59,24 @@ export const readDocumentKeyFile = async (
   return new Uint8Array(await readFile(location));
 };
 
+export const DEFAULT_PIXABAY_KEY_FILE = "/etc/travelos/credentials/pixabay-api-key";
+
+/**
+ * Reads the Pixabay API key from a plain file: TRAVELOS_PIXABAY_KEY_FILE, default
+ * /etc/travelos/credentials/pixabay-api-key (0640 root:travelos). Plain file on purpose, like the document key:
+ * without it the services still start and only the Pixabay photo search says it is not configured. The text is
+ * returned as is (the caller trims and checks it); it is never logged.
+ */
+export const readPixabayKeyFile = async (
+  environment: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<string> => {
+  const configured = environment["TRAVELOS_PIXABAY_KEY_FILE"]?.trim();
+  const location =
+    configured !== undefined && configured.length > 0 ? configured : DEFAULT_PIXABAY_KEY_FILE;
+  if (!isAbsolute(location)) throw new Error("The Pixabay key file path must be absolute");
+  return readFile(location, "utf8");
+};
+
 /** Same resolution as the text reader, for binary material such as a raw 32-byte key. */
 export const readSystemdCredentialBytes = async (
   reference: CredentialReferenceId,

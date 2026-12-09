@@ -1,11 +1,14 @@
 import {
   CommonsImportRefusedError,
+  PixabayImportRefusedError,
+  PixabayNotConfiguredError,
   PlaceLookupUnavailableError,
   QuoteImageRejectedError,
   type StaffQuoteImageOperations,
 } from "@travelos/backend-core";
 import {
   AdminCommonsImportV1RequestSchema,
+  AdminPixabayImportV1RequestSchema,
   AdminQuoteImageDeleteQuerySchema,
   AdminQuoteImageListV1ResponseSchema,
   AdminQuoteImagePatchV1RequestSchema,
@@ -29,6 +32,7 @@ import {
   type AdminRouteOptions,
   type HttpHandler,
   type IncomingHttpRequest,
+  type OutgoingHttpResponse,
 } from "./admin-route-http.js";
 
 /** Content type of an upload: the first part before any parameter, lower case; null when absent. */
@@ -37,6 +41,37 @@ export const declaredType = (request: IncomingHttpRequest): string | null => {
   const value = Array.isArray(raw) ? raw[0] : raw;
   const type = (value ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
   return type.length === 0 ? null : type;
+};
+
+/**
+ * Sends the fixed answer of a refused upload or free-photo import (upstream text never reaches the client);
+ * false when the error is not one of them.
+ */
+export const answerImageError = (response: OutgoingHttpResponse, error: unknown): boolean => {
+  if (error instanceof QuoteImageRejectedError) {
+    send(response, error.reason === "TOO_LARGE" ? 413 : 415, {
+      error: "INVALID_FILE",
+      reason: error.reason,
+    });
+    return true;
+  }
+  if (error instanceof CommonsImportRefusedError) {
+    send(response, 422, { error: "COMMONS_NOT_IMPORTABLE" });
+    return true;
+  }
+  if (error instanceof PixabayImportRefusedError) {
+    send(response, 422, { error: "PIXABAY_NOT_IMPORTABLE" });
+    return true;
+  }
+  if (error instanceof PixabayNotConfiguredError) {
+    send(response, 503, { error: "PIXABAY_NOT_CONFIGURED" });
+    return true;
+  }
+  if (error instanceof PlaceLookupUnavailableError) {
+    send(response, 502, { error: "LOOKUP_UNAVAILABLE" });
+    return true;
+  }
+  return false;
 };
 
 /**
@@ -85,13 +120,7 @@ export const registerAdminQuoteImageRoutes = (
           bytes: request.body,
         });
       } catch (error) {
-        if (error instanceof QuoteImageRejectedError) {
-          send(response, error.reason === "TOO_LARGE" ? 413 : 415, {
-            error: "INVALID_FILE",
-            reason: error.reason,
-          });
-          return;
-        }
+        if (answerImageError(response, error)) return;
         throw error;
       }
       if (created === null) {
@@ -112,22 +141,28 @@ export const registerAdminQuoteImageRoutes = (
       try {
         created = await operations.importFromCommons(cookieOf(request), quoteId, body.fileTitle);
       } catch (error) {
-        // Upstream text never reaches the client: a fixed code for each refusal.
-        if (error instanceof CommonsImportRefusedError) {
-          send(response, 422, { error: "COMMONS_NOT_IMPORTABLE" });
-          return;
-        }
-        if (error instanceof PlaceLookupUnavailableError) {
-          send(response, 502, { error: "LOOKUP_UNAVAILABLE" });
-          return;
-        }
-        if (error instanceof QuoteImageRejectedError) {
-          send(response, error.reason === "TOO_LARGE" ? 413 : 415, {
-            error: "INVALID_FILE",
-            reason: error.reason,
-          });
-          return;
-        }
+        if (answerImageError(response, error)) return;
+        throw error;
+      }
+      if (created === null) {
+        response.status(404).end();
+        return;
+      }
+      send(response, 201, AdminQuoteImageV1Schema.parse(serialize(created)));
+    }),
+  );
+
+  application.post(
+    "/api/admin/quotes/:quoteId/images/from-pixabay",
+    handle(async (request, response) => {
+      requireOrigin(request, options);
+      const quoteId = idParam(request, "quoteId");
+      const body = parseBody(AdminPixabayImportV1RequestSchema, request.body);
+      let created;
+      try {
+        created = await operations.importFromPixabay(cookieOf(request), quoteId, body.pixabayId);
+      } catch (error) {
+        if (answerImageError(response, error)) return;
         throw error;
       }
       if (created === null) {

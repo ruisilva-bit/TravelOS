@@ -111,7 +111,10 @@ export interface StaffPlaceOperations {
 }
 
 /** Serial pacing: each call reserves the next slot before it waits, so concurrent callers queue in order. */
-const createPacer = (minIntervalMs: number, clock: PlaceLookupClock): (() => Promise<void>) => {
+export const createPacer = (
+  minIntervalMs: number,
+  clock: PlaceLookupClock,
+): (() => Promise<void>) => {
   let nextSlot = 0;
   return async () => {
     const start = Math.max(clock.now(), nextSlot);
@@ -125,7 +128,7 @@ const createPacer = (minIntervalMs: number, clock: PlaceLookupClock): (() => Pro
 export const createCommonsPacer = (clock: PlaceLookupClock): (() => Promise<void>) =>
   createPacer(COMMONS_MIN_INTERVAL_MS, clock);
 
-const createCache = <T>(ttlMs: number, maxEntries: number, clock: PlaceLookupClock) => {
+export const createCache = <T>(ttlMs: number, maxEntries: number, clock: PlaceLookupClock) => {
   const entries = new Map<string, { readonly value: T; readonly expiresAt: number }>();
   return {
     get(key: string): T | undefined {
@@ -150,7 +153,11 @@ const createCache = <T>(ttlMs: number, maxEntries: number, clock: PlaceLookupClo
 };
 
 /** An https URL from an origin, a path and query parameters (values are encoded; nothing else is added). */
-const buildUrl = (origin: string, path: string, params: Readonly<Record<string, string>>): string =>
+export const buildUrl = (
+  origin: string,
+  path: string,
+  params: Readonly<Record<string, string>>,
+): string =>
   `${origin}${path}?${Object.entries(params)
     .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
     .join("&")}`;

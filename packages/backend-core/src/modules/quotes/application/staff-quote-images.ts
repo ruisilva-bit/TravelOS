@@ -23,7 +23,12 @@ import {
 } from "../domain/quote-image.js";
 import { QuoteNotFoundError, QuoteRuleError, QuoteStaleError } from "../domain/quote-model.js";
 import { QuoteImageRejectedError, type QuoteImageRepository } from "./quote-image-ports.js";
-import { importCommonsPicture } from "./staff-quote-commons-import.js";
+import type { PixabayImageSource } from "../../places/application/pixabay-operations.js";
+import {
+  fetchCommonsPicture,
+  fetchPixabayPicture,
+  importFetchedPicture,
+} from "./staff-quote-commons-import.js";
 import { requireStore, storeCheckedPicture } from "./quote-image-storage.js";
 import { QUOTE_PERMISSION_REQUIREMENTS } from "./staff-quote-operations.js";
 
@@ -34,6 +39,8 @@ export interface StaffQuoteImageOperationsDependencies extends StaffAuthorizatio
   readonly newId: () => string;
   /** Wikimedia Commons: the free picture behind a title (resolved server side, never from a client URL). */
   readonly commons: CommonsImageSource;
+  /** Pixabay: absent (or without a key) the import answers PixabayNotConfiguredError. */
+  readonly pixabay?: PixabayImageSource;
 }
 
 export interface DecodedQuoteImage {
@@ -62,6 +69,16 @@ export interface StaffQuoteImageOperations {
     cookieHeader: unknown,
     quoteId: OpaqueId,
     fileTitle: unknown,
+  ): Promise<QuoteImageRecord | null>;
+  /**
+   * Imports a Pixabay photo (found again by its id) as a PROPOSAL picture with its credits. Null when the quote
+   * does not exist. Throws PixabayNotConfiguredError, PixabayImportRefusedError (unknown id), plus the errors of
+   * importFromCommons.
+   */
+  importFromPixabay(
+    cookieHeader: unknown,
+    quoteId: OpaqueId,
+    pixabayId: unknown,
   ): Promise<QuoteImageRecord | null>;
   readImage(
     cookieHeader: unknown,
@@ -149,10 +166,24 @@ export const createStaffQuoteImageOperations = (
         null,
         QUOTE_PERMISSION_REQUIREMENTS.EDIT,
       );
-      return importCommonsPicture(
+      return importFetchedPicture(
         dependencies,
         { agencyId: agencyOf(authorization), quoteId: requireUuid(quoteId), authorization },
-        fileTitle,
+        await fetchCommonsPicture(dependencies.commons, fileTitle),
+      );
+    },
+
+    async importFromPixabay(cookieHeader, quoteId, pixabayId) {
+      const authorization = await authorizeOperation(
+        dependencies,
+        cookieHeader,
+        null,
+        QUOTE_PERMISSION_REQUIREMENTS.EDIT,
+      );
+      return importFetchedPicture(
+        dependencies,
+        { agencyId: agencyOf(authorization), quoteId: requireUuid(quoteId), authorization },
+        await fetchPixabayPicture(dependencies.pixabay, pixabayId),
       );
     },
 

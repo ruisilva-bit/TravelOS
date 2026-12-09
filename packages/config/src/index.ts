@@ -9,7 +9,9 @@ export {
 export { instanceManifestInvariantRegistry } from "./instance-manifest-invariants.js";
 export {
   DEFAULT_DOCUMENT_KEY_FILE,
+  DEFAULT_PIXABAY_KEY_FILE,
   readDocumentKeyFile,
+  readPixabayKeyFile,
   readSystemdCredentialBytes,
   readSystemdCredentialText,
   systemdCredentialFileNameFor,

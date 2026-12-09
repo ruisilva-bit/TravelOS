@@ -1,15 +1,11 @@
-import {
-  CommonsImportRefusedError,
-  PlaceLookupUnavailableError,
-  QuoteImageRejectedError,
-  type StaffCatalogImageOperations,
-} from "@travelos/backend-core";
+import type { StaffCatalogImageOperations } from "@travelos/backend-core";
 import {
   AdminCatalogImageDeleteQuerySchema,
   AdminCatalogImageListV1ResponseSchema,
   AdminCatalogImagePatchV1RequestSchema,
   AdminCatalogImageV1Schema,
   AdminCommonsImportV1RequestSchema,
+  AdminPixabayImportV1RequestSchema,
 } from "@travelos/contracts/admin";
 
 import {
@@ -28,30 +24,8 @@ import {
   type AdminExpressApplication,
   type AdminRouteOptions,
   type HttpHandler,
-  type OutgoingHttpResponse,
 } from "./admin-route-http.js";
-import { declaredType } from "./quote-image-routes.js";
-
-/** Sends the fixed answer of a refused picture upload or import; false when the error is not one of them. */
-export const answerImageError = (response: OutgoingHttpResponse, error: unknown): boolean => {
-  if (error instanceof QuoteImageRejectedError) {
-    send(response, error.reason === "TOO_LARGE" ? 413 : 415, {
-      error: "INVALID_FILE",
-      reason: error.reason,
-    });
-    return true;
-  }
-  // Upstream text never reaches the client: a fixed code for each refusal.
-  if (error instanceof CommonsImportRefusedError) {
-    send(response, 422, { error: "COMMONS_NOT_IMPORTABLE" });
-    return true;
-  }
-  if (error instanceof PlaceLookupUnavailableError) {
-    send(response, 502, { error: "LOOKUP_UNAVAILABLE" });
-    return true;
-  }
-  return false;
-};
+import { answerImageError, declaredType } from "./quote-image-routes.js";
 
 /**
  * Pictures of a catalog item (at most 12). Reads need quote.view, writes need quote.edit and a canonical Origin.
@@ -120,6 +94,27 @@ export const registerAdminCatalogImageRoutes = (
       let created;
       try {
         created = await operations.importFromCommons(cookieOf(request), itemId, body.fileTitle);
+      } catch (error) {
+        if (answerImageError(response, error)) return;
+        throw error;
+      }
+      if (created === null) {
+        response.status(404).end();
+        return;
+      }
+      send(response, 201, AdminCatalogImageV1Schema.parse(serialize(created)));
+    }),
+  );
+
+  application.post(
+    `${base}/from-pixabay`,
+    handle(async (request, response) => {
+      requireOrigin(request, options);
+      const itemId = idParam(request, "itemId");
+      const body = parseBody(AdminPixabayImportV1RequestSchema, request.body);
+      let created;
+      try {
+        created = await operations.importFromPixabay(cookieOf(request), itemId, body.pixabayId);
       } catch (error) {
         if (answerImageError(response, error)) return;
         throw error;

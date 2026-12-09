@@ -1,9 +1,13 @@
 import { Button, Dialog } from "@travelos/design-system";
 import { useEffect, useRef, useState } from "react";
 
-import { adminCatalogImageContentUrl, importAdminCommonsCatalogImage } from "../api.js";
+import {
+  adminCatalogImageContentUrl,
+  importAdminCommonsCatalogImage,
+  importAdminPixabayCatalogImage,
+} from "../api.js";
 import { GalleryNotices } from "../gallery-notices.js";
-import { CommonsPhotosDialog } from "../places/commons-photos-dialog.js";
+import { PhotosDialog } from "../places/photos-dialog.js";
 import { GalleryItem } from "../quote-gallery-item.js";
 import { GalleryLightbox } from "../quote-gallery-lightbox.js";
 import { useImagePasteDrop } from "../use-image-paste-drop.js";
@@ -130,8 +134,9 @@ export function CatalogImagesSection({
         />
       )}
       {finding ? (
-        <CommonsPhotosDialog
-          importPhoto={(title) => importAdminCommonsCatalogImage(itemId, title)}
+        <PhotosDialog
+          importCommons={(title) => importAdminCommonsCatalogImage(itemId, title)}
+          importPixabay={(id) => importAdminPixabayCatalogImage(itemId, id)}
           initialQuery={query}
           onClose={() => setFinding(false)}
           onAuthenticationRequired={onAuthenticationRequired}
